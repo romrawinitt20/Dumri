@@ -44,6 +44,36 @@ export function getChannelsForRole(
   return ['customer_rider', 'rider_merchant'];
 }
 
+export function resolveCanonicalBundleRiderChatOrderId(
+  fallbackOrderId: number,
+  bundleStops?: ReadonlyArray<{
+    id?: number | string | null;
+    status?: string | null;
+    bundle_sequence?: number | string | null;
+  }> | null
+): number {
+  if (Array.isArray(bundleStops) && bundleStops.length >= 2) {
+    const sorted = [...bundleStops].sort(
+      (a, b) =>
+        Number(a?.bundle_sequence ?? 1) - Number(b?.bundle_sequence ?? 1) ||
+        Number(a?.id ?? 0) - Number(b?.id ?? 0)
+    );
+    const activeStop = sorted.find((s) => {
+      const idNum = Number(s?.id);
+      const st = String(s?.status || '').trim().toLowerCase();
+      return Number.isFinite(idNum) && idNum > 0 && st !== 'cancelled' && st !== 'merchant_rejected';
+    });
+    if (activeStop) return Number(activeStop.id);
+
+    const firstPositive = sorted.find((s) => {
+      const idNum = Number(s?.id);
+      return Number.isFinite(idNum) && idNum > 0;
+    });
+    if (firstPositive) return Number(firstPositive.id);
+  }
+  return fallbackOrderId;
+}
+
 function normalizeChannel(raw?: string | null): OrderChatChannel {
   if (raw === 'customer_merchant' || raw === 'rider_merchant' || raw === 'customer_rider') {
     return raw;
@@ -55,6 +85,7 @@ const STORAGE_KEY_PREFIX = 'dumri_order_chat_v3_';
 const chatListeners = new Map<string, Set<(msgs: OrderChatMessage[]) => void>>();
 const globalChatListeners = new Set<() => void>();
 const realtimeChannels = new Map<string, any>();
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function roomKey(orderId: number, channel: OrderChatChannel): string {
   return `${orderId}:${channel}`;
@@ -347,7 +378,15 @@ export const OrderChatService = {
     }
     chatListeners.get(key)!.add(callback);
 
-    if (!realtimeChannels.has(key) && Number.isFinite(safeOrderId) && safeOrderId > 0) {
+    const ensureRealtimeChannel = () => {
+      if (
+        realtimeChannels.has(key) ||
+        !Number.isFinite(safeOrderId) ||
+        safeOrderId <= 0 ||
+        (chatListeners.get(key)?.size ?? 0) === 0
+      ) {
+        return;
+      }
       try {
         const rtChannel = supabase
           .channel(`order_chat_${safeOrderId}_${safeChannel}_${Date.now()}`)
@@ -376,17 +415,42 @@ export const OrderChatService = {
                   supabase.removeChannel(rtChannel);
                 } catch {}
               }
+              if (
+                (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') &&
+                (chatListeners.get(key)?.size ?? 0) > 0
+              ) {
+                const prevTimer = reconnectTimers.get(key);
+                if (prevTimer) clearTimeout(prevTimer);
+                const timer = setTimeout(() => {
+                  reconnectTimers.delete(key);
+                  if ((chatListeners.get(key)?.size ?? 0) === 0) return;
+                  void this.getMessages(safeOrderId, { channel: safeChannel })
+                    .then((latest) => {
+                      this.notify(safeOrderId, latest, safeChannel);
+                    })
+                    .catch(() => {});
+                  ensureRealtimeChannel();
+                }, 2000);
+                reconnectTimers.set(key, timer);
+              }
             }
           });
         realtimeChannels.set(key, rtChannel);
       } catch {}
-    }
+    };
+
+    ensureRealtimeChannel();
 
     return () => {
       const set = chatListeners.get(key);
       set?.delete(callback);
       if (!set || set.size === 0) {
         chatListeners.delete(key);
+        const timer = reconnectTimers.get(key);
+        if (timer) {
+          clearTimeout(timer);
+          reconnectTimers.delete(key);
+        }
         const ch = realtimeChannels.get(key);
         if (ch) {
           realtimeChannels.delete(key);

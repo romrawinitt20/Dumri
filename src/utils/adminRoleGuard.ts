@@ -39,12 +39,51 @@ export function parseAdminSubRoleFailClosed(
   return null;
 }
 
+export const KNOWN_ADMIN_ROUTE_PATHNAMES: ReadonlySet<string> = new Set([
+  '/(admin)',
+  '/(admin)/index',
+  '/(admin)/admins',
+  '/(admin)/app-usage',
+  '/(admin)/community-sos',
+  '/(admin)/complaints',
+  '/(admin)/compliance',
+  '/(admin)/investor',
+  '/(admin)/investor-daily',
+  '/(admin)/investor-summary',
+  '/(admin)/investors-manage',
+  '/(admin)/ledger',
+  '/(admin)/policy-guide',
+  '/(admin)/settings',
+  '/(admin)/verify',
+  '/admins',
+  '/app-usage',
+  '/community-sos',
+  '/complaints',
+  '/compliance',
+  '/investor',
+  '/investor-daily',
+  '/investor-summary',
+  '/investors-manage',
+  '/ledger',
+  '/policy-guide',
+  '/settings',
+  '/verify',
+]);
+
 function normalizeAdminPathname(pathname: string | null | undefined): string {
   if (typeof pathname !== 'string') return '';
   const withoutQuery = pathname.split('?')[0].trim();
   if (!withoutQuery) return '';
   const normalized = withoutQuery.replace(/\/+$/, '');
   return normalized || '/';
+}
+
+export function isKnownAdminRoutePathname(pathname: string | null | undefined): boolean {
+  const normalized = normalizeAdminPathname(pathname);
+  if (!normalized || normalized === '/(admin)/hq' || normalized === '/hq') {
+    return false;
+  }
+  return KNOWN_ADMIN_ROUTE_PATHNAMES.has(normalized);
 }
 
 /**
@@ -170,7 +209,9 @@ export function getDefaultAdminRoute(
   | '/(admin)/admins'
   | '/(admin)/verify'
   | '/(admin)/complaints'
-  | '/(admin)/app-usage' {
+  | '/(admin)/app-usage'
+  | '/(admin)/policy-guide'
+  | '/admin/login' {
   const subRole = parseAdminSubRoleFailClosed(adminAccess);
   const perms = adminAccess?.permissions && typeof adminAccess.permissions === 'object'
     ? adminAccess.permissions
@@ -184,22 +225,22 @@ export function getDefaultAdminRoute(
     if (perms['users.verify'] === true || perms['payments.verify'] === true) return '/(admin)/verify';
     if (perms['complaints.manage'] === true) return '/(admin)/complaints';
     if (perms['usage.read'] === true) return '/(admin)/app-usage';
-    return '/(admin)/admins';
+    return '/(admin)/policy-guide';
   }
 
   if (subRole === 'support') {
     if (perms['complaints.manage'] === true) return '/(admin)/complaints';
     if (perms['users.verify'] === true || perms['payments.verify'] === true) return '/(admin)/verify';
     if (perms['usage.read'] === true) return '/(admin)/app-usage';
-    return '/(admin)/complaints';
+    return '/(admin)/policy-guide';
   }
 
   if (subRole === 'verifier') {
     if (perms['users.verify'] === true || perms['payments.verify'] === true) return '/(admin)/verify';
     if (perms['complaints.manage'] === true) return '/(admin)/complaints';
     if (perms['usage.read'] === true) return '/(admin)/app-usage';
-    return '/(admin)/verify';
+    return '/(admin)/policy-guide';
   }
 
-  return '/(admin)/investor';
+  return '/admin/login';
 }

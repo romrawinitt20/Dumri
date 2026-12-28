@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { PlatformFinanceService } from './platformFinanceService';
 import {
   DEFAULT_DIVIDEND_POLICY,
   DEFAULT_INVESTOR_DELEGATED_PERMISSIONS,
@@ -129,6 +130,7 @@ export class InvestorDividendService {
       throw new Error(error?.message || 'ไม่สามารถบันทึกเงื่อนไขปันผลได้');
     }
 
+    PlatformFinanceService.invalidateCache();
     return {
       vat_mode: data.vat_mode === 'exclusive' ? 'exclusive' : 'inclusive',
       vat_rate_percent: Number(data.vat_rate_percent),

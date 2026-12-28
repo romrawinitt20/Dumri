@@ -106,6 +106,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
       });
 
       if (isActive && !isActive()) {
+        setLoadingCamera(false);
         try {
           mediaStream.getTracks().forEach((track: any) => track.stop());
         } catch {}

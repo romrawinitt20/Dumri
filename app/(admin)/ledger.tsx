@@ -256,18 +256,27 @@ export default function AdminLedgerScreen() {
   // Subscribe to real-time order, withdrawal, topup, and refund updates (only when authorized to view ledger)
   useEffect(() => {
     if (!canViewLedger) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleLoadData = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        loadData();
+      }, 350);
+    };
+
     const unsubscribe = DemoStore.subscribeOrders((order, action) => {
       if (action === 'status_changed' || action === 'created') {
-        loadData();
+        scheduleLoadData();
       }
     });
 
     const handleWebEvent = () => {
-      loadData();
+      scheduleLoadData();
     };
 
     const unsubWithdrawals = WithdrawalService.subscribe(() => {
-      loadData();
+      scheduleLoadData();
     });
 
     const rtChannel = supabase
@@ -276,14 +285,14 @@ export default function AdminLedgerScreen() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'rider_credit_topup_requests' },
         () => {
-          loadData();
+          scheduleLoadData();
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'refund_requests' },
         () => {
-          loadData();
+          scheduleLoadData();
         }
       )
       .subscribe();
@@ -295,6 +304,7 @@ export default function AdminLedgerScreen() {
     }
 
     return () => {
+      if (timer) clearTimeout(timer);
       unsubscribe();
       unsubWithdrawals();
       supabase.removeChannel(rtChannel);

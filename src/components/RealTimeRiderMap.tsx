@@ -380,6 +380,7 @@ export function RealTimeRiderMap({
     void pollOrderRiderLocation(true);
     const pollIntervalMs = revealState.showLiveMap ? 6000 : 10000;
     const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
       void pollOrderRiderLocation(false);
     }, pollIntervalMs);
     return () => {

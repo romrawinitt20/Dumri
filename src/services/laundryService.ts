@@ -64,6 +64,7 @@ export interface LaundryOrder {
   pickup_lng?: number | null;
   shop_name: string;
   shop_address: string;
+  shop_phone?: string | null;
   shop_lat?: number | null;
   shop_lng?: number | null;
   distance_km: number;
@@ -119,9 +120,15 @@ export interface LaundryOrder {
   washer_ready_photo_url?: string | null;
   leg2_delivery_photo_url?: string | null;
   leg1_rider_id?: number | null;
+  leg1_rider_name?: string | null;
+  leg1_rider_phone?: string | null;
+  leg1_rider_plate?: string | null;
   leg1_status: string;
   leg1_payout_settled: boolean;
   leg2_rider_id?: number | null;
+  leg2_rider_name?: string | null;
+  leg2_rider_phone?: string | null;
+  leg2_rider_plate?: string | null;
   leg2_status: string;
   leg2_payout_settled: boolean;
   customer_note?: string | null;
@@ -207,7 +214,79 @@ async function appendStatusLog(
   }
 }
 
+export type SubscribeLaundryOrdersOptions = {
+  orderId?: number;
+  merchantId?: number;
+  customerId?: number;
+  riderId?: number;
+  includeAvailableLegs?: boolean;
+  debounceMs?: number;
+};
+
+const laundryParticipantMetaCache = new Map<string, { map: Map<number, any>; fetchedAt: number }>();
+const inFlightLaundryParticipantMeta = new Map<string, Promise<Map<number, any>>>();
+
+async function fetchLaundryParticipantMetaMap(ids: number[]): Promise<Map<number, any>> {
+  const sortedUnique = Array.from(
+    new Set(ids.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0))
+  ).sort((a, b) => a - b);
+  if (sortedUnique.length === 0) return new Map();
+
+  const key = sortedUnique.join(',');
+  const cached = laundryParticipantMetaCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < 5_000) {
+    return cached.map;
+  }
+  const existingFlight = inFlightLaundryParticipantMeta.get(key);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const flight = (async () => {
+    const map = new Map<number, any>();
+    try {
+      const { data, error } = await supabase.rpc('fn_get_laundry_orders_participant_meta', {
+        p_laundry_order_ids: sortedUnique,
+      });
+      if (!error && Array.isArray(data)) {
+        data.forEach((row: any) => {
+          const id = Number(row?.laundry_order_id ?? row?.order_id ?? row?.id);
+          if (Number.isFinite(id) && id > 0) {
+            map.set(id, row);
+          }
+        });
+        laundryParticipantMetaCache.set(key, { map, fetchedAt: Date.now() });
+      }
+    } catch {}
+    return map;
+  })().finally(() => {
+    inFlightLaundryParticipantMeta.delete(key);
+  });
+  inFlightLaundryParticipantMeta.set(key, flight);
+  return flight;
+}
+
 export class LaundryService {
+  static async enrichLaundryOrdersParticipantMeta(orders: LaundryOrder[]): Promise<LaundryOrder[]> {
+    if (!Array.isArray(orders) || orders.length === 0) return [];
+    const metaMap = await fetchLaundryParticipantMetaMap(orders.map((o) => Number(o.id)));
+    if (metaMap.size === 0) return orders;
+    return orders.map((o) => {
+      const meta = metaMap.get(Number(o.id));
+      if (!meta) return o;
+      return {
+        ...o,
+        shop_phone: meta.shop_phone ?? o.shop_phone ?? null,
+        customer_phone: o.customer_phone || meta.customer_phone || '',
+        leg1_rider_name: meta.leg1_rider_name ?? o.leg1_rider_name ?? null,
+        leg1_rider_phone: meta.leg1_rider_phone ?? o.leg1_rider_phone ?? null,
+        leg1_rider_plate: meta.leg1_rider_plate ?? o.leg1_rider_plate ?? null,
+        leg2_rider_name: meta.leg2_rider_name ?? o.leg2_rider_name ?? null,
+        leg2_rider_phone: meta.leg2_rider_phone ?? o.leg2_rider_phone ?? null,
+        leg2_rider_plate: meta.leg2_rider_plate ?? o.leg2_rider_plate ?? null,
+      };
+    });
+  }
   static async listPublicProviders(onlyOpen: boolean = false): Promise<PublicLaundryProvider[]> {
     const { data, error } = await supabase.rpc('fn_list_public_laundry_providers', {
       p_limit: 100,
@@ -561,7 +640,8 @@ export class LaundryService {
       .eq('id', id)
       .maybeSingle();
     if (error || !data) return null;
-    return data as LaundryOrder;
+    const [enriched] = await this.enrichLaundryOrdersParticipantMeta([data as LaundryOrder]);
+    return enriched || (data as LaundryOrder);
   }
 
   static async listStatusLogs(laundryOrderId: number): Promise<LaundryStatusLog[]> {
@@ -581,7 +661,7 @@ export class LaundryService {
       .eq('customer_id', customerId)
       .order('created_at', { ascending: false });
     if (error || !Array.isArray(data)) return [];
-    return data as LaundryOrder[];
+    return this.enrichLaundryOrdersParticipantMeta(data as LaundryOrder[]);
   }
 
   static async listMerchantOrders(merchantId: number): Promise<LaundryOrder[]> {
@@ -591,7 +671,7 @@ export class LaundryService {
       .eq('merchant_id', merchantId)
       .order('created_at', { ascending: false });
     if (error || !Array.isArray(data)) return [];
-    return data as LaundryOrder[];
+    return this.enrichLaundryOrdersParticipantMeta(data as LaundryOrder[]);
   }
 
   static async listOpenRiderLegJobs(): Promise<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>> {
@@ -609,8 +689,9 @@ export class LaundryService {
       rows = data as LaundryOrder[];
     }
 
+    const enrichedRows = await this.enrichLaundryOrdersParticipantMeta(rows);
     const out: Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }> = [];
-    for (const row of rows) {
+    for (const row of enrichedRows) {
       if (row.leg1_status === 'open' && !row.leg1_rider_id && row.status === 'pickup_in_progress') {
         out.push({ order: row, leg: 'leg1' });
       }
@@ -633,8 +714,9 @@ export class LaundryService {
       .order('updated_at', { ascending: false });
     if (error || !Array.isArray(data)) return [];
 
+    const enrichedRows = await this.enrichLaundryOrdersParticipantMeta(data as LaundryOrder[]);
     const out: Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }> = [];
-    for (const row of data as LaundryOrder[]) {
+    for (const row of enrichedRows) {
       if (row.leg1_rider_id === riderId && ['assigned', 'picked_up'].includes(row.leg1_status)) {
         out.push({ order: row, leg: 'leg1' });
       }
@@ -989,11 +1071,58 @@ export class LaundryService {
 
   static subscribeLaundryOrders(
     callback: (order: LaundryOrder) => void,
-    orderId?: number
+    orderIdOrOpts?: number | SubscribeLaundryOrdersOptions
   ): () => void {
-    const channelName = orderId
-      ? `laundry-order-${orderId}-${Date.now()}`
+    const opts: SubscribeLaundryOrdersOptions =
+      typeof orderIdOrOpts === 'number'
+        ? { orderId: orderIdOrOpts }
+        : orderIdOrOpts && typeof orderIdOrOpts === 'object'
+        ? orderIdOrOpts
+        : {};
+    const validOrderId = Number.isFinite(Number(opts.orderId)) && Number(opts.orderId) > 0 ? Math.floor(Number(opts.orderId)) : 0;
+    const validMerchantId = Number.isFinite(Number(opts.merchantId)) && Number(opts.merchantId) > 0 ? Math.floor(Number(opts.merchantId)) : 0;
+    const validCustomerId = Number.isFinite(Number(opts.customerId)) && Number(opts.customerId) > 0 ? Math.floor(Number(opts.customerId)) : 0;
+    const validRiderId = Number.isFinite(Number(opts.riderId)) && Number(opts.riderId) > 0 ? Math.floor(Number(opts.riderId)) : 0;
+    const debounceMs = Number.isFinite(Number(opts.debounceMs)) && Number(opts.debounceMs) > 0 ? Math.floor(Number(opts.debounceMs)) : 0;
+
+    const filter = validOrderId
+      ? `id=eq.${validOrderId}`
+      : validMerchantId
+      ? `merchant_id=eq.${validMerchantId}`
+      : validCustomerId
+      ? `customer_id=eq.${validCustomerId}`
+      : undefined;
+
+    const channelName = validOrderId
+      ? `laundry-order-${validOrderId}-${Date.now()}`
+      : validMerchantId
+      ? `laundry-merchant-${validMerchantId}-${Date.now()}`
+      : validCustomerId
+      ? `laundry-customer-${validCustomerId}-${Date.now()}`
+      : validRiderId
+      ? `laundry-rider-${validRiderId}-${Date.now()}`
       : `laundry-orders-all-${Date.now()}`;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingOrder: LaundryOrder | null = null;
+
+    const emit = (ord: LaundryOrder) => {
+      if (debounceMs > 0) {
+        pendingOrder = ord;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          debounceTimer = null;
+          if (pendingOrder) {
+            const toSend = pendingOrder;
+            pendingOrder = null;
+            callback(toSend);
+          }
+        }, debounceMs);
+      } else {
+        callback(ord);
+      }
+    };
+
     const channel = supabase
       .channel(channelName)
       .on(
@@ -1002,17 +1131,31 @@ export class LaundryService {
           event: '*',
           schema: 'public',
           table: 'laundry_orders',
-          ...(orderId ? { filter: `id=eq.${orderId}` } : {}),
+          ...(filter ? { filter } : {}),
         },
         (payload) => {
-          if (payload.new && typeof payload.new === 'object') {
-            callback(payload.new as LaundryOrder);
+          const nextRow = payload.new && typeof payload.new === 'object' ? (payload.new as LaundryOrder) : null;
+          const oldRow = payload.old && typeof payload.old === 'object' ? (payload.old as Partial<LaundryOrder>) : null;
+          if (!nextRow) return;
+          if (validRiderId && !opts.includeAvailableLegs) {
+            const involvesRider =
+              Number(nextRow.leg1_rider_id) === validRiderId ||
+              Number(nextRow.leg2_rider_id) === validRiderId ||
+              Number(oldRow?.leg1_rider_id) === validRiderId ||
+              Number(oldRow?.leg2_rider_id) === validRiderId;
+            if (!involvesRider) return;
           }
+          emit(nextRow);
         }
       )
       .subscribe();
 
     return () => {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      pendingOrder = null;
       supabase.removeChannel(channel).catch(() => {});
     };
   }

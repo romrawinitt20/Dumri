@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -158,30 +159,35 @@ export default function RiderHomeScreen() {
     }
   }, [riderId]);
 
+  const skipInitialFocusRef = useRef<number>(0);
+
   useFocusEffect(
     useCallback(() => {
-      if (riderId) {
-        DemoStore.getRiderReviewSummary(riderId)
-          .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
-          .catch(() => {});
-        RiderProfileService.getRiderProfile(riderId)
-          .then((res) => {
-            if (res?.profile) {
-              setRiderProfile(res.profile);
-              const dual =
-                res.profile.vehicle_type === 'dual' ||
-                Boolean(res.profile.motorcycle_plate && res.profile.car_plate);
-              const mode: 'motorcycle' | 'car' =
-                res.profile.active_vehicle_type === 'car' ||
-                (!dual && res.profile.vehicle_type === 'car')
-                  ? 'car'
-                  : 'motorcycle';
-              setActiveVehicle(mode);
-            }
-          })
-          .catch(() => {});
-        void refreshCreditSnapshot();
+      if (!riderId) return;
+      if (skipInitialFocusRef.current !== riderId) {
+        skipInitialFocusRef.current = riderId;
+        return;
       }
+      DemoStore.getRiderReviewSummary(riderId)
+        .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
+        .catch(() => {});
+      RiderProfileService.getRiderProfile(riderId)
+        .then((res) => {
+          if (res?.profile) {
+            setRiderProfile(res.profile);
+            const dual =
+              res.profile.vehicle_type === 'dual' ||
+              Boolean(res.profile.motorcycle_plate && res.profile.car_plate);
+            const mode: 'motorcycle' | 'car' =
+              res.profile.active_vehicle_type === 'car' ||
+              (!dual && res.profile.vehicle_type === 'car')
+                ? 'car'
+                : 'motorcycle';
+            setActiveVehicle(mode);
+          }
+        })
+        .catch(() => {});
+      void refreshCreditSnapshot();
     }, [riderId, refreshCreditSnapshot])
   );
   const activeJobsCountRef = useRef<number>(0);
@@ -199,6 +205,7 @@ export default function RiderHomeScreen() {
   const [laundryOpenJobs, setLaundryOpenJobs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
   const [laundryActiveLegs, setLaundryActiveLegs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
   const [laundryBusyKey, setLaundryBusyKey] = useState<string | null>(null);
+  const laundryMutatingRef = useRef(false);
 
   const riderJobPhase = useMemo(
     () => resolveRiderJobPhase(activeRiderOrders, laundryActiveLegs),
@@ -499,19 +506,23 @@ export default function RiderHomeScreen() {
   useEffect(() => {
     if (!isOnline) return;
     const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
       loadAvailableJobsRef.current();
     }, 20000);
     return () => clearInterval(timer);
   }, [isOnline]);
 
-  // Real-time listener for 2-leg laundry jobs
+  // Real-time listener for 2-leg laundry jobs (only when online in motorcycle mode)
   useEffect(() => {
-    if (!riderId) return;
-    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
-      void loadAvailableJobs();
-    });
+    if (!riderId || !isOnline || activeVehicleMode !== 'motorcycle') return;
+    const unsubLaundry = LaundryService.subscribeLaundryOrders(
+      () => {
+        void loadAvailableJobs();
+      },
+      { includeAvailableLegs: true, debounceMs: 350 }
+    );
     return () => unsubLaundry();
-  }, [riderId, isOnline]);
+  }, [riderId, isOnline, activeVehicleMode]);
 
   useOrderRealtime({
     riderId: riderId || undefined,
@@ -587,16 +598,6 @@ export default function RiderHomeScreen() {
       const latestCredit = await refreshCreditSnapshot();
       if (latestCredit?.isDebtOverdue) {
         currentOnlineState = false;
-      }
-
-      // 4. Keep Supabase in sync with rider's sovereign choice
-      try {
-        await supabase
-          .from('rider_profiles')
-          .update({ is_online: currentOnlineState })
-          .eq('user_id', riderId);
-      } catch (dbErr) {
-        console.warn('Supabase rider_profiles sync note:', dbErr);
       }
 
       if (currentOnlineState) {
@@ -1123,12 +1124,13 @@ export default function RiderHomeScreen() {
   };
 
   const handleAcceptLaundryLeg = async (order: LaundryOrder, leg: 'leg1' | 'leg2') => {
-    if (!riderId) return;
+    if (!riderId || laundryMutatingRef.current) return;
     if (activeJobsCount + laundryActiveLegs.length >= 3) {
       showAlert('คิวงานเต็ม 3/3 งาน', 'กรุณาปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานซัก-อบผ้าเพิ่มครับ');
       return;
     }
     const busyKey = `accept-${leg}-${order.id}`;
+    laundryMutatingRef.current = true;
     try {
       setLaundryBusyKey(busyKey);
       await LaundryService.riderAcceptLeg(order.id, riderId, leg);
@@ -1143,6 +1145,7 @@ export default function RiderHomeScreen() {
     } catch (err: any) {
       showAlert('รับงานไม่สำเร็จ', err?.message || 'งานนี้อาจถูกรับไปแล้ว');
     } finally {
+      laundryMutatingRef.current = false;
       setLaundryBusyKey(null);
     }
   };
@@ -1158,7 +1161,9 @@ export default function RiderHomeScreen() {
           text: 'ยืนยันยกเลิกขางาน',
           style: 'destructive',
           onPress: async () => {
+            if (laundryMutatingRef.current) return;
             const busyKey = `cancel-${leg}-${order.id}`;
+            laundryMutatingRef.current = true;
             try {
               setLaundryBusyKey(busyKey);
               await LaundryService.riderCancelLeg(
@@ -1171,6 +1176,7 @@ export default function RiderHomeScreen() {
             } catch (err: any) {
               showAlert('ยกเลิกไม่สำเร็จ', err?.message || 'ไม่สามารถยกเลิกขางานนี้ได้');
             } finally {
+              laundryMutatingRef.current = false;
               setLaundryBusyKey(null);
             }
           },
@@ -1180,10 +1186,12 @@ export default function RiderHomeScreen() {
   };
 
   const handleLaundryLeg1Pickup = async (order: LaundryOrder) => {
-    if (!riderId) return;
+    if (!riderId || laundryMutatingRef.current) return;
     const photo = await pickLaundryProofPhoto();
     if (!photo) return;
+    if (laundryMutatingRef.current) return;
     const busyKey = `pickup-leg1-${order.id}`;
+    laundryMutatingRef.current = true;
     try {
       setLaundryBusyKey(busyKey);
       await LaundryService.riderCompleteLeg1Pickup(order.id, riderId, photo.uri, photo.base64);
@@ -1192,15 +1200,18 @@ export default function RiderHomeScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอัปโหลดรูปรับผ้าได้');
     } finally {
+      laundryMutatingRef.current = false;
       setLaundryBusyKey(null);
     }
   };
 
   const handleLaundryLeg1Dropoff = async (order: LaundryOrder) => {
-    if (!riderId) return;
+    if (!riderId || laundryMutatingRef.current) return;
     const photo = await pickLaundryProofPhoto();
     if (!photo) return;
+    if (laundryMutatingRef.current) return;
     const busyKey = `dropoff-leg1-${order.id}`;
+    laundryMutatingRef.current = true;
     try {
       setLaundryBusyKey(busyKey);
       const updated = await LaundryService.riderCompleteLeg1Dropoff(order.id, riderId, photo.uri, photo.base64);
@@ -1214,15 +1225,18 @@ export default function RiderHomeScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกการส่งถึงจุดซักได้');
     } finally {
+      laundryMutatingRef.current = false;
       setLaundryBusyKey(null);
     }
   };
 
   const handleLaundryLeg2Delivery = async (order: LaundryOrder) => {
-    if (!riderId) return;
+    if (!riderId || laundryMutatingRef.current) return;
     const photo = await pickLaundryProofPhoto();
     if (!photo) return;
+    if (laundryMutatingRef.current) return;
     const busyKey = `deliver-leg2-${order.id}`;
+    laundryMutatingRef.current = true;
     try {
       setLaundryBusyKey(busyKey);
       await LaundryService.riderCompleteLeg2Delivery(order.id, riderId, photo.uri, photo.base64);
@@ -1234,6 +1248,7 @@ export default function RiderHomeScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปิดงานส่งผ้าคืนได้');
     } finally {
+      laundryMutatingRef.current = false;
       setLaundryBusyKey(null);
     }
   };
@@ -1811,6 +1826,23 @@ export default function RiderHomeScreen() {
                       >
                         <Text style={[styles.laundryUtilityBtnText, { color: '#0369A1' }]}>
                           📞 โทรลูกค้า ({order.customer_phone})
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    {order.shop_phone ? (
+                      <TouchableOpacity
+                        style={[styles.laundryUtilityBtn, styles.laundryUtilityCallBtn]}
+                        onPress={() =>
+                          void callPhoneNumber(
+                            order.shop_phone,
+                            (order as any).provider_name || order.shop_name || 'ร้านซัก-อบผ้า'
+                          )
+                        }
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.laundryUtilityBtnText, { color: '#0F172A' }]}>
+                          📞 โทรหาร้านซัก
                         </Text>
                       </TouchableOpacity>
                     ) : null}

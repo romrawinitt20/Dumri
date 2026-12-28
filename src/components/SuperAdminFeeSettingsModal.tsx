@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -42,6 +42,7 @@ export function SuperAdminFeeSettingsModal({
 }: SuperAdminFeeSettingsModalProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [activeTab, setActiveTab] = useState<FeeSettingsModalTab>(initialTab);
 
   // Form State — GP & Platform Fees
@@ -169,6 +170,7 @@ export function SuperAdminFeeSettingsModal({
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (!isSuperAdmin) {
       showAlert('จำกัดสิทธิ์', 'เฉพาะ Super Admin เท่านั้นที่สามารถเปลี่ยนค่า GP และค่าธรรมเนียมได้');
       return;
@@ -204,10 +206,21 @@ export function SuperAdminFeeSettingsModal({
     const t2Max = parseFloat(tier2Max);
     const t2Fee = parseFloat(tier2Fee);
     const t3Fee = parseFloat(tier3Fee);
+    const flatVal = parseFloat(merchantFlatFee);
+
+    if (merchantFeeEnabled && merchantFeeType === 'flat') {
+      if (isNaN(flatVal) || flatVal < 0) {
+        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณากรอกค่าบริการร้านค้าแบบคงที่เป็นตัวเลข (>= 0)');
+        return;
+      }
+    }
 
     if (merchantFeeEnabled && merchantFeeType === 'tiered') {
-      if (isNaN(t1Max) || isNaN(t1Fee) || isNaN(t2Max) || isNaN(t2Fee) || isNaN(t3Fee)) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณากรอกตัวเลขสำหรับขั้นบันไดร้านค้าให้ครบทุกช่อง');
+      if (
+        isNaN(t1Max) || isNaN(t1Fee) || isNaN(t2Max) || isNaN(t2Fee) || isNaN(t3Fee) ||
+        t1Fee < 0 || t2Fee < 0 || t3Fee < 0
+      ) {
+        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณากรอกตัวเลขสำหรับขั้นบันไดร้านค้า (>= 0) ให้ครบทุกช่อง');
         return;
       }
       if (t2Max <= t1Max) {
@@ -215,6 +228,13 @@ export function SuperAdminFeeSettingsModal({
         return;
       }
     }
+
+    const safeFlatFee = Number.isFinite(flatVal) && flatVal >= 0 ? flatVal : 2;
+    const safeT1Max = Number.isFinite(t1Max) && t1Max > 0 ? t1Max : 200;
+    const safeT1Fee = Number.isFinite(t1Fee) && t1Fee >= 0 ? t1Fee : 2;
+    const safeT2Max = Number.isFinite(t2Max) && t2Max > safeT1Max ? t2Max : Math.max(safeT1Max + 1, 500);
+    const safeT2Fee = Number.isFinite(t2Fee) && t2Fee >= 0 ? t2Fee : 5;
+    const safeT3Fee = Number.isFinite(t3Fee) && t3Fee >= 0 ? t3Fee : 7;
 
     const fBase = parseFloat(foodBaseFare);
     const fR2 = parseFloat(foodTier2Rate);
@@ -282,10 +302,11 @@ export function SuperAdminFeeSettingsModal({
       return;
     }
 
+    savingRef.current = true;
     try {
       setSaving(true);
       const updated = await PlatformSettingsService.updateSettings(adminAccess, {
-        gp_percent: t2Gp,
+        gp_percent: t1Gp,
         gp_tier_1_max_orders: t1Orders,
         gp_tier_1_percent: t1Gp,
         gp_tier_2_max_orders: t2Orders,
@@ -296,12 +317,12 @@ export function SuperAdminFeeSettingsModal({
         customer_fee_amount: customerFeeEnabled ? custAmountNum : 0,
         merchant_fee_enabled: merchantFeeEnabled,
         merchant_fee_type: merchantFeeEnabled ? merchantFeeType : 'none',
-        merchant_flat_fee: parseFloat(merchantFlatFee) || 0,
-        merchant_tier_1_max: t1Max,
-        merchant_tier_1_fee: t1Fee,
-        merchant_tier_2_max: t2Max,
-        merchant_tier_2_fee: t2Fee,
-        merchant_tier_3_fee: t3Fee,
+        merchant_flat_fee: safeFlatFee,
+        merchant_tier_1_max: safeT1Max,
+        merchant_tier_1_fee: safeT1Fee,
+        merchant_tier_2_max: safeT2Max,
+        merchant_tier_2_fee: safeT2Fee,
+        merchant_tier_3_fee: safeT3Fee,
         food_base_fare: Math.round(fBase),
         food_tier2_per_km: fR2,
         food_tier3_per_km: fR3,
@@ -335,12 +356,14 @@ export function SuperAdminFeeSettingsModal({
     } catch (err: any) {
       showAlert('บันทึกไม่สำเร็จ', err?.message || 'เกิดข้อผิดพลาดในการบันทึก');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleReset = async () => {
-    if (!isSuperAdmin) return;
+    if (savingRef.current || !isSuperAdmin) return;
+    savingRef.current = true;
     try {
       setSaving(true);
       const reset = await PlatformSettingsService.resetToDefaults(adminAccess);
@@ -390,6 +413,7 @@ export function SuperAdminFeeSettingsModal({
     } catch (err: any) {
       showAlert('ข้อผิดพลาด', err?.message);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -1405,7 +1429,7 @@ export function SuperAdminFeeSettingsModal({
                 <View style={styles.recapLine}>
                   <Text style={styles.recapRole}>🏪 ฝั่งร้านค้า:</Text>
                   <Text style={styles.recapDesc}>
-                    ค่า GP <Text style={{ color: '#B45309', fontWeight: '800' }}>{gpPercent}%</Text> +{' '}
+                    ค่า GP <Text style={{ color: '#B45309', fontWeight: '800' }}>{gpTier1Percent}% / {gpTier2Percent}% / {gpTier3Percent}%</Text> +{' '}
                     <Text style={{ color: '#B45309', fontWeight: '800' }}>
                       {!merchantFeeEnabled
                         ? 'ไม่คิดค่าบริการระบบ'

@@ -11,6 +11,9 @@ export type MerchantDaySchedule = {
 };
 
 const STORAGE_KEY_PREFIX = 'dumri_merchant_hours_v1_';
+const HOURS_CACHE_TTL_MS = 60_000;
+const hoursCache = new Map<number, { data: MerchantDaySchedule[]; fetchedAt: number }>();
+const inFlightHours = new Map<number, Promise<MerchantDaySchedule[]>>();
 
 /** Display order: Monday (1) -> Sunday (0), matching ShopeeFood / Thai business week */
 export const THAI_WEEKDAY_ORDER: Array<{ weekday: number; label: string; shortLabel: string }> = [
@@ -208,48 +211,66 @@ export const MerchantHoursService = {
     const safeId = Number(merchantId);
     if (!Number.isFinite(safeId) || safeId <= 0) return defaults;
 
-    // 1. Online-first: public.merchant_hours
-    try {
-      const { data, error } = await supabase
-        .from('merchant_hours')
-        .select('weekday, open_time, close_time, is_open')
-        .eq('merchant_id', safeId);
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const byDay = new Map<number, any>();
-        data.forEach((row: any) => {
-          byDay.set(Number(row.weekday), row);
-        });
-        const merged = THAI_WEEKDAY_ORDER.map((d) => {
-          const r = byDay.get(d.weekday);
-          return {
-            weekday: d.weekday,
-            label: d.label,
-            shortLabel: d.shortLabel,
-            is_open: r ? r.is_open !== false : true,
-            open_time: normalizeTimeHHMM(r?.open_time, '08:00'),
-            close_time: normalizeTimeHHMM(r?.close_time, '17:00'),
-          };
-        });
-        await AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${safeId}`, JSON.stringify(merged)).catch(() => {});
-        return merged;
-      }
-    } catch (e) {
-      console.warn('MerchantHoursService.getHours warning:', e);
+    const cached = hoursCache.get(safeId);
+    if (cached && Date.now() - cached.fetchedAt < HOURS_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const inFlight = inFlightHours.get(safeId);
+    if (inFlight) {
+      return inFlight;
     }
 
-    // 2. Local cache fallback
-    try {
-      const cached = await AsyncStorage.getItem(`${STORAGE_KEY_PREFIX}${safeId}`);
-      if (cached) {
-        const parsed = JSON.parse(cached) as MerchantDaySchedule[];
-        if (Array.isArray(parsed) && parsed.length === 7) {
-          return parsed;
-        }
-      }
-    } catch {}
+    const flight = (async (): Promise<MerchantDaySchedule[]> => {
+      // 1. Online-first: public.merchant_hours
+      try {
+        const { data, error } = await supabase
+          .from('merchant_hours')
+          .select('weekday, open_time, close_time, is_open')
+          .eq('merchant_id', safeId);
 
-    return defaults;
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const byDay = new Map<number, any>();
+          data.forEach((row: any) => {
+            byDay.set(Number(row.weekday), row);
+          });
+          const merged = THAI_WEEKDAY_ORDER.map((d) => {
+            const r = byDay.get(d.weekday);
+            return {
+              weekday: d.weekday,
+              label: d.label,
+              shortLabel: d.shortLabel,
+              is_open: r ? r.is_open !== false : true,
+              open_time: normalizeTimeHHMM(r?.open_time, '08:00'),
+              close_time: normalizeTimeHHMM(r?.close_time, '17:00'),
+            };
+          });
+          hoursCache.set(safeId, { data: merged, fetchedAt: Date.now() });
+          await AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${safeId}`, JSON.stringify(merged)).catch(() => {});
+          return merged;
+        }
+      } catch (e) {
+        console.warn('MerchantHoursService.getHours warning:', e);
+      }
+
+      // 2. Local cache fallback
+      try {
+        const cachedRaw = await AsyncStorage.getItem(`${STORAGE_KEY_PREFIX}${safeId}`);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw) as MerchantDaySchedule[];
+          if (Array.isArray(parsed) && parsed.length === 7) {
+            hoursCache.set(safeId, { data: parsed, fetchedAt: Date.now() });
+            return parsed;
+          }
+        }
+      } catch {}
+
+      hoursCache.set(safeId, { data: defaults, fetchedAt: Date.now() });
+      return defaults;
+    })().finally(() => {
+      inFlightHours.delete(safeId);
+    });
+    inFlightHours.set(safeId, flight);
+    return flight;
   },
 
   async saveDaySchedule(
@@ -258,6 +279,7 @@ export const MerchantHoursService = {
   ): Promise<MerchantDaySchedule[]> {
     const safeId = Number(merchantId);
     const current = await this.getHours(safeId);
+    hoursCache.delete(safeId);
     const openTime = normalizeTimeHHMM(day.open_time, '08:00');
     const closeTime = normalizeTimeHHMM(day.close_time, '17:00');
 
@@ -325,6 +347,7 @@ export const MerchantHoursService = {
       console.warn('MerchantHoursService.saveDaySchedule sync warning:', e);
     }
 
+    hoursCache.set(safeId, { data: updated, fetchedAt: Date.now() });
     return updated;
   },
 };

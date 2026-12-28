@@ -43,6 +43,37 @@ export interface SensitiveRiderUpdateInput {
 }
 
 export class RiderProfileService {
+  private static riderProfileCache = new Map<
+    number,
+    {
+      data: {
+        profile: RiderProfile;
+        fullName: string;
+        phone: string;
+        email: string;
+        avatarUrl: string | null;
+      };
+      fetchedAt: number;
+    }
+  >();
+  private static inFlightRiderProfile = new Map<
+    number,
+    Promise<{
+      profile: RiderProfile;
+      fullName: string;
+      phone: string;
+      email: string;
+      avatarUrl: string | null;
+    }>
+  >();
+  private static myChangeRequestsCache = new Map<
+    number,
+    { items: RiderProfileChangeRequest[]; fetchedAt: number }
+  >();
+  private static inFlightMyChangeRequests = new Map<
+    number,
+    Promise<RiderProfileChangeRequest[]>
+  >();
   private static createEmptyProfile(riderId: number): RiderProfile {
     return {
       user_id: Number.isFinite(riderId) && riderId > 0 ? riderId : 0,
@@ -102,6 +133,35 @@ export class RiderProfileService {
         avatarUrl: null,
       };
     }
+
+    const cached = this.riderProfileCache.get(rId);
+    if (cached && Date.now() - cached.fetchedAt < 10_000) {
+      return cached.data;
+    }
+    const inFlight = this.inFlightRiderProfile.get(rId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const flight = this.fetchRiderProfileInternal(rId)
+      .then((res) => {
+        this.riderProfileCache.set(rId, { data: res, fetchedAt: Date.now() });
+        return res;
+      })
+      .finally(() => {
+        this.inFlightRiderProfile.delete(rId);
+      });
+    this.inFlightRiderProfile.set(rId, flight);
+    return flight;
+  }
+
+  private static async fetchRiderProfileInternal(rId: number): Promise<{
+    profile: RiderProfile;
+    fullName: string;
+    phone: string;
+    email: string;
+    avatarUrl: string | null;
+  }> {
 
     // 1. Online-first: Fetch authoritative rider profile & user info from Supabase
     try {
@@ -284,6 +344,7 @@ export class RiderProfileService {
       }
     }
 
+    this.riderProfileCache.delete(riderId);
     return updatedProfile;
   }
 
@@ -552,6 +613,7 @@ export class RiderProfileService {
       );
       filtered.unshift(mapped);
       await AsyncStorage.setItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS, JSON.stringify(filtered)).catch(() => {});
+      this.myChangeRequestsCache.delete(riderId);
       return mapped;
     }
 
@@ -600,22 +662,41 @@ export class RiderProfileService {
   static async getMyChangeRequests(
     riderId: number
   ): Promise<RiderProfileChangeRequest[]> {
-    try {
-      const { data: sessData } = await supabase.auth.getSession();
-      if (sessData?.session?.user) {
-        const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
-          p_limit: 20,
-        });
-        if (!error && Array.isArray(data)) {
-          const riderRows = data.filter(
-            (r: any) => !r?.partner_role || r.partner_role === 'rider'
-          );
-          return Promise.all(riderRows.map((r: any) => this.mapDbChangeRow(r)));
+    const rId = Number(riderId);
+    const cached = this.myChangeRequestsCache.get(rId);
+    if (cached && Date.now() - cached.fetchedAt < 5_000) {
+      return cached.items;
+    }
+    const inFlight = this.inFlightMyChangeRequests.get(rId);
+    if (inFlight) {
+      return inFlight;
+    }
+    const flight = (async () => {
+      try {
+        const { data: sessData } = await supabase.auth.getSession();
+        if (sessData?.session?.user) {
+          const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
+            p_limit: 20,
+          });
+          if (!error && Array.isArray(data)) {
+            const riderRows = data.filter(
+              (r: any) => !r?.partner_role || r.partner_role === 'rider'
+            );
+            const mapped = await Promise.all(riderRows.map((r: any) => this.mapDbChangeRow(r)));
+            this.myChangeRequestsCache.set(rId, { items: mapped, fetchedAt: Date.now() });
+            return mapped;
+          }
         }
-      }
-    } catch {}
-    const local = await this.getLocalChangeRequests();
-    return local.filter((r) => Number(r.rider_id) === Number(riderId));
+      } catch {}
+      const local = await this.getLocalChangeRequests();
+      const filtered = local.filter((r) => Number(r.rider_id) === rId);
+      this.myChangeRequestsCache.set(rId, { items: filtered, fetchedAt: Date.now() });
+      return filtered;
+    })().finally(() => {
+      this.inFlightMyChangeRequests.delete(rId);
+    });
+    this.inFlightMyChangeRequests.set(rId, flight);
+    return flight;
   }
 
   /**
@@ -708,6 +789,8 @@ export class RiderProfileService {
       if (rpcErr) {
         throw new Error(rpcErr.message || 'ไม่สามารถอนุมัติคำขอแก้ไขข้อมูลไรเดอร์ได้');
       }
+      this.riderProfileCache.clear();
+      this.myChangeRequestsCache.clear();
       const localList = await this.getLocalChangeRequests();
       const updatedLocal = localList.map((r) =>
         r.id === trimmedId
@@ -726,6 +809,8 @@ export class RiderProfileService {
       return;
     }
 
+    this.riderProfileCache.clear();
+    this.myChangeRequestsCache.clear();
     const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
@@ -765,6 +850,7 @@ export class RiderProfileService {
       if (rpcErr) {
         throw new Error(rpcErr.message || 'ไม่สามารถปฏิเสธคำขอแก้ไขข้อมูลไรเดอร์ได้');
       }
+      this.myChangeRequestsCache.clear();
       const localList = await this.getLocalChangeRequests();
       const updatedLocal = localList.map((r) =>
         r.id === trimmedId
@@ -784,6 +870,8 @@ export class RiderProfileService {
       return;
     }
 
+    this.riderProfileCache.clear();
+    this.myChangeRequestsCache.clear();
     const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
@@ -904,6 +992,7 @@ export class RiderProfileService {
     };
 
     await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(updatedProfile));
+    this.riderProfileCache.delete(userId);
 
     return updatedProfile;
   }

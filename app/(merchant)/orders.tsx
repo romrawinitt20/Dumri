@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
+  AppState,
   View,
   Text,
   Image,
@@ -225,6 +226,7 @@ export default function MerchantOrdersScreen() {
       }
 
       let fetched: any[] = [];
+      let primaryQueryFailed = false;
       try {
         const { data, error } = await supabase
           .from('orders')
@@ -248,7 +250,9 @@ export default function MerchantOrdersScreen() {
           .order('placed_at', { ascending: false })
           .limit(150);
 
-        if (!error && data && data.length > 0) {
+        if (error) {
+          primaryQueryFailed = true;
+        } else if (data && data.length > 0) {
           fetched = data;
           if (autoAcceptOn) {
             for (const cand of fetched) {
@@ -302,72 +306,69 @@ export default function MerchantOrdersScreen() {
             }
           } catch {}
         }
-      } catch {}
+      } catch {
+        primaryQueryFailed = true;
+      }
 
-      const demoOrders = await DemoStore.getOrders();
-      const mapped = demoOrders
-        .filter((o) => o.merchant_id === merchantId)
-        .map((o) => ({
-          id: o.id,
-          order_no: o.order_no,
-          status: o.status,
-          delivery_mode: o.delivery_mode || 'delivery',
-          customer_name: o.customer_name,
-          contact_phone: o.customer_phone,
-          rider_id: o.rider_id,
-          rider_name: o.rider_id ? `ไรเดอร์ #${o.rider_id}` : null,
-          drop_address: o.delivery_address,
-          drop_detail: o.delivery_detail,
-          payment_method: o.payment_method,
-          payment_status: o.payment_status,
-          subtotal: o.subtotal,
-          merchant_discount_amount: (o as any).merchant_discount_amount ?? 0,
-          vat_enabled: o.vat_enabled,
-          vat_rate: o.vat_rate,
-          vat_mode: o.vat_mode,
-          pre_vat_subtotal: o.pre_vat_subtotal,
-          vat_amount: o.vat_amount,
-          delivery_fee: o.delivery_fee,
-          platform_fee: o.platform_fee,
-          gp_percent: o.gp_percent,
-          gp_amount: o.gp_amount,
-          merchant_platform_fee: o.merchant_platform_fee,
-          merchant_payout: o.merchant_payout,
-          total_amount: o.total_amount,
-          created_at: o.placed_at,
-          is_scheduled: Boolean(o.is_scheduled),
-          scheduled_for: o.scheduled_for,
-          merchant_alert_at: o.merchant_alert_at,
-          rider_dispatch_at: o.rider_dispatch_at,
-          merchant_scheduled_notified_at: o.merchant_scheduled_notified_at,
-          rider_scheduled_dispatched_at: o.rider_scheduled_dispatched_at,
-          accepted_at: o.accepted_at,
-          ready_at: o.ready_at,
-          picked_up_at: o.picked_up_at,
-          delivered_at: o.completed_at,
-          completed_at: o.completed_at,
-          order_note: o.order_note,
-          cancel_reason: o.cancel_reason,
-          order_items: (Array.isArray(o.items) ? o.items : []).map((it, idx) => ({
-            id: idx + 1,
-            item_name: it.name,
-            quantity: it.quantity,
-            line_total: Number(it.price || 0) * Number(it.quantity || 1),
-            note: it.note,
-            order_item_options: (it.options || []).map((opt) => ({
-              option_name: opt,
-              extra_price: 0,
+      if (primaryQueryFailed) {
+        const demoOrders = await DemoStore.getOrders();
+        const mapped = demoOrders
+          .filter((o) => o.merchant_id === merchantId)
+          .map((o) => ({
+            id: o.id,
+            order_no: o.order_no,
+            status: o.status,
+            delivery_mode: o.delivery_mode || 'delivery',
+            customer_name: o.customer_name,
+            contact_phone: o.customer_phone,
+            rider_id: o.rider_id,
+            rider_name: o.rider_id ? `ไรเดอร์ #${o.rider_id}` : null,
+            drop_address: o.delivery_address,
+            drop_detail: o.delivery_detail,
+            payment_method: o.payment_method,
+            payment_status: o.payment_status,
+            subtotal: o.subtotal,
+            merchant_discount_amount: (o as any).merchant_discount_amount ?? 0,
+            vat_enabled: o.vat_enabled,
+            vat_rate: o.vat_rate,
+            vat_mode: o.vat_mode,
+            pre_vat_subtotal: o.pre_vat_subtotal,
+            vat_amount: o.vat_amount,
+            delivery_fee: o.delivery_fee,
+            platform_fee: o.platform_fee,
+            gp_percent: o.gp_percent,
+            gp_amount: o.gp_amount,
+            merchant_platform_fee: o.merchant_platform_fee,
+            merchant_payout: o.merchant_payout,
+            total_amount: o.total_amount,
+            created_at: o.placed_at,
+            is_scheduled: Boolean(o.is_scheduled),
+            scheduled_for: o.scheduled_for,
+            merchant_alert_at: o.merchant_alert_at,
+            rider_dispatch_at: o.rider_dispatch_at,
+            merchant_scheduled_notified_at: o.merchant_scheduled_notified_at,
+            rider_scheduled_dispatched_at: o.rider_scheduled_dispatched_at,
+            accepted_at: o.accepted_at,
+            ready_at: o.ready_at,
+            picked_up_at: o.picked_up_at,
+            delivered_at: o.completed_at,
+            completed_at: o.completed_at,
+            order_note: o.order_note,
+            cancel_reason: o.cancel_reason,
+            order_items: (Array.isArray(o.items) ? o.items : []).map((it, idx) => ({
+              id: idx + 1,
+              item_name: it.name,
+              quantity: it.quantity,
+              line_total: Number(it.price || 0) * Number(it.quantity || 1),
+              note: it.note,
+              order_item_options: (it.options || []).map((opt) => ({
+                option_name: opt,
+                extra_price: 0,
+              })),
             })),
-          })),
-        }));
+          }));
 
-      if (fetched.length === 0) {
         fetched = mapped;
-      } else {
-        const existingIds = new Set(fetched.map((f) => f.id));
-        mapped.forEach((m) => {
-          if (!existingIds.has(m.id)) fetched.push(m);
-        });
       }
 
       setOrders(fetched);
@@ -385,7 +386,10 @@ export default function MerchantOrdersScreen() {
     const unsubUsb = MerchantPrinterPosService.subscribePrinterAutoEvents(() => {
       refreshPrinterLiveStatus();
     });
-    const timer = setInterval(loadOrders, 25000);
+    const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      loadOrders();
+    }, 25000);
     return () => {
       clearInterval(timer);
       unsubUsb();
@@ -927,12 +931,14 @@ export default function MerchantOrdersScreen() {
                 item.status === 'ready_for_pickup' && item.delivery_mode === 'pickup';
 
               return (
-                <TouchableOpacity
+                <View
                   key={order.id}
                   style={[styles.orderCard, isNew && styles.orderCardNew]}
-                  onPress={() => setDetailOrderId(order.id)}
-                  activeOpacity={0.85}
                 >
+                  <TouchableOpacity
+                    onPress={() => setDetailOrderId(order.id)}
+                    activeOpacity={0.85}
+                  >
                   <View style={styles.orderCardTopRow}>
                     <Text style={styles.orderNoText}>#{order.order_no || order.id}</Text>
                     <View style={[styles.statusPill, { backgroundColor: statusMeta.bg }]}>
@@ -1044,9 +1050,14 @@ export default function MerchantOrdersScreen() {
                       </View>
                     );
                   })()}
+                  </TouchableOpacity>
 
                   <View style={styles.orderCardBottomRow}>
-                    <View>
+                    <TouchableOpacity
+                      onPress={() => setDetailOrderId(order.id)}
+                      activeOpacity={0.8}
+                      style={{ flexShrink: 1 }}
+                    >
                       <Text style={styles.orderNetText}>
                         ยอดเงินสุทธิ ฿
                         {netPayout.toLocaleString('th-TH', {
@@ -1054,7 +1065,7 @@ export default function MerchantOrdersScreen() {
                           maximumFractionDigits: 2,
                         })}
                       </Text>
-                    </View>
+                    </TouchableOpacity>
 
                     {isNew && isScheduledNotYetDue && (
                       <View style={styles.scheduledWaitPill}>
@@ -1103,7 +1114,7 @@ export default function MerchantOrdersScreen() {
                       </TouchableOpacity>
                     )}
                   </View>
-                </TouchableOpacity>
+                </View>
               );
             })}
 

@@ -2,6 +2,30 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
+const KNOWN_ADMIN_SLUGS = new Set([
+  '/(admin)',
+  '/(admin)/index',
+  '/(admin)/admins',
+  '/(admin)/app-usage',
+  '/(admin)/community-sos',
+  '/(admin)/complaints',
+  '/(admin)/compliance',
+  '/(admin)/investor',
+  '/(admin)/investor-daily',
+  '/(admin)/investor-summary',
+  '/(admin)/investors-manage',
+  '/(admin)/ledger',
+  '/(admin)/policy-guide',
+  '/(admin)/settings',
+  '/(admin)/verify',
+]);
+
+function isKnownAdminRoutePathname(pathname: string | null | undefined): boolean {
+  if (typeof pathname !== 'string') return false;
+  const clean = pathname.split('?')[0].trim().replace(/\/+$/, '');
+  return KNOWN_ADMIN_SLUGS.has(clean);
+}
+
 export type PartnerAlertRole = 'merchant' | 'rider' | 'customer' | 'admin';
 
 const handledNotificationIds = new Set<string>();
@@ -70,7 +94,7 @@ export function resolveMerchantNotificationRoute(
   businessType: 'food' | 'laundry' = 'food'
 ): string {
   const payload = data && typeof data === 'object' ? data : {};
-  const chatRoute = resolveChatNotificationRoute(payload);
+  const chatRoute = resolveChatNotificationRoute(payload, 'merchant');
   if (chatRoute) return chatRoute;
   const tag = String(payload.event || payload.type || payload.service_type || '')
     .trim()
@@ -85,7 +109,7 @@ export function resolveRiderNotificationRoute(
   data: Record<string, any> | null | undefined
 ): string {
   const payload = data && typeof data === 'object' ? data : {};
-  const chatRoute = resolveChatNotificationRoute(payload);
+  const chatRoute = resolveChatNotificationRoute(payload, 'rider');
   if (chatRoute) return chatRoute;
   const tag = String(payload.event || payload.type || '')
     .trim()
@@ -112,7 +136,10 @@ export function resolveAdminNotificationRoute(
   if (actionUrl === '/(admin)/community-sos' && tag.includes('sos')) {
     return '/(admin)/community-sos?tab=sos';
   }
-  if (/^\/\(admin\)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9_=&%-]*)?$/.test(actionUrl)) {
+  if (
+    /^\/\(admin\)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9_=&%-]*)?$/.test(actionUrl) &&
+    isKnownAdminRoutePathname(actionUrl)
+  ) {
     return actionUrl;
   }
   if (tag.includes('topup') || tag.includes('credit')) {

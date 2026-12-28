@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { DBOrderItemPayload, DBBundleShopPayload } from '../context/CartContext';
 import type { PaymentMethod } from '../types/database.types';
-import { DemoStore } from './demoStore';
+import { DemoStore, type DemoOrder } from './demoStore';
 import { MenuService } from './menuService';
 import { MerchantProfileService } from './merchantProfileService';
 import { StorageUploadService } from './storageUploadService';
@@ -502,27 +502,51 @@ export async function getOrderDetail(orderId: number | string) {
     throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
   }
 
-  // 1. Query DemoStore first for instantaneous load and local updates
-  const orders = await DemoStore.getOrders();
-  const demoFound = orders.find((o) => Number(o.id) === numericId);
-
-  // 2. Query Supabase RPC with short 1200ms timeout to avoid stalls
-  let dbData: any = null;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let hasLiveSession = false;
   try {
-    const rpcPromise = supabase.rpc('fn_order_detail', { p_order_id: numericId });
-    const timeoutPromise = new Promise((_, reject) => {
-      timeoutId = setTimeout(() => reject(new Error('Supabase fn_order_detail timeout')), 5000);
-    });
-    const { data, error }: any = await Promise.race([rpcPromise, timeoutPromise]);
-    if (!error && data) {
-      // fn_order_detail returns a single JSONB object (or array in mock wrappers)
-      dbData = Array.isArray(data) ? data[0] : data;
+    const { data: sessData } = await supabase.auth.getSession();
+    hasLiveSession = Boolean(
+      sessData?.session?.user &&
+        sessData.session.access_token &&
+        !sessData.session.access_token.startsWith('token-')
+    );
+  } catch {}
+
+  const fetchOrderDetailRpc = async (): Promise<any | null> => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const rpcPromise = supabase.rpc('fn_order_detail', { p_order_id: numericId });
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Supabase fn_order_detail timeout')), 5000);
+      });
+      const { data, error }: any = await Promise.race([rpcPromise, timeoutPromise]);
+      if (!error && data) {
+        return Array.isArray(data) ? data[0] : data;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
-  } catch (err: any) {
-    // Supabase RPC unavailable or offline
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+  };
+
+  let dbData: any = null;
+  let demoFound: DemoOrder | undefined = undefined;
+
+  if (hasLiveSession) {
+    // Live session: call authoritative fn_order_detail FIRST without triggering DemoStore.getOrders()
+    dbData = await fetchOrderDetailRpc();
+    const cachedOrders = DemoStore.getCachedOrdersLocal();
+    demoFound = cachedOrders.find((o) => Number(o.id) === numericId);
+    if (!dbData && !demoFound) {
+      const orders = await DemoStore.getOrders();
+      demoFound = orders.find((o) => Number(o.id) === numericId);
+    }
+  } else {
+    const orders = await DemoStore.getOrders();
+    demoFound = orders.find((o) => Number(o.id) === numericId);
+    dbData = await fetchOrderDetailRpc();
   }
 
   // 3. Normalize & reconcile fields
@@ -807,6 +831,7 @@ export async function getOrderDetail(orderId: number | string) {
       delivered_at: dbData?.delivered_at || demoFound.completed_at || null,
       merchant_name: resolvedShopName,
       merchant_phone: resolvedMerchantPhone,
+      shop_phone: resolvedMerchantPhone,
       merchant_avatar_url: resolvedMerchantAvatarUrl,
       customer_name: resolvedCustomerName,
       customer_avatar_url: resolvedCustomerAvatarUrl,
@@ -905,6 +930,7 @@ export async function getOrderDetail(orderId: number | string) {
         delivered_at: dbData?.delivered_at || demoFound.completed_at || null,
         merchant_name: resolvedShopName,
         merchant_phone: resolvedMerchantPhone,
+        shop_phone: resolvedMerchantPhone,
         merchant_avatar_url: resolvedMerchantAvatarUrl,
         customer_name: resolvedCustomerName,
         customer_avatar_url: resolvedCustomerAvatarUrl,

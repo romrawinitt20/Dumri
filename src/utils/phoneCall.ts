@@ -28,7 +28,8 @@ export async function callPhoneNumber(
   const cleaned = cleanPhoneNumber(rawPhone);
   const digits = cleaned.replace(/\D/g, '');
 
-  if (digits.length < 9) {
+  const isEmergencyShortcode = /^1\d{2,3}$/.test(digits);
+  if (!isEmergencyShortcode && digits.length < 9) {
     showAlert('เบอร์โทรศัพท์ไม่ถูกต้อง', `หมายเลขโทรศัพท์ "${rawPhone}" ของ ${targetLabel} ไม่สมบูรณ์`);
     return false;
   }

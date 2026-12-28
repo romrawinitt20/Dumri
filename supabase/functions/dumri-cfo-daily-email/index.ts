@@ -274,44 +274,17 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "autonomous_cycle") {
-    const projectCronKey = (Deno.env.get("DUMRI_CRON_KEY") || "").trim() || providedCronKey;
-    if (projectCronKey) {
-      try {
-        const fwd = await fetch(`${supabaseUrl}/functions/v1/dumri-autonomous-hq`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-dumri-cron-key": projectCronKey },
-          body: JSON.stringify({ action: "autonomous_cycle", trigger: body.trigger || "pg_cron_vault_bridge" }),
-        });
-        const txt = await fwd.text();
-        if (fwd.ok) return new Response(txt, { status: 200, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" } });
-      } catch {}
-    }
-
-    const [{ count: openComplaints }, { count: pendingWithdrawals }, { count: queuedTasks }] = await Promise.all([
+    const [{ count: openComplaints }, { count: pendingWithdrawals }] = await Promise.all([
       db.from("complaints").select("id", { count: "exact", head: true }).eq("status", "open"),
       db.from("withdrawal_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
-      db.from("hq_tasks").select("id", { count: "exact", head: true }).eq("status", "queued"),
     ]);
-
-    await db.from("hq_autopilot_logs").insert({
-      id: `cron-heartbeat-${Date.now()}`,
-      dept_key: "cfo",
-      dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-      role_title: "Chief Financial Officer & Comptroller",
-      action_title: "Vault Cron Autopilot Heartbeat (200 OK)",
-      details: `ตรวจคิวงานจริงตามกฎข้อ 52: ร้องเรียนเปิด=${openComplaints || 0} | คำขอถอนเงิน=${pendingWithdrawals || 0} | งาน HQ ค้าง=${queuedTasks || 0}`,
-      tier: 1,
-      status: "executed",
-      source_mode: String(body.trigger || "pg_cron_15m"),
-      created_at: new Date().toISOString(),
-    });
 
     return json({
       ok: true,
       mode: "vault_cron_verified",
       openComplaints: openComplaints || 0,
       pendingWithdrawals: pendingWithdrawals || 0,
-      queuedTasks: queuedTasks || 0,
+      queuedTasks: 0,
     });
   }
 
@@ -344,35 +317,6 @@ Deno.serve(async (req: Request) => {
 
     if (merchants.length === 0 && riders.length === 0) {
       const msg = `ตรวจยอดจริงประจำวันที่ ${thaiDate} เรียบร้อยค่ะ — ยังไม่มีออเดอร์ร้านค้าหรือไรเดอร์ในวันดังกล่าว (0 รายการ) จึงไม่ส่งอีเมลรบกวนตามกฎข้อ 52 ค่ะ`;
-      await db.from("hq_tasks").insert({
-        id: `cfo-daily-email-${reportDate}-${Date.now()}`,
-        dept_key: "cfo",
-        dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-        title: `สรุปรายได้รายวันอัตโนมัติ (${thaiDate}) — ไม่มีรายการ (0 ออเดอร์)`,
-        instruction: `CFO พิมพ์ใจตัดยอดและส่งรายงานรายได้ประจำวันที่ ${reportDate} (${trigger})`,
-        status: "completed",
-        acknowledged_reply: msg,
-        execution_plan: ["คำนวณยอดจาก SQL จริง", "งดส่งอีเมลกรณี 0 ออเดอร์"],
-        actions_executed: ["merchants=0", "riders=0"],
-        result_summary: msg,
-        blockers: "",
-        sources: [],
-        ai_model: "deterministic_sql_cfo",
-        created_at: new Date().toISOString(),
-        completed_at: new Date().toISOString(),
-      });
-      await db.from("hq_autopilot_logs").insert({
-        id: `cfo-mail-zero-${reportDate}-${Date.now()}`,
-        dept_key: "cfo",
-        dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-        role_title: "Chief Financial Officer & Comptroller",
-        action_title: `CFO ตรวจยอดรายวัน ${thaiDate} (0 รายการ)`,
-        details: msg,
-        tier: 1,
-        status: "executed",
-        source_mode: trigger,
-        created_at: new Date().toISOString(),
-      });
       return json({
         ok: true,
         reportDate,
@@ -442,17 +386,23 @@ Deno.serve(async (req: Request) => {
           },
           { onConflict: "recipient_type,recipient_id,report_date" }
         );
-        await db.from("hq_ceo_escalations").insert({
-          id: `cfo-anomaly-m-${merchantId}-${reportDate}`,
-          dept_key: "cfo",
-          dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-          title: `ระงับอีเมลสรุปยอดร้าน ${m.shop_name} (${thaiDate})`,
-          category: "financial_anomaly",
-          description: `ตรวจพบความผิดปกติก่อนส่งอีเมลร้าน #${merchantId}: ${anomaly.reason}`,
-          proposed_action: "ตรวจสอบรายการออเดอร์ของร้านในวันดังกล่าว แล้วกดส่งซ้ำจากหน้า AI HQ",
-          status: "pending",
-          created_at: new Date().toISOString(),
-        });
+        try {
+          const { data: superAdmins } = await db
+            .from("admin_profiles")
+            .select("user_id")
+            .eq("is_active", true)
+            .eq("admin_level", "owner")
+            .limit(5);
+          for (const adm of superAdmins || []) {
+            await db.from("notifications").insert({
+              user_id: Number(adm.user_id),
+              type: "payment",
+              title: `⚠️ ระงับอีเมลสรุปยอดร้าน ${m.shop_name} (${thaiDate})`,
+              body: `ตรวจพบความผิดปกติร้าน #${merchantId}: ${anomaly.reason}`,
+              data: { report_date: reportDate, recipient_type: "merchant", merchant_id: merchantId, anomaly: true },
+            });
+          }
+        } catch {}
         continue;
       }
 
@@ -674,23 +624,6 @@ Deno.serve(async (req: Request) => {
     }
 
     const summary = `CFO พิมพ์ใจตัดยอดวันที่ ${thaiDate}: ร้านค้า ${merchants.length} • ไรเดอร์ ${riders.length} | ส่งเมล ${sentCount} • แจ้งในแอป ${inAppOnlyCount} • ระงับตรวจ ${heldAnomalyCount}`;
-    await db.from("hq_tasks").insert({
-      id: `cfo-daily-email-${reportDate}-${Date.now()}`,
-      dept_key: "cfo",
-      dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-      title: `ส่งสรุปรายได้รายวัน (${thaiDate}) — ร้าน ${merchants.length} / ไรเดอร์ ${riders.length}`,
-      instruction: `CFO พิมพ์ใจส่งสรุปรายได้อัตโนมัติ (${trigger})`,
-      status: heldAnomalyCount > 0 ? "needs_ceo_approval" : "completed",
-      acknowledged_reply: summary,
-      execution_plan: ["SQL ตัดยอดเวลาไทย", "CFO Reconciliation Guard", "ส่งอีเมล + แจ้งเตือนในแอป"],
-      actions_executed: [`sent=${sentCount}`, `in_app=${inAppOnlyCount}`, `held=${heldAnomalyCount}`],
-      result_summary: summary,
-      blockers: heldAnomalyCount > 0 ? `พบ ${heldAnomalyCount} รายการผิดปกติ` : "",
-      sources: [],
-      ai_model: "deterministic_sql_cfo",
-      created_at: new Date().toISOString(),
-      completed_at: new Date().toISOString(),
-    });
 
     return json({
       ok: true,

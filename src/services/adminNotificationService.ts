@@ -154,6 +154,18 @@ export function isNotificationReadForAdmin(
   return admin.sub_role === 'super_admin' ? Boolean(notif.is_read) : false;
 }
 
+const EXPIRED_DOC_CHECK_TTL_MS = 15 * 60_000;
+let lastExpiredDocCheckAt = 0;
+let lastExpiredDocCheckResult: {
+  expiredCount: number;
+  expiredRiders: Array<{
+    riderId: number;
+    fullName: string;
+    docType: 'driving_license' | 'id_card';
+    expiryDate: string;
+  }>;
+} = { expiredCount: 0, expiredRiders: [] };
+
 export class AdminNotificationService {
   static subscribe(listener: AdminNotifListener): () => void {
     notifListeners.add(listener);
@@ -635,6 +647,11 @@ export class AdminNotificationService {
       expiryDate: string;
     }>;
   }> {
+    const nowMs = Date.now();
+    if (lastExpiredDocCheckAt > 0 && nowMs - lastExpiredDocCheckAt < EXPIRED_DOC_CHECK_TTL_MS) {
+      return lastExpiredDocCheckResult;
+    }
+
     const today = new Date().toISOString().split('T')[0];
     const expiredList: Array<{
       riderId: number;
@@ -646,10 +663,16 @@ export class AdminNotificationService {
     try {
       const { data: riderRows, error } = await supabase
         .from('rider_profiles')
-        .select('*')
+        .select(
+          'user_id, vehicle_plate, zone_id, zone, license_no, national_id, license_expiry_date, id_card_expiry_date'
+        )
         .limit(500);
 
       if (error || !Array.isArray(riderRows) || riderRows.length === 0) {
+        if (!error) {
+          lastExpiredDocCheckAt = nowMs;
+          lastExpiredDocCheckResult = { expiredCount: 0, expiredRiders: [] };
+        }
         return { expiredCount: 0, expiredRiders: [] };
       }
 
@@ -660,6 +683,8 @@ export class AdminNotificationService {
       });
 
       if (candidates.length === 0) {
+        lastExpiredDocCheckAt = nowMs;
+        lastExpiredDocCheckResult = { expiredCount: 0, expiredRiders: [] };
         return { expiredCount: 0, expiredRiders: [] };
       }
 
@@ -719,7 +744,7 @@ export class AdminNotificationService {
             phone,
             vehiclePlate,
             documentType: 'id_card',
-            documentNumber: String(r.national_id || r.id_card || '-'),
+            documentNumber: String(r.national_id || '-'),
             expiryDate: idExp,
             zoneId,
             zoneName,
@@ -730,10 +755,13 @@ export class AdminNotificationService {
       return { expiredCount: 0, expiredRiders: [] };
     }
 
-    return {
+    const res = {
       expiredCount: expiredList.length,
       expiredRiders: expiredList,
     };
+    lastExpiredDocCheckAt = nowMs;
+    lastExpiredDocCheckResult = res;
+    return res;
   }
 
   static async saveAndDispatch(notif: AdminNotification): Promise<AdminNotification> {

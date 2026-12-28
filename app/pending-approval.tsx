@@ -17,6 +17,7 @@ import { RiderProfileService } from '../src/services/riderProfileService';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
 import { APP_VARIANT, isRoleAllowedInCurrentApp, isSingleRoleApp } from '../src/config/appVariant';
 import { checkPartnerProfileSubmitted } from '../src/utils/partnerOnboardingHelper';
+import { showAlert } from '../src/utils/alert';
 
 export default function PendingApprovalScreen() {
   const { session, profile, loading, refreshProfile, signOut } = useAuth();
@@ -234,7 +235,7 @@ export default function PendingApprovalScreen() {
       }
       setShowPrintModal(true);
     } catch (err: any) {
-      alert('ไม่สามารถโหลดข้อมูลใบสมัครได้: ' + (err?.message || 'เกิดข้อผิดพลาด'));
+      showAlert('ไม่สามารถโหลดข้อมูลใบสมัครได้', err?.message || 'เกิดข้อผิดพลาด');
     } finally {
       setLoadingPrint(false);
     }

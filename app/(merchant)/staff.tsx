@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Platform,
   TextInput,
   Modal,
@@ -115,8 +116,9 @@ export default function MerchantStaffScreen() {
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         return (
-          s.staff_name.toLowerCase().includes(q) ||
-          s.staff_phone.toLowerCase().includes(q)
+          String(s.staff_name || '').toLowerCase().includes(q) ||
+          String(s.staff_phone || '').toLowerCase().includes(q) ||
+          String(s.staff_email || '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -790,11 +792,8 @@ export default function MerchantStaffScreen() {
         animationType="fade"
         onRequestClose={() => setFilterSheetVisible(false)}
       >
-        <TouchableOpacity
-          style={styles.sheetBackdrop}
-          activeOpacity={1}
-          onPress={() => setFilterSheetVisible(false)}
-        >
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setFilterSheetVisible(false)} />
           <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
             <Text style={[styles.sheetTitle, { marginBottom: 10 }]}>กรองรายชื่อพนักงาน</Text>
             {[
@@ -824,7 +823,7 @@ export default function MerchantStaffScreen() {
               </TouchableOpacity>
             ))}
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
     </SafeAreaView>
   );

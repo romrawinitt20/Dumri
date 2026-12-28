@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { PlatformFinanceService } from './platformFinanceService';
 import { DemoStore } from './demoStore';
 import { WithdrawalService, WithdrawalRequest } from './withdrawalService';
 import { calculateDeliveryFee } from '../utils/pricing';
@@ -123,6 +124,7 @@ export class SystemExpenseService {
       throw mapDbError(error, 'ไม่สามารถบันทึกรายจ่ายระบบได้');
     }
 
+    PlatformFinanceService.invalidateCache();
     return mapDbRowToRecord(data);
   }
 
@@ -152,6 +154,7 @@ export class SystemExpenseService {
       throw mapDbError(error, 'ไม่สามารถแก้ไขรายการรายจ่ายระบบได้');
     }
 
+    PlatformFinanceService.invalidateCache();
     return mapDbRowToRecord(data);
   }
 
@@ -168,6 +171,7 @@ export class SystemExpenseService {
     if (error) {
       throw mapDbError(error, 'ไม่สามารถลบรายการรายจ่ายระบบได้');
     }
+    PlatformFinanceService.invalidateCache();
   }
 
   /**

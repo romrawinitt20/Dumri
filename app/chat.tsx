@@ -19,6 +19,7 @@ import { useLanguage } from '../src/context/LanguageContext';
 import { supabase } from '../src/lib/supabase';
 import {
   OrderChatService,
+  resolveCanonicalBundleRiderChatOrderId,
   resolveOrderChatChannel,
   type OrderChatChannel,
   type OrderChatMessage,
@@ -88,6 +89,7 @@ export default function OrderChatScreen() {
   const [order, setOrder] = useState<any | null>(null);
   const [messages, setMessages] = useState<OrderChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -96,15 +98,28 @@ export default function OrderChatScreen() {
 
   const isSelfPickupOrder =
     String(order?.delivery_mode || order?.order?.delivery_mode || '').toLowerCase() === 'pickup';
+  const noMerchantParty = Boolean(
+    order && !Number(order?.merchant_id || order?.order?.merchant_id || 0)
+  );
 
   useEffect(() => {
-    if (!isSelfPickupOrder) return;
-    if (senderRole === 'customer' && activeTarget !== 'merchant') {
-      setActiveTarget('merchant');
-    } else if (senderRole === 'merchant' && activeTarget !== 'customer') {
-      setActiveTarget('customer');
+    if (!order) return;
+    if (isSelfPickupOrder) {
+      if (senderRole === 'customer' && activeTarget !== 'merchant') {
+        setActiveTarget('merchant');
+      } else if (senderRole === 'merchant' && activeTarget !== 'customer') {
+        setActiveTarget('customer');
+      }
+      return;
     }
-  }, [isSelfPickupOrder, senderRole, activeTarget]);
+    if (noMerchantParty) {
+      if (senderRole === 'customer' && activeTarget !== 'rider') {
+        setActiveTarget('rider');
+      } else if (senderRole === 'rider' && activeTarget !== 'customer') {
+        setActiveTarget('customer');
+      }
+    }
+  }, [order, isSelfPickupOrder, noMerchantParty, senderRole, activeTarget]);
 
   const effectiveTarget: 'merchant' | 'rider' | 'customer' | null = isSelfPickupOrder
     ? senderRole === 'customer'
@@ -112,16 +127,39 @@ export default function OrderChatScreen() {
       : senderRole === 'merchant'
         ? 'customer'
         : activeTarget
-    : activeTarget;
+    : noMerchantParty
+      ? senderRole === 'customer'
+        ? 'rider'
+        : senderRole === 'rider'
+          ? 'customer'
+          : activeTarget
+      : activeTarget;
 
   const chatChannel: OrderChatChannel = isSelfPickupOrder
     ? 'customer_merchant'
-    : resolveOrderChatChannel(senderRole, activeTarget);
+    : noMerchantParty
+      ? 'customer_rider'
+      : resolveOrderChatChannel(senderRole, activeTarget);
+
+  const effectiveChatOrderId =
+    chatChannel === 'customer_rider' &&
+    Array.isArray(order?.bundle_orders) &&
+    order.bundle_orders.length >= 2
+      ? resolveCanonicalBundleRiderChatOrderId(orderIdNum, order.bundle_orders)
+      : orderIdNum;
+
+  const bundleHasRider =
+    Array.isArray(order?.bundle_orders) &&
+    order.bundle_orders.some(
+      (bo: any) =>
+        Boolean(bo?.rider_id) &&
+        !['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+    );
 
   const canChatInActiveChannel = !order
     ? false
     : chatChannel === 'customer_rider' || chatChannel === 'rider_merchant'
-      ? Boolean(order?.rider_id)
+      ? Boolean(order?.rider_id || (chatChannel === 'customer_rider' && bundleHasRider))
       : Boolean(order?.merchant_id);
 
   const goBackSafely = useCallback(() => {
@@ -191,41 +229,23 @@ export default function OrderChatScreen() {
         }))
   );
 
-  const loadOrderAndMessages = useCallback(async () => {
+  const loadOrderDetail = useCallback(async () => {
     if (!Number.isFinite(orderIdNum) || orderIdNum <= 0) {
+      setOrder(null);
       setLoading(false);
       return;
     }
     try {
       setLoading(true);
-      const [detailRes, msgs] = await Promise.all([
-        supabase.rpc('fn_order_detail', { p_order_id: orderIdNum }),
-        OrderChatService.getMessages(orderIdNum, { channel: chatChannel }),
-      ]);
+      const detailRes = await supabase.rpc('fn_order_detail', { p_order_id: orderIdNum });
       if (!detailRes.error && detailRes.data) {
         const row = Array.isArray(detailRes.data)
           ? detailRes.data[0]
           : detailRes.data;
-        if (row) {
-          setOrder(row);
-          const rowPickup =
-            String((row as any).delivery_mode || (row as any).order?.delivery_mode || '').toLowerCase() ===
-            'pickup';
-          if (rowPickup) {
-            const pickupChannel: OrderChatChannel = 'customer_merchant';
-            if (pickupChannel !== chatChannel) {
-              const pickupMsgs = await OrderChatService.getMessages(orderIdNum, {
-                channel: pickupChannel,
-              });
-              setMessages(pickupMsgs);
-              await OrderChatService.markAsRead(orderIdNum, senderRole, pickupChannel);
-              return;
-            }
-          }
-        }
+        setOrder(row || null);
+      } else {
+        setOrder(null);
       }
-      setMessages(msgs);
-      await OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel);
     } catch (err: any) {
       showAlert(
         tr('โหลดแชทไม่สำเร็จ', 'Failed to load chat'),
@@ -234,18 +254,46 @@ export default function OrderChatScreen() {
     } finally {
       setLoading(false);
     }
-  }, [orderIdNum, senderRole, chatChannel]);
+  }, [orderIdNum]);
 
   useEffect(() => {
-    loadOrderAndMessages();
-    if (!Number.isFinite(orderIdNum) || orderIdNum <= 0) return;
+    setOrder(null);
+    setMessages([]);
+    void loadOrderDetail();
+  }, [loadOrderDetail]);
+
+  const loadChannelMessages = useCallback(async () => {
+    if (!order || !Number.isFinite(effectiveChatOrderId) || effectiveChatOrderId <= 0) {
+      return;
+    }
+    const orderIdNum = effectiveChatOrderId;
+    try {
+      setLoadingMessages(true);
+      const msgs = await OrderChatService.getMessages(orderIdNum, { channel: chatChannel });
+      setMessages(msgs);
+      await OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel);
+    } catch (err: any) {
+      showAlert(
+        tr('โหลดข้อความแชทไม่สำเร็จ', 'Failed to load messages'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
+    } finally {
+      setLoadingMessages(false);
+    }
+  }, [order, effectiveChatOrderId, senderRole, chatChannel]);
+
+  useEffect(() => {
+    if (!order || !Number.isFinite(effectiveChatOrderId) || effectiveChatOrderId <= 0) return;
+    void loadChannelMessages();
 
     const unsub = OrderChatService.subscribe(
-      orderIdNum,
+      effectiveChatOrderId,
       (latest) => {
         setMessages(latest);
         if (latest.some((m) => m.sender !== senderRole && !m.read)) {
-          OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel).catch(() => {});
+          OrderChatService.markAsRead(effectiveChatOrderId, senderRole, chatChannel).catch(
+            () => {}
+          );
         }
       },
       chatChannel
@@ -253,7 +301,7 @@ export default function OrderChatScreen() {
     return () => {
       unsub();
     };
-  }, [loadOrderAndMessages, orderIdNum, senderRole, chatChannel]);
+  }, [order, loadChannelMessages, effectiveChatOrderId, senderRole, chatChannel]);
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -287,7 +335,7 @@ export default function OrderChatScreen() {
       setSending(true);
       setInputText('');
       await OrderChatService.sendMessage(
-        orderIdNum,
+        effectiveChatOrderId,
         clean,
         senderRole,
         senderName,
@@ -385,7 +433,7 @@ export default function OrderChatScreen() {
           : inputText.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent an order photo');
 
       await OrderChatService.sendMessage(
-        orderIdNum,
+        effectiveChatOrderId,
         defaultCaption,
         senderRole,
         senderName,
@@ -469,7 +517,11 @@ export default function OrderChatScreen() {
               active: chatChannel === 'rider_merchant',
             },
           ]
-  ).filter((tab) => !(isSelfPickupOrder && tab.target === 'rider'));
+  ).filter(
+    (tab) =>
+      !(isSelfPickupOrder && tab.target === 'rider') &&
+      !(noMerchantParty && tab.target === 'merchant')
+  );
 
   const counterpartName =
     counterpartRole === 'merchant'
@@ -544,7 +596,11 @@ export default function OrderChatScreen() {
               ),
             },
           ]
-  ).filter((item) => !(isSelfPickupOrder && item.key === 'rider'));
+  ).filter(
+    (item) =>
+      !(isSelfPickupOrder && item.key === 'rider') &&
+      !(noMerchantParty && item.key === 'shop')
+  );
 
   const handleCallTarget = (item: {
     phone: string;
@@ -751,6 +807,11 @@ export default function OrderChatScreen() {
             contentContainerStyle={styles.msgList}
             showsVerticalScrollIndicator={false}
           >
+            {loadingMessages ? (
+              <View style={{ paddingVertical: 14, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color="#0F172A" />
+              </View>
+            ) : null}
             {order && !canChatInActiveChannel ? (
               <View style={styles.waitingRiderBox}>
                 <Text style={{ fontSize: 32 }}>🛵</Text>

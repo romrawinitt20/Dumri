@@ -59,6 +59,30 @@ export interface SensitiveProfileUpdateInput {
 
 export class MerchantProfileService {
   private static coordsCache = new Map<number, { lat: number; lng: number; fetchedAt: number }>();
+  private static publicMerchantCache = new Map<number, { row: any; fetchedAt: number }>();
+  private static inFlightPublicMerchant = new Map<number, Promise<any | null>>();
+  private static myChangeRequestsCache = new Map<number, { items: MerchantProfileChangeRequest[]; fetchedAt: number }>();
+  private static inFlightMyChangeRequests = new Map<number, Promise<MerchantProfileChangeRequest[]>>();
+
+  static primePublicMerchantCache(rows: ReadonlyArray<any>): void {
+    const now = Date.now();
+    for (const row of rows || []) {
+      const mId = Number(row?.user_id ?? row?.merchant_id ?? row?.id);
+      if (!Number.isFinite(mId) || mId <= 0) continue;
+      this.publicMerchantCache.set(mId, { row, fetchedAt: now });
+      const mLat = Number(row?.lat);
+      const mLng = Number(row?.lng);
+      if (Number.isFinite(mLat) && Number.isFinite(mLng) && mLat !== 0 && mLng !== 0) {
+        this.coordsCache.set(mId, { lat: mLat, lng: mLng, fetchedAt: now });
+      }
+    }
+  }
+
+  private static invalidateMerchantCaches(merchantId: number): void {
+    this.publicMerchantCache.delete(merchantId);
+    this.coordsCache.delete(merchantId);
+    this.myChangeRequestsCache.delete(merchantId);
+  }
 
   static primeMerchantCoordinatesCache(merchantId: number, lat: number, lng: number): void {
     if (Number.isFinite(merchantId) && merchantId > 0 && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
@@ -124,23 +148,41 @@ export class MerchantProfileService {
   static async getPublicMerchant(merchantId: number): Promise<any | null> {
     const mId = Number(merchantId);
     if (!Number.isFinite(mId) || mId <= 0) return null;
-    try {
-      const { data, error } = await supabase.rpc('fn_get_public_merchant', {
-        p_merchant_id: mId,
-      });
-      if (!error && data) {
-        const row = Array.isArray(data) ? data[0] : data;
-        if (row && Number(row.user_id) > 0) {
-          const mLat = Number(row.lat);
-          const mLng = Number(row.lng);
-          if (Number.isFinite(mLat) && Number.isFinite(mLng) && mLat !== 0 && mLng !== 0) {
-            this.primeMerchantCoordinatesCache(mId, mLat, mLng);
+
+    const cached = this.publicMerchantCache.get(mId);
+    if (cached && Date.now() - cached.fetchedAt < 60_000) {
+      return cached.row;
+    }
+
+    const inFlight = this.inFlightPublicMerchant.get(mId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const flight = (async () => {
+      try {
+        const { data, error } = await supabase.rpc('fn_get_public_merchant', {
+          p_merchant_id: mId,
+        });
+        if (!error && data) {
+          const row = Array.isArray(data) ? data[0] : data;
+          if (row && Number(row.user_id) > 0) {
+            this.publicMerchantCache.set(mId, { row, fetchedAt: Date.now() });
+            const mLat = Number(row.lat);
+            const mLng = Number(row.lng);
+            if (Number.isFinite(mLat) && Number.isFinite(mLng) && mLat !== 0 && mLng !== 0) {
+              this.primeMerchantCoordinatesCache(mId, mLat, mLng);
+            }
+            return row;
           }
-          return row;
         }
-      }
-    } catch {}
-    return null;
+      } catch {}
+      return null;
+    })().finally(() => {
+      this.inFlightPublicMerchant.delete(mId);
+    });
+    this.inFlightPublicMerchant.set(mId, flight);
+    return flight;
   }
 
   /**
@@ -587,6 +629,7 @@ export class MerchantProfileService {
       console.warn('Direct update Supabase note:', e);
     }
 
+    this.invalidateMerchantCaches(merchantId);
     return updatedProfile;
   }
 
@@ -790,6 +833,7 @@ export class MerchantProfileService {
       );
       filtered.unshift(mapped);
       await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS, JSON.stringify(filtered)).catch(() => {});
+      this.myChangeRequestsCache.delete(merchantId);
       return mapped;
     }
 
@@ -839,23 +883,41 @@ export class MerchantProfileService {
   static async getMyChangeRequests(
     merchantId: number
   ): Promise<MerchantProfileChangeRequest[]> {
-    try {
-      const { data: sessData } = await supabase.auth.getSession();
-      if (sessData?.session?.user) {
-        const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
-          p_limit: 20,
-        });
-        if (!error && Array.isArray(data)) {
-          const merchantRows = data.filter(
-            (r: any) => !r?.partner_role || r.partner_role === 'merchant'
-          );
-          const mapped = await Promise.all(merchantRows.map((r: any) => this.mapDbChangeRow(r)));
-          return mapped;
+    const mId = Number(merchantId);
+    const cached = this.myChangeRequestsCache.get(mId);
+    if (cached && Date.now() - cached.fetchedAt < 5_000) {
+      return cached.items;
+    }
+    const inFlight = this.inFlightMyChangeRequests.get(mId);
+    if (inFlight) {
+      return inFlight;
+    }
+    const flight = (async () => {
+      try {
+        const { data: sessData } = await supabase.auth.getSession();
+        if (sessData?.session?.user) {
+          const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
+            p_limit: 20,
+          });
+          if (!error && Array.isArray(data)) {
+            const merchantRows = data.filter(
+              (r: any) => !r?.partner_role || r.partner_role === 'merchant'
+            );
+            const mapped = await Promise.all(merchantRows.map((r: any) => this.mapDbChangeRow(r)));
+            this.myChangeRequestsCache.set(mId, { items: mapped, fetchedAt: Date.now() });
+            return mapped;
+          }
         }
-      }
-    } catch {}
-    const local = await this.getLocalChangeRequests();
-    return local.filter((r) => Number(r.merchant_id) === Number(merchantId));
+      } catch {}
+      const local = await this.getLocalChangeRequests();
+      const filtered = local.filter((r) => Number(r.merchant_id) === mId);
+      this.myChangeRequestsCache.set(mId, { items: filtered, fetchedAt: Date.now() });
+      return filtered;
+    })().finally(() => {
+      this.inFlightMyChangeRequests.delete(mId);
+    });
+    this.inFlightMyChangeRequests.set(mId, flight);
+    return flight;
   }
 
   /**
@@ -948,6 +1010,9 @@ export class MerchantProfileService {
       if (rpcErr) {
         throw new Error(rpcErr.message || 'ไม่สามารถอนุมัติคำขอแก้ไขข้อมูลร้านค้าได้');
       }
+      this.publicMerchantCache.clear();
+      this.coordsCache.clear();
+      this.myChangeRequestsCache.clear();
       const localList = await this.getLocalChangeRequests();
       const updatedLocal = localList.map((r) =>
         r.id === trimmedId
@@ -966,6 +1031,9 @@ export class MerchantProfileService {
       return;
     }
 
+    this.publicMerchantCache.clear();
+    this.coordsCache.clear();
+    this.myChangeRequestsCache.clear();
     const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
@@ -1005,6 +1073,7 @@ export class MerchantProfileService {
       if (rpcErr) {
         throw new Error(rpcErr.message || 'ไม่สามารถปฏิเสธคำขอแก้ไขข้อมูลร้านค้าได้');
       }
+      this.myChangeRequestsCache.clear();
       const localList = await this.getLocalChangeRequests();
       const updatedLocal = localList.map((r) =>
         r.id === trimmedId
@@ -1024,6 +1093,9 @@ export class MerchantProfileService {
       return;
     }
 
+    this.publicMerchantCache.clear();
+    this.coordsCache.clear();
+    this.myChangeRequestsCache.clear();
     const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
@@ -1186,6 +1258,7 @@ export class MerchantProfileService {
           window.localStorage.removeItem(`dumri_merchant_is_open_${merchantId}`);
         } catch {}
       }
+      this.invalidateMerchantCaches(merchantId);
     } catch (e) {
       console.warn('Local merchant purge warning:', e);
     }

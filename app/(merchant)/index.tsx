@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -252,7 +253,7 @@ export default function MerchantHomeScreen() {
           const { data: liveOrderRows, error: liveOrderErr } = await supabase
             .from('orders')
             .select(
-              'id, order_no, merchant_id, status, payment_method, payment_status, subtotal, merchant_payout, gp_percent, is_scheduled, merchant_alert_at, placed_at, accepted_at, delivered_at'
+              'id, order_no, merchant_id, status, service_type, payment_method, payment_status, subtotal, merchant_payout, gp_percent, is_scheduled, merchant_alert_at, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, order_items(quantity)'
             )
             .eq('merchant_id', merchantId)
             .order('placed_at', { ascending: false })
@@ -430,22 +431,7 @@ export default function MerchantHomeScreen() {
           setReviewCount(0);
         }
 
-        let prepSourceOrders: any[] = myOrders;
-        if (resolvedBizType !== 'laundry') {
-          try {
-            const { data: slaRows, error: slaErr } = await supabase
-              .from('orders')
-              .select(
-                'id, status, service_type, accepted_at, ready_at, picked_up_at, delivered_at, order_items(quantity)'
-              )
-              .eq('merchant_id', merchantId)
-              .order('created_at', { ascending: false })
-              .limit(200);
-            if (!slaErr && Array.isArray(slaRows) && slaRows.length > 0) {
-              prepSourceOrders = slaRows;
-            }
-          } catch {}
-        }
+        const prepSourceOrders: any[] = myOrders;
         const computedPrepStats =
           resolvedBizType === 'laundry'
             ? {
@@ -480,12 +466,24 @@ export default function MerchantHomeScreen() {
 
   useEffect(() => {
     loadShopData();
-    const timer = setInterval(() => loadShopData(true), 25000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      loadShopData(true);
+    }, 25000);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        loadShopData(true);
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      appStateSub.remove();
+    };
   }, [loadShopData]);
 
   useOrderRealtime({
     merchantId: merchantId || undefined,
+    debounceMs: 250,
     onInsert: async (newOrder) => {
       if (!merchantId) return;
       const isActionable =

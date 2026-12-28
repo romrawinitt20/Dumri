@@ -3,6 +3,7 @@ import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { APP_VARIANT, isRoleAllowedInCurrentApp } from '../src/config/appVariant';
+import { getDefaultAdminRoute } from '../src/utils/adminRoleGuard';
 
 /**
  * Global Not-Found / Unmatched Route Handler
@@ -10,20 +11,28 @@ import { APP_VARIANT, isRoleAllowedInCurrentApp } from '../src/config/appVariant
  */
 export default function NotFoundScreen() {
   const router = useRouter();
-  const { session, profile, loading } = useAuth();
+  const { session, profile, loading, adminAccess, adminAccessLoading } = useAuth();
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || (profile?.role === 'admin' && adminAccessLoading)) return;
 
     if (!session || !profile || !isRoleAllowedInCurrentApp(profile.role)) {
       router.replace(APP_VARIANT === 'admin' ? '/admin/login' : '/(auth)/login');
       return;
     }
 
-    if (
-      (profile.status === 'pending' || profile.status === 'rejected') &&
-      (profile.role === 'merchant' || profile.role === 'rider')
-    ) {
+    const status = String(profile.status || '').toLowerCase();
+    const isPartnerBlocked =
+      (profile.role === 'merchant' || profile.role === 'rider') &&
+      (status === 'pending' ||
+        status === 'rejected' ||
+        status === 'suspended' ||
+        status === 'needs_revision' ||
+        status === 'disqualified');
+    const isCustomerBlocked =
+      profile.role === 'customer' && (status === 'banned' || status === 'suspended');
+
+    if (isPartnerBlocked || isCustomerBlocked) {
       router.replace('/pending-approval');
       return;
     }
@@ -36,14 +45,14 @@ export default function NotFoundScreen() {
         router.replace('/(rider)');
         break;
       case 'admin':
-        router.replace('/(admin)');
+        router.replace(getDefaultAdminRoute(adminAccess));
         break;
       case 'customer':
       default:
         router.replace('/(customer)');
         break;
     }
-  }, [session, profile, loading, router]);
+  }, [session, profile, loading, adminAccess, adminAccessLoading, router]);
 
   return (
     <View style={styles.container}>

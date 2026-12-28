@@ -171,13 +171,28 @@ export default function CustomerTabsLayout() {
     let isMounted = true;
     const checkUnread = async () => {
       try {
-        const allOrders = await DemoStore.getOrders();
-        const ongoingOrders = allOrders.filter(
-          (o) =>
-            profile?.id &&
-            Number(o.customer_id) === Number(profile.id) &&
-            !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
-        );
+        let ongoingOrders: Array<{ id: number }> = [];
+        if (profile?.id) {
+          const { data: activeRows, error: activeErr } = await supabase
+            .from('orders')
+            .select('id')
+            .eq('customer_id', profile.id)
+            .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+            .limit(30);
+          if (!activeErr && Array.isArray(activeRows)) {
+            ongoingOrders = activeRows
+              .map((r: any) => ({ id: Number(r.id) }))
+              .filter((r) => Number.isFinite(r.id) && r.id > 0);
+          } else {
+            ongoingOrders = DemoStore.getCachedOrdersLocal()
+              .filter(
+                (o) =>
+                  Number(o.customer_id) === Number(profile.id) &&
+                  !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+              )
+              .map((o) => ({ id: Number(o.id) }));
+          }
+        }
 
         let chatUnread = 0;
         if (ongoingOrders.length > 0) {
@@ -540,8 +555,7 @@ export default function CustomerTabsLayout() {
           pointerEvents="box-none"
           style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
         >
-          <TouchableOpacity
-            activeOpacity={0.9}
+          <View
             style={[
               styles.globalBannerCard,
               globalCustomerBanner.isSos && {
@@ -554,39 +568,44 @@ export default function CustomerTabsLayout() {
                   backgroundColor: '#064E3B',
                 },
             ]}
-            onPress={() => {
-              const targetRoute = globalCustomerBanner.route;
-              const oid = globalCustomerBanner.orderId;
-              setGlobalCustomerBanner(null);
-              if (targetRoute) {
-                router.push(targetRoute as any);
-              } else if (oid) {
-                router.push(`/order?id=${oid}` as any);
-              } else {
-                router.push('/(customer)/orders' as any);
-              }
-            }}
           >
-            <View
-              style={[
-                styles.globalBannerDot,
-                globalCustomerBanner.isSos && { backgroundColor: '#FCA5A5' },
-              ]}
-            />
-            <View style={{ flex: 1 }}>
-              <Text
+            <TouchableOpacity
+              activeOpacity={0.9}
+              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+              onPress={() => {
+                const targetRoute = globalCustomerBanner.route;
+                const oid = globalCustomerBanner.orderId;
+                setGlobalCustomerBanner(null);
+                if (targetRoute) {
+                  router.push(targetRoute as any);
+                } else if (oid) {
+                  router.push(`/order?id=${oid}` as any);
+                } else {
+                  router.push('/(customer)/orders' as any);
+                }
+              }}
+            >
+              <View
                 style={[
-                  styles.globalBannerTitle,
-                  globalCustomerBanner.isSos && { color: '#FEE2E2' },
+                  styles.globalBannerDot,
+                  globalCustomerBanner.isSos && { backgroundColor: '#FCA5A5' },
                 ]}
-                numberOfLines={1}
-              >
-                {globalCustomerBanner.title}
-              </Text>
-              <Text style={styles.globalBannerBody} numberOfLines={2}>
-                {globalCustomerBanner.body}
-              </Text>
-            </View>
+              />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.globalBannerTitle,
+                    globalCustomerBanner.isSos && { color: '#FEE2E2' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {globalCustomerBanner.title}
+                </Text>
+                <Text style={styles.globalBannerBody} numberOfLines={2}>
+                  {globalCustomerBanner.body}
+                </Text>
+              </View>
+            </TouchableOpacity>
             <TouchableOpacity
               hitSlop={10}
               onPress={() => setGlobalCustomerBanner(null)}
@@ -594,7 +613,7 @@ export default function CustomerTabsLayout() {
             >
               <Text style={styles.globalBannerCloseText}>×</Text>
             </TouchableOpacity>
-          </TouchableOpacity>
+          </View>
         </View>
       ) : null}
     </View>

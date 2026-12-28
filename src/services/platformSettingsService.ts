@@ -149,6 +149,9 @@ function sanitizeNumber(value: unknown, fallback: number, min: number, max: numb
 
 // In-memory cache for synchronous calculation helpers
 let cachedSettings: PlatformFinancialSettings = { ...DEFAULT_PLATFORM_SETTINGS };
+let settingsFetchedAt = 0;
+let inFlightGetSettings: Promise<PlatformFinancialSettings> | null = null;
+const SETTINGS_CACHE_TTL_MS = 60_000;
 
 export type PlatformSettingsListener = (settings: PlatformFinancialSettings) => void;
 const listeners: Set<PlatformSettingsListener> = new Set();
@@ -178,43 +181,56 @@ export interface MerchantEffectiveTierInfo extends MerchantGpTierInfo {
 
 export class PlatformSettingsService {
   /**
-   * Initializes / loads settings from AsyncStorage into memory cache.
+   * Initializes / loads settings from AsyncStorage into memory cache (60s TTL + in-flight dedup).
    */
   static async getSettings(): Promise<PlatformFinancialSettings> {
-    // 1. Try syncing authoritative settings from Supabase Cloud (public.app_settings)
-    try {
-      const { data } = await supabase
-        .from('app_settings')
-        .select('value')
-        .eq('key', CLOUD_SETTING_KEY)
-        .maybeSingle();
-      if (data?.value) {
-        const parsed = JSON.parse(data.value);
-        cachedSettings = {
-          ...DEFAULT_PLATFORM_SETTINGS,
-          ...parsed,
-        };
-        await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(cachedSettings)).catch(() => {});
-        return cachedSettings;
-      }
-    } catch {}
+    if (settingsFetchedAt > 0 && Date.now() - settingsFetchedAt < SETTINGS_CACHE_TTL_MS) {
+      return cachedSettings;
+    }
+    if (inFlightGetSettings) {
+      return inFlightGetSettings;
+    }
+    inFlightGetSettings = (async () => {
+      // 1. Try syncing authoritative settings from Supabase Cloud (public.app_settings)
+      try {
+        const { data } = await supabase
+          .from('app_settings')
+          .select('value')
+          .eq('key', CLOUD_SETTING_KEY)
+          .maybeSingle();
+        if (data?.value) {
+          const parsed = JSON.parse(data.value);
+          cachedSettings = {
+            ...DEFAULT_PLATFORM_SETTINGS,
+            ...parsed,
+          };
+          settingsFetchedAt = Date.now();
+          await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(cachedSettings)).catch(() => {});
+          return cachedSettings;
+        }
+      } catch {}
 
-    // 2. Local offline fallback cache
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_PLATFORM_SETTINGS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        cachedSettings = {
-          ...DEFAULT_PLATFORM_SETTINGS,
-          ...parsed,
-        };
-      } else {
+      // 2. Local offline fallback cache
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY_PLATFORM_SETTINGS);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          cachedSettings = {
+            ...DEFAULT_PLATFORM_SETTINGS,
+            ...parsed,
+          };
+        } else {
+          cachedSettings = { ...DEFAULT_PLATFORM_SETTINGS };
+        }
+      } catch {
         cachedSettings = { ...DEFAULT_PLATFORM_SETTINGS };
       }
-    } catch {
-      cachedSettings = { ...DEFAULT_PLATFORM_SETTINGS };
-    }
-    return cachedSettings;
+      settingsFetchedAt = Date.now();
+      return cachedSettings;
+    })().finally(() => {
+      inFlightGetSettings = null;
+    });
+    return inFlightGetSettings;
   }
 
   /**
@@ -468,6 +484,7 @@ export class PlatformSettingsService {
 
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(updated));
     cachedSettings = updated;
+    settingsFetchedAt = 0;
     // Sync directly to Supabase Cloud (public.app_settings via Super Admin RLS) so every device uses the exact same GP & fees
     try {
       await supabase.from('app_settings').upsert(
@@ -517,6 +534,7 @@ export class PlatformSettingsService {
     };
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(reset));
     cachedSettings = reset;
+    settingsFetchedAt = 0;
     try {
       await supabase.from('app_settings').upsert(
         {

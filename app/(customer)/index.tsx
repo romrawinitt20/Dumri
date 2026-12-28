@@ -175,6 +175,7 @@ export default function CustomerHomeScreen() {
   // Notifications State & Logic (100% real Supabase notifications, zero fake welcome items)
   const [notifications, setNotifications] = useState<CustomerNotificationItem[]>([]);
   const [notifModalVisible, setNotifModalVisible] = useState(false);
+  const lastNotifFetchAtRef = React.useRef<number>(0);
 
   const loadFavoriteShopIds = React.useCallback(async () => {
     try {
@@ -195,12 +196,17 @@ export default function CustomerHomeScreen() {
     } catch {}
   }, []);
 
-  const loadRealCustomerNotifications = React.useCallback(async () => {
+  const loadRealCustomerNotifications = React.useCallback(async (force = false) => {
     const uid = Number(profile?.id || 0);
     if (!Number.isFinite(uid) || uid <= 0) {
       setNotifications([]);
       return;
     }
+    const now = Date.now();
+    if (!force && now - lastNotifFetchAtRef.current < 1500) {
+      return;
+    }
+    lastNotifFetchAtRef.current = now;
     try {
       const rows = await getUserNotifications(uid);
       const mapped: CustomerNotificationItem[] = rows.map((r) => {
@@ -252,7 +258,7 @@ export default function CustomerHomeScreen() {
         ? subscribeToUserNotifications(
             uid,
             () => {
-              void loadRealCustomerNotifications();
+              void loadRealCustomerNotifications(true);
             },
             { skipLocalNotification: true }
           )
@@ -348,7 +354,7 @@ export default function CustomerHomeScreen() {
     // 1. Load ongoing order for the authenticated customer from live Supabase
     try {
       if (profile?.id) {
-        const { data: liveOrders } = await supabase
+        const { data: liveOrders, error: liveOrdersError } = await supabase
           .from('orders')
           .select('id, order_no, status, service_type, vehicle_type, delivery_mode, pickup_address, drop_address, total_amount, placed_at')
           .eq('customer_id', profile.id)
@@ -356,7 +362,13 @@ export default function CustomerHomeScreen() {
           .order('placed_at', { ascending: false })
           .limit(1);
 
-        if (Array.isArray(liveOrders) && liveOrders.length > 0) {
+        if (liveOrdersError) {
+          const orders = await DemoStore.getOrders();
+          const active = orders.find(
+            (o) => Number(o.customer_id) === Number(profile.id) && activeStatuses.includes(o.status)
+          );
+          setActiveOngoingOrder(active || null);
+        } else if (Array.isArray(liveOrders) && liveOrders.length > 0) {
           const ord = liveOrders[0];
           setActiveOngoingOrder({
             ...ord,
@@ -364,11 +376,7 @@ export default function CustomerHomeScreen() {
             shop_name: ord.pickup_address || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant'),
           });
         } else {
-          const orders = await DemoStore.getOrders();
-          const active = orders.find(
-            (o) => Number(o.customer_id) === Number(profile.id) && activeStatuses.includes(o.status)
-          );
-          setActiveOngoingOrder(active || null);
+          setActiveOngoingOrder(null);
         }
       } else {
         setActiveOngoingOrder(null);
@@ -391,6 +399,7 @@ export default function CustomerHomeScreen() {
       ]);
 
       if (!error && Array.isArray(data) && data.length > 0) {
+        MerchantProfileService.primePublicMerchantCache(data);
         for (const m of data) {
           if (!m || !m.shop_name || m.shop_name === '[ร้านค้าถูกลบแล้ว]') continue;
           const uid = Number(m.user_id);
@@ -1175,18 +1184,9 @@ export default function CustomerHomeScreen() {
                   : tr('แตะเพื่อดูตำแหน่งไรเดอร์บนแมพ', 'Tap to view rider on map')}
               </Text>
             </View>
-            <TouchableOpacity
-              style={[
-                styles.liveOrderTrackPill,
-                Platform.OS === 'web' && ({ cursor: 'pointer' } as any),
-              ]}
-              onPress={() => {
-                router.push(`/order?id=${activeOngoingOrder.id}`);
-              }}
-              activeOpacity={0.8}
-            >
+            <View style={styles.liveOrderTrackPill} pointerEvents="none">
               <Text style={styles.liveOrderTrackText}>{tr('ดูสถานะ ›', 'Track ›')}</Text>
-            </TouchableOpacity>
+            </View>
           </TouchableOpacity>
         )}
 

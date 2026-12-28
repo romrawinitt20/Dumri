@@ -239,15 +239,28 @@ export default function RiderTabsLayout() {
 
     const refreshUnreadChat = async () => {
       try {
-        const allOrders = await DemoStore.getOrders();
-        const activeIds = allOrders
-          .filter(
-            (o) =>
-              Number(o.rider_id) === riderId &&
-              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
-          )
-          .map((o) => Number(o.id))
-          .filter((id) => id > 0);
+        let activeIds: number[] = [];
+        const { data: activeOrderRows, error: activeOrderErr } = await supabase
+          .from('orders')
+          .select('id')
+          .eq('rider_id', riderId)
+          .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+          .limit(30);
+        if (!activeOrderErr && Array.isArray(activeOrderRows)) {
+          activeIds = activeOrderRows
+            .map((o) => Number(o.id))
+            .filter((id) => Number.isFinite(id) && id > 0);
+        } else {
+          const cachedOrders = DemoStore.getCachedOrdersLocal();
+          activeIds = cachedOrders
+            .filter(
+              (o) =>
+                Number(o.rider_id) === riderId &&
+                !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+            )
+            .map((o) => Number(o.id))
+            .filter((id) => id > 0);
+        }
         const count =
           activeIds.length > 0
             ? await OrderChatService.getUnreadCountForRole(activeIds, 'rider')
@@ -425,6 +438,7 @@ export default function RiderTabsLayout() {
 
     // 4. 15-second fallback polling + AppState foreground resume catch-up (chat subscribed once above — zero leak)
     const pollInterval = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
       void pollAvailableJobs(false);
       void refreshUnreadChat();
     }, 15_000);
@@ -575,37 +589,41 @@ export default function RiderTabsLayout() {
           pointerEvents="box-none"
           style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
         >
-          <TouchableOpacity
-            activeOpacity={0.9}
+          <View
             style={[
               styles.globalBannerCard,
               globalJobBanner.kind === 'food_ready' && styles.globalBannerCardReady,
             ]}
-            onPress={() => {
-              const target =
-                globalJobBanner.route ||
-                (globalJobBanner.kind === 'food_ready'
-                  ? '/(rider)/active-job'
-                  : '/(rider)');
-              OrderVoiceAlertService.stopAlert();
-              setGlobalJobBanner(null);
-              router.push(target as any);
-            }}
           >
-            <View
-              style={[
-                styles.globalBannerDot,
-                globalJobBanner.kind === 'food_ready' && { backgroundColor: '#22C55E' },
-              ]}
-            />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.globalBannerTitle} numberOfLines={1}>
-                {globalJobBanner.title}
-              </Text>
-              <Text style={styles.globalBannerSubtitle} numberOfLines={1}>
-                {globalJobBanner.subtitle}
-              </Text>
-            </View>
+            <TouchableOpacity
+              activeOpacity={0.9}
+              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+              onPress={() => {
+                const target =
+                  globalJobBanner.route ||
+                  (globalJobBanner.kind === 'food_ready'
+                    ? '/(rider)/active-job'
+                    : '/(rider)');
+                OrderVoiceAlertService.stopAlert();
+                setGlobalJobBanner(null);
+                router.push(target as any);
+              }}
+            >
+              <View
+                style={[
+                  styles.globalBannerDot,
+                  globalJobBanner.kind === 'food_ready' && { backgroundColor: '#22C55E' },
+                ]}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.globalBannerTitle} numberOfLines={1}>
+                  {globalJobBanner.title}
+                </Text>
+                <Text style={styles.globalBannerSubtitle} numberOfLines={1}>
+                  {globalJobBanner.subtitle}
+                </Text>
+              </View>
+            </TouchableOpacity>
             <TouchableOpacity
               hitSlop={10}
               onPress={() => {
@@ -616,7 +634,7 @@ export default function RiderTabsLayout() {
             >
               <Text style={styles.globalBannerCloseText}>×</Text>
             </TouchableOpacity>
-          </TouchableOpacity>
+          </View>
         </View>
       ) : null}
       <AlertReadinessGateModal

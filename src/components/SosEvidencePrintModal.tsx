@@ -93,7 +93,7 @@ export function SosEvidencePrintModal({
               <Text style={styles.metaRow}>รหัสเคส: {incident.incident_code}</Text>
               <Text style={styles.metaRow}>สถานะเคส: {incident.status}</Text>
               <Text style={styles.metaRow}>
-                สถานะเก็บข้อมูล: {incident.legal_hold ? '🔒 ล็อกหลักฐานถาวร (Legal Hold)' : `ครบกำหนดลบ: ${incident.pdpa_expires_at.slice(0, 10)}`}
+                สถานะเก็บข้อมูล: {incident.legal_hold ? '🔒 ล็อกหลักฐานถาวร (Legal Hold)' : `ครบกำหนดลบ: ${incident.pdpa_expires_at ? String(incident.pdpa_expires_at).slice(0, 10) : '-'}`}
               </Text>
               <Text style={styles.metaRow}>เบอร์ผู้แจ้ง: {incident.reporter_phone || '-'}</Text>
               <Text style={styles.metaRow}>รหัสอุปกรณ์ (Device ID): {incident.reporter_device_id || '-'}</Text>

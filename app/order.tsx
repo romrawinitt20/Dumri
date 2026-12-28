@@ -51,6 +51,7 @@ import { showAlert } from '../src/utils/alert';
 import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
 import { RealTimeRiderMap } from '../src/components/RealTimeRiderMap';
 import { callPhoneNumber } from '../src/utils/phoneCall';
+import { resolveCanonicalBundleRiderChatOrderId } from '../src/services/orderChatService';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { BankLogo } from '../src/components/BankLogo';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
@@ -219,6 +220,7 @@ export default function OrderTrackingScreen() {
 
     const pollTimer = !isTerminal
       ? setInterval(() => {
+          if (AppState.currentState !== 'active') return;
           loadOrderRef.current();
         }, 15000)
       : null;
@@ -699,13 +701,34 @@ export default function OrderTrackingScreen() {
   const leadSurvivingBundleStop = primaryWasCancelledWithSurvivors
     ? activeBundleOrders[0]
     : null;
+  const survivingRiderStop = primaryWasCancelledWithSurvivors
+    ? activeBundleOrders.find((bo: any) => Boolean(bo?.rider_id)) || leadSurvivingBundleStop
+    : null;
   const o = leadSurvivingBundleStop
     ? {
         ...rawO,
+        merchant_id: leadSurvivingBundleStop.merchant_id ?? rawO.merchant_id,
+        shop_name: leadSurvivingBundleStop.shop_name ?? rawO.shop_name,
+        shop_phone: leadSurvivingBundleStop.shop_phone ?? rawO.shop_phone,
+        pickup_address: leadSurvivingBundleStop.pickup_address ?? rawO.pickup_address,
+        shop_address: leadSurvivingBundleStop.pickup_address ?? rawO.shop_address,
         pickup_lat: leadSurvivingBundleStop.pickup_lat ?? rawO.pickup_lat,
         pickup_lng: leadSurvivingBundleStop.pickup_lng ?? rawO.pickup_lng,
+        rider_id: survivingRiderStop?.rider_id ?? rawO.rider_id,
+        rider_name: survivingRiderStop?.rider_name ?? rawO.rider_name,
+        rider_phone: survivingRiderStop?.rider_phone ?? rawO.rider_phone,
+        rider_plate: survivingRiderStop?.rider_plate ?? rawO.rider_plate,
+        rider_model: survivingRiderStop?.rider_model ?? rawO.rider_model,
+        rider_avatar_url: survivingRiderStop?.rider_avatar_url ?? rawO.rider_avatar_url,
       }
     : rawO;
+  const canonicalRiderChatOrderId = resolveCanonicalBundleRiderChatOrderId(
+    Number(orderId),
+    bundleOrders
+  );
+  const primaryMerchantChatOrderId = leadSurvivingBundleStop?.id
+    ? Number(leadSurvivingBundleStop.id)
+    : orderId;
   const meta = getOrderDisplayMeta(o, language);
   const orderNo = o.order_no || order.order_no || `DMR-${orderId}`;
   const orderItems = Array.isArray(order.items) && order.items.length > 0
@@ -1573,7 +1596,7 @@ export default function OrderTrackingScreen() {
                         : tr(`อาหาร ฿${bo.subtotal} • ค่าแวะ +฿${bo.delivery_fee}`, `Food ฿${bo.subtotal} • Hop +฿${bo.delivery_fee}`)}
                     </Text>
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 }}>
                       {['placed', 'pending_payment'].includes(String(bo.status || '')) &&
                       !bo.rider_id &&
                       !o.rider_id ? (
@@ -1609,6 +1632,23 @@ export default function OrderTrackingScreen() {
                         >
                           <Text style={{ fontSize: 11, color: '#166534', ...makeFontStyle('800') }}>
                             📸 รูปรับของ
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {bo.shop_phone ? (
+                        <TouchableOpacity
+                          onPress={() => void callPhoneNumber(bo.shop_phone, bo.shop_name || 'ร้านค้า')}
+                          style={{
+                            backgroundColor: '#FEF9C3',
+                            borderWidth: 1,
+                            borderColor: '#FDE047',
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, color: '#0F172A', ...makeFontStyle('700') }}>
+                            {tr('📞 โทรร้าน', '📞 Call Store')}
                           </Text>
                         </TouchableOpacity>
                       ) : null}
@@ -1658,7 +1698,10 @@ export default function OrderTrackingScreen() {
               <View style={styles.grabCircleBtnRow}>
                 <TouchableOpacity
                   style={styles.grabCircleBtn}
-                  onPress={() => router.push(`/chat?orderId=${orderId}&target=merchant` as any)}
+                  onPress={() => {
+                    const orderId = primaryMerchantChatOrderId;
+                    router.push(`/chat?orderId=${orderId}&target=merchant` as any);
+                  }}
                   activeOpacity={0.8}
                   accessibilityLabel={tr('แชทร้านค้า', 'Chat with store')}
                 >
@@ -1750,7 +1793,10 @@ export default function OrderTrackingScreen() {
             <View style={styles.grabCircleBtnRow}>
               <TouchableOpacity
                 style={styles.grabCircleBtn}
-                onPress={() => router.push(`/chat?orderId=${orderId}&target=rider` as any)}
+                onPress={() => {
+                  const orderId = canonicalRiderChatOrderId;
+                  router.push(`/chat?orderId=${orderId}&target=rider` as any);
+                }}
                 activeOpacity={0.8}
                 accessibilityLabel={tr('แชทกับไรเดอร์', 'Chat with rider')}
               >
@@ -1822,7 +1868,10 @@ export default function OrderTrackingScreen() {
               ) : null}
               <TouchableOpacity
                 style={[styles.grabQuickProofBtn, { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' }]}
-                onPress={() => router.push(`/chat?orderId=${orderId}&target=rider` as any)}
+                onPress={() => {
+                  const orderId = canonicalRiderChatOrderId;
+                  router.push(`/chat?orderId=${orderId}&target=rider` as any);
+                }}
                 activeOpacity={0.8}
               >
                 <Text style={[styles.grabQuickProofBtnText, { color: '#0F172A' }]}>

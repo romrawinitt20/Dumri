@@ -239,38 +239,62 @@ export default function AdminTabsLayout() {
       { skipLocalNotification: false }
     );
 
+    const checkPendingDebounced = (() => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      return {
+        schedule: () => {
+          if (!active) return;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => {
+            timer = null;
+            if (active) void checkPending();
+          }, 350);
+        },
+        cancel: () => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        },
+      };
+    })();
+
     // Live Supabase Realtime watcher on operational tables for instant badge refresh
     const adminOpsChannel = supabase
       .channel(`admin_ops_rt_${profile.id}_${Date.now()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rider_credit_topup_requests' }, () => {
-        void checkPending();
+        checkPendingDebounced.schedule();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'refund_requests' }, () => {
-        void checkPending();
+        checkPendingDebounced.schedule();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'complaints' }, () => {
-        void checkPending();
+        checkPendingDebounced.schedule();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'partner_profile_change_requests' }, () => {
-        void checkPending();
+        checkPendingDebounced.schedule();
       })
       .subscribe();
 
-    const unsubAttention = AdminAttentionService.subscribe(checkPending);
+    const unsubAttention = AdminAttentionService.subscribe(checkPendingDebounced.schedule);
     const unsubZoneFilter = SuperAdminZoneFilterService.subscribe(() => {
-      checkPending();
+      checkPendingDebounced.schedule();
     });
-    const unsubComplaints = ComplaintService.subscribe(checkPending);
-    const unsubWithdrawals = WithdrawalService.subscribe(checkPending);
-    const unsubNotifs = AdminNotificationService.subscribe(checkPending);
+    const unsubComplaints = ComplaintService.subscribe(checkPendingDebounced.schedule);
+    const unsubWithdrawals = WithdrawalService.subscribe(checkPendingDebounced.schedule);
+    const unsubNotifs = AdminNotificationService.subscribe(checkPendingDebounced.schedule);
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         void checkPending();
       }
     });
-    const interval = setInterval(checkPending, 30000);
+    const interval = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      void checkPending();
+    }, 30000);
     return () => {
       active = false;
+      checkPendingDebounced.cancel();
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       appStateSub.remove();
       notifTapSub?.remove?.();
@@ -613,46 +637,50 @@ export default function AdminTabsLayout() {
         pointerEvents="box-none"
         style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
       >
-        <TouchableOpacity
-          activeOpacity={0.92}
+        <View
           style={[
             styles.globalBannerCard,
             globalAdminBanner.isSos
               ? { borderColor: '#EF4444', backgroundColor: '#7F1D1D' }
               : globalAdminBanner.isUrgent && { borderColor: '#EF4444' },
           ]}
-          onPress={() => {
-            const target = globalAdminBanner.route;
-            const bannerId = globalAdminBanner.id;
-            setGlobalAdminBanner(null);
-            if (adminAccess && typeof bannerId === 'number' && bannerId > 0 && bannerId < 1_000_000_000_000) {
-              void AdminNotificationService.markAsReadForAdmin(adminAccess, `db_${bannerId}`);
-            }
-            router.push(target as any);
-          }}
         >
-          <View
-            style={[
-              styles.globalBannerDot,
-              globalAdminBanner.isSos
-                ? { backgroundColor: '#FCA5A5' }
-                : globalAdminBanner.isUrgent && { backgroundColor: '#EF4444' },
-            ]}
-          />
-          <View style={{ flex: 1 }}>
-            <Text
+          <TouchableOpacity
+            activeOpacity={0.92}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+            onPress={() => {
+              const target = globalAdminBanner.route;
+              const bannerId = globalAdminBanner.id;
+              setGlobalAdminBanner(null);
+              if (adminAccess && typeof bannerId === 'number' && bannerId > 0 && bannerId < 1_000_000_000_000) {
+                void AdminNotificationService.markAsReadForAdmin(adminAccess, `db_${bannerId}`);
+              }
+              router.push(target as any);
+            }}
+          >
+            <View
               style={[
-                styles.globalBannerTitle,
-                globalAdminBanner.isSos && { color: '#FEE2E2' },
+                styles.globalBannerDot,
+                globalAdminBanner.isSos
+                  ? { backgroundColor: '#FCA5A5' }
+                  : globalAdminBanner.isUrgent && { backgroundColor: '#EF4444' },
               ]}
-              numberOfLines={1}
-            >
-              {globalAdminBanner.title}
-            </Text>
-            <Text style={styles.globalBannerBody} numberOfLines={2}>
-              {globalAdminBanner.body}
-            </Text>
-          </View>
+            />
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.globalBannerTitle,
+                  globalAdminBanner.isSos && { color: '#FEE2E2' },
+                ]}
+                numberOfLines={1}
+              >
+                {globalAdminBanner.title}
+              </Text>
+              <Text style={styles.globalBannerBody} numberOfLines={2}>
+                {globalAdminBanner.body}
+              </Text>
+            </View>
+          </TouchableOpacity>
           <TouchableOpacity
             hitSlop={10}
             onPress={() => setGlobalAdminBanner(null)}
@@ -660,7 +688,7 @@ export default function AdminTabsLayout() {
           >
             <Text style={styles.globalBannerCloseText}>×</Text>
           </TouchableOpacity>
-        </TouchableOpacity>
+        </View>
       </View>
     ) : null}
     {(!isAllowedPath || (isInvestorOnly && !isInvestorAllowedPath)) && (

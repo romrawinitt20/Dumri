@@ -309,15 +309,35 @@ export default function CustomerSupportScreen() {
         const { data: liveRows } = await supabase
           .from('orders')
           .select(
-            'id, order_no, customer_id, merchant_id, rider_id, service_type, vehicle_type, delivery_mode, status, total_amount, distance_km, pickup_address, drop_address, placed_at'
+            'id, order_no, customer_id, merchant_id, rider_id, service_type, vehicle_type, delivery_mode, status, total_amount, distance_km, pickup_address, drop_address, contact_phone, placed_at'
           )
           .eq('customer_id', activeUserId)
           .order('placed_at', { ascending: false })
           .limit(20);
         if (Array.isArray(liveRows)) {
+          const metaByOrderId = new Map<number, any>();
+          const liveOrderIds = liveRows
+            .map((r: any) => Number(r.id))
+            .filter((n: number) => Number.isFinite(n) && n > 0);
+          if (liveOrderIds.length > 0) {
+            try {
+              const { data: metaRows, error: metaErr } = await supabase.rpc(
+                'fn_get_orders_participant_meta',
+                { p_order_ids: liveOrderIds }
+              );
+              if (!metaErr && Array.isArray(metaRows)) {
+                for (const mr of metaRows) {
+                  if (mr && mr.order_id != null) {
+                    metaByOrderId.set(Number(mr.order_id), mr);
+                  }
+                }
+              }
+            } catch {}
+          }
           for (const r of liveRows) {
             const oid = Number(r.id);
             const existing = mergedMap.get(oid);
+            const pm = metaByOrderId.get(oid);
             mergedMap.set(oid, {
               ...(existing || ({} as DemoOrder)),
               id: oid,
@@ -331,7 +351,17 @@ export default function CustomerSupportScreen() {
               status: r.status || existing?.status || 'placed',
               total_amount: Number(r.total_amount ?? existing?.total_amount ?? 0),
               distance_km: Number(r.distance_km ?? existing?.distance_km ?? 0),
-              shop_name: existing?.shop_name || r.pickup_address || tr('ร้านค้าพาร์ทเนอร์', 'Partner Store'),
+              shop_name:
+                pm?.shop_name ||
+                existing?.shop_name ||
+                r.pickup_address ||
+                tr('ร้านค้าพาร์ทเนอร์', 'Partner Store'),
+              shop_phone: pm?.shop_phone || (existing as any)?.shop_phone || null,
+              rider_name: pm?.rider_name || (existing as any)?.rider_name || null,
+              rider_phone: pm?.rider_phone || (existing as any)?.rider_phone || null,
+              rider_plate: pm?.rider_plate || (existing as any)?.rider_plate || null,
+              rider_avatar_url: pm?.rider_avatar_url || (existing as any)?.rider_avatar_url || null,
+              contact_phone: r.contact_phone || (existing as any)?.contact_phone || null,
               delivery_address: r.drop_address || existing?.delivery_address || '',
               placed_at: r.placed_at || existing?.placed_at || new Date().toISOString(),
             } as DemoOrder);
@@ -951,27 +981,31 @@ export default function CustomerSupportScreen() {
                         </View>
 
                         <View style={styles.cardActionRow}>
-                          <TouchableOpacity
-                            style={styles.openChatMainBtn}
-                            onPress={() =>
-                              router.push(`/chat?orderId=${order.id}&target=merchant` as any)
-                            }
-                            activeOpacity={0.85}
-                          >
-                            <Text style={styles.openChatMainBtnText}>
-                              {tr('💬 แชทกับร้านค้า', '💬 Chat Store')}
-                            </Text>
-                          </TouchableOpacity>
+                          {Number(order.merchant_id) > 0 && (
+                            <TouchableOpacity
+                              style={styles.openChatMainBtn}
+                              onPress={() =>
+                                router.push(`/chat?orderId=${order.id}&target=merchant` as any)
+                              }
+                              activeOpacity={0.85}
+                            >
+                              <Text style={styles.openChatMainBtnText}>
+                                {tr('💬 แชทกับร้านค้า', '💬 Chat Store')}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
 
-                          <TouchableOpacity
-                            style={styles.viewMapSubBtn}
-                            onPress={() => void initiateShopCall(order)}
-                            activeOpacity={0.85}
-                          >
-                            <Text style={styles.viewMapSubBtnText}>
-                              {tr('📞 โทรร้านค้า', '📞 Call Store')}
-                            </Text>
-                          </TouchableOpacity>
+                          {Number(order.merchant_id) > 0 && (
+                            <TouchableOpacity
+                              style={styles.viewMapSubBtn}
+                              onPress={() => void initiateShopCall(order)}
+                              activeOpacity={0.85}
+                            >
+                              <Text style={styles.viewMapSubBtnText}>
+                                {tr('📞 โทรร้านค้า', '📞 Call Store')}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
 
                           <TouchableOpacity
                             style={styles.viewMapSubBtn}
@@ -1036,23 +1070,27 @@ export default function CustomerSupportScreen() {
                             <Text style={styles.openChatMainBtnText}>{tr('💬 แชทไรเดอร์', '💬 Chat Rider')}</Text>
                           </TouchableOpacity>
 
-                          <TouchableOpacity
-                            style={styles.viewMapSubBtn}
-                            onPress={() => router.push(`/chat?orderId=${order.id}&target=merchant` as any)}
-                            activeOpacity={0.85}
-                          >
-                            <Text style={styles.viewMapSubBtnText}>{tr('💬 แชทร้าน', '💬 Chat Store')}</Text>
-                          </TouchableOpacity>
+                          {Number(order.merchant_id) > 0 && (
+                            <TouchableOpacity
+                              style={styles.viewMapSubBtn}
+                              onPress={() => router.push(`/chat?orderId=${order.id}&target=merchant` as any)}
+                              activeOpacity={0.85}
+                            >
+                              <Text style={styles.viewMapSubBtnText}>{tr('💬 แชทร้าน', '💬 Chat Store')}</Text>
+                            </TouchableOpacity>
+                          )}
                         </View>
 
                         <View style={[styles.cardActionRow, { marginTop: 8 }]}>
-                          <TouchableOpacity
-                            style={styles.viewMapSubBtn}
-                            onPress={() => void initiateShopCall(order)}
-                            activeOpacity={0.85}
-                          >
-                            <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรร้านค้า', '📞 Call Store')}</Text>
-                          </TouchableOpacity>
+                          {Number(order.merchant_id) > 0 && (
+                            <TouchableOpacity
+                              style={styles.viewMapSubBtn}
+                              onPress={() => void initiateShopCall(order)}
+                              activeOpacity={0.85}
+                            >
+                              <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรร้านค้า', '📞 Call Store')}</Text>
+                            </TouchableOpacity>
+                          )}
 
                           <TouchableOpacity
                             style={styles.viewMapSubBtn}
@@ -1438,23 +1476,25 @@ export default function CustomerSupportScreen() {
                     borderBottomColor: '#E2E8F0',
                   }}
                 >
-                  <TouchableOpacity
-                    style={{
-                      flex: 1,
-                      backgroundColor: '#FEF9C3',
-                      borderWidth: 1,
-                      borderColor: '#FACC15',
-                      borderRadius: 10,
-                      paddingVertical: 7,
-                      alignItems: 'center',
-                    }}
-                    onPress={() => void initiateShopCall(selectedRiderOrder)}
-                    activeOpacity={0.82}
-                  >
-                    <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
-                      {tr('📞 โทรร้านค้า', '📞 Call Store')}
-                    </Text>
-                  </TouchableOpacity>
+                  {Number(selectedRiderOrder.merchant_id) > 0 && (
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        backgroundColor: '#FEF9C3',
+                        borderWidth: 1,
+                        borderColor: '#FACC15',
+                        borderRadius: 10,
+                        paddingVertical: 7,
+                        alignItems: 'center',
+                      }}
+                      onPress={() => void initiateShopCall(selectedRiderOrder)}
+                      activeOpacity={0.82}
+                    >
+                      <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                        {tr('📞 โทรร้านค้า', '📞 Call Store')}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity
                     style={{
                       flex: 1,
@@ -1551,7 +1591,7 @@ export default function CustomerSupportScreen() {
                             'No rider has accepted yet. Chat and calling will unlock once a rider accepts.'
                           )}
                         </Text>
-                        {selectedRiderOrder?.id ? (
+                        {selectedRiderOrder?.id && Number(selectedRiderOrder.merchant_id) > 0 ? (
                           <TouchableOpacity
                             style={{
                               marginTop: 4,

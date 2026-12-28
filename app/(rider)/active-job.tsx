@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -24,7 +25,10 @@ import { ClaimsAccountingService } from '../../src/services/claimsAccountingServ
 import { DemoStore, DemoOrder } from '../../src/services/demoStore';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
-import { OrderChatService } from '../../src/services/orderChatService';
+import {
+  OrderChatService,
+  resolveCanonicalBundleRiderChatOrderId,
+} from '../../src/services/orderChatService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -124,13 +128,27 @@ export default function RiderActiveJobScreen() {
   
   // Multi-job queue states
   const [activeOrders, setActiveOrders] = useState<any[]>([]);
+  const activeOrdersCountRef = useRef(0);
+  activeOrdersCountRef.current = activeOrders.length;
   const [laundryActiveLegs, setLaundryActiveLegs] = useState<
     Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
   >([]);
+  const laundryLegsCountRef = useRef(0);
+  laundryLegsCountRef.current = laundryActiveLegs.length;
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const selectedOrderIdRef = useRef<number | null>(null);
   selectedOrderIdRef.current = selectedOrderId;
   const [activeOrder, setActiveOrder] = useState<any>(null);
+  const canonicalBundleCustomerChatOrderId = useMemo(() => {
+    const fallbackId = Number(activeOrder?.id || 0);
+    if (!fallbackId) return 0;
+    if (!activeOrder?.bundle_group_id) return fallbackId;
+    const siblings = activeOrders.filter(
+      (o) => o.bundle_group_id === activeOrder.bundle_group_id
+    );
+    if (siblings.length < 2) return fallbackId;
+    return resolveCanonicalBundleRiderChatOrderId(fallbackId, siblings);
+  }, [activeOrder?.id, activeOrder?.bundle_group_id, activeOrders]);
   const [viewMode, setViewMode] = useState<'queue' | 'detail'>('queue');
   const [userToggledView, setUserToggledView] = useState(false);
   const userToggledViewRef = useRef(false);
@@ -252,7 +270,7 @@ export default function RiderActiveJobScreen() {
   // 1. Auto-detect customer drop-off confirmation message in chat -> auto-enable photo-to-chat toggle
   // 2. Auto-attach rider live photo already sent in chat AFTER picked_up_at (excludes Mart shop QR photos!)
   useEffect(() => {
-    const oid = Number(activeOrder?.id || 0);
+    const oid = canonicalBundleCustomerChatOrderId || Number(activeOrder?.id || 0);
     const st = String(activeOrder?.status || '');
     const svc = classifyRiderServiceType(activeOrder);
     if (!oid || (st !== 'picked_up' && st !== 'delivering') || svc === 'ride') {
@@ -309,11 +327,12 @@ export default function RiderActiveJobScreen() {
       alive = false;
       unsub();
     };
-  }, [activeOrder?.id, activeOrder?.status, activeOrder?.picked_up_at, activeOrder?.service_type, activeOrder?.order_type]);
+  }, [canonicalBundleCustomerChatOrderId, activeOrder?.id, activeOrder?.status, activeOrder?.picked_up_at, activeOrder?.service_type, activeOrder?.order_type]);
 
   const handleSendDropoffPhotoToChatNow = async () => {
     if (!activeOrder || !deliveryPhotoUri || sendingDropoffChat) return;
     const riderUserId = Number(profile?.id || 0);
+    const chatOrderId = canonicalBundleCustomerChatOrderId || Number(activeOrder.id);
     if (!riderUserId) {
       showAlert('กรุณาเข้าสู่ระบบ', 'ไม่พบข้อมูลบัญชีไรเดอร์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
       return;
@@ -333,7 +352,7 @@ export default function RiderActiveJobScreen() {
         setDeliveryPhotoUri(up.url);
       }
       await OrderChatService.sendMessage(
-        Number(activeOrder.id),
+        chatOrderId,
         dropoffChatCaption.trim() || 'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ',
         'rider',
         profile?.full_name || 'ไรเดอร์ DUMRI',
@@ -344,7 +363,7 @@ export default function RiderActiveJobScreen() {
           targetRole: 'customer',
         }
       );
-      sentDropoffPhotoOrderIdsRef.current.add(Number(activeOrder.id));
+      sentDropoffPhotoOrderIdsRef.current.add(chatOrderId);
       setSendPhotoToCustomerChat(true);
       showQuickToast('ส่งรูปจุดวางของเข้าแชทลูกค้าแล้ว ✓', 'success', 2400);
     } catch (err: any) {
@@ -480,9 +499,12 @@ export default function RiderActiveJobScreen() {
   const effectiveHasLiveGps = liveNavGps.hasLiveFix || hasLiveGpsFix;
   const effectiveIsMock = liveNavGps.isMockLocation || isMockLocation;
 
+  const skipInitialFocusKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
     const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
+    skipInitialFocusKeyRef.current = `${profile?.id || 0}|${requestedOrderId || ''}|${params.view || ''}|${params.acceptedAt || ''}`;
     loadActiveJobs(false, { requestedOrderId, forceDetail });
   }, [profile, params.orderId, params.view, params.acceptedAt]);
 
@@ -490,6 +512,11 @@ export default function RiderActiveJobScreen() {
     React.useCallback(() => {
       const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
       const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
+      const focusKey = `${profile?.id || 0}|${requestedOrderId || ''}|${params.view || ''}|${params.acceptedAt || ''}`;
+      if (skipInitialFocusKeyRef.current === focusKey) {
+        skipInitialFocusKeyRef.current = null;
+        return;
+      }
       loadActiveJobs(Boolean(forceDetail ? false : activeOrders.length > 0), {
         requestedOrderId,
         forceDetail,
@@ -525,9 +552,12 @@ export default function RiderActiveJobScreen() {
 
   useEffect(() => {
     if (!riderId) return;
-    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
-      loadActiveJobsRef.current();
-    });
+    const unsubLaundry = LaundryService.subscribeLaundryOrders(
+      () => {
+        loadActiveJobsRef.current();
+      },
+      { riderId, debounceMs: 300 }
+    );
     return () => unsubLaundry();
   }, [riderId]);
 
@@ -540,6 +570,8 @@ export default function RiderActiveJobScreen() {
   // Gentle fallback heartbeat every 20 seconds (Instant real-time is driven by useOrderRealtime)
   useEffect(() => {
     const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      if (activeOrdersCountRef.current === 0 && laundryLegsCountRef.current === 0) return;
       loadActiveJobsRef.current();
     }, 20000);
     return () => clearInterval(timer);
@@ -763,6 +795,7 @@ export default function RiderActiveJobScreen() {
         .catch(() => {});
 
       let supabaseList: any[] = [];
+      let primaryQueryFailed = false;
       try {
         const { data, error } = await supabase
           .from('orders')
@@ -786,7 +819,9 @@ export default function RiderActiveJobScreen() {
           .in('status', ['rider_assigned', 'picked_up', 'delivering'])
           .order('placed_at', { ascending: true });
 
-        if (!error && data && data.length > 0) {
+        if (error) {
+          primaryQueryFailed = true;
+        } else if (data && data.length > 0) {
           const orderIds = data.map((d: any) => Number(d.id)).filter((n: number) => Number.isFinite(n) && n > 0);
           const metaMap = new Map<number, any>();
           if (orderIds.length > 0) {
@@ -833,6 +868,8 @@ export default function RiderActiveJobScreen() {
               shop_address: resolvedShopAddress,
               shop_phone: resolvedShopPhone,
               customer_name: meta?.customer_name || d.customer_name || 'ลูกค้า Dumri',
+              customer_phone: d.contact_phone || meta?.customer_phone || '',
+              contact_phone: d.contact_phone || meta?.customer_phone || '',
               pickup_lat: resolvedPickupLat,
               pickup_lng: resolvedPickupLng,
               drop_lat: toCoord(d.drop_lat),
@@ -851,22 +888,20 @@ export default function RiderActiveJobScreen() {
           });
         }
       } catch (e) {
+        primaryQueryFailed = true;
         console.warn('Active jobs Supabase fallback:', e);
       }
 
-      // Always read DemoStore and merge so newly accepted DemoStore / Express jobs appear immediately
-      const orders = await DemoStore.getOrders();
-      let foundDemoOrders = orders.filter(
-        (o) =>
-          o.delivery_mode !== 'pickup' &&
-          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
-          Number(o.rider_id) === riderId
-      );
-
-      // Fallback for initial demo state removed: 100% real orders only
-      // (Zero Mock)
-
-      const mappedDemoOrders = foundDemoOrders.map((found) => ({
+      // Only read DemoStore when the primary Supabase query fails (offline fallback)
+      const mappedDemoOrders = primaryQueryFailed
+        ? (await DemoStore.getOrders())
+            .filter(
+              (o) =>
+                o.delivery_mode !== 'pickup' &&
+                ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+                Number(o.rider_id) === riderId
+            )
+            .map((found) => ({
         id: found.id,
         order_no: found.order_no,
         order_type: found.order_type || 'food',
@@ -899,13 +934,14 @@ export default function RiderActiveJobScreen() {
           phone: (found as any).shop_phone || '',
           address_text: found.shop_address,
         },
-        order_items: (found.items || []).map((it, idx) => ({
-          id: idx + 1,
-          item_name: it.name,
-          quantity: it.quantity,
-          note: it.note,
-        })),
-      }));
+          order_items: (found.items || []).map((it, idx) => ({
+            id: idx + 1,
+            item_name: it.name,
+            quantity: it.quantity,
+            note: it.note,
+          })),
+        }))
+        : [];
 
       // Deduplicate by id: LIVE Supabase row ALWAYS takes priority over DemoStore cache
       // (preserve local photo URIs only if remote DB column is still null)
@@ -1252,25 +1288,27 @@ export default function RiderActiveJobScreen() {
         newStatus === 'delivered' &&
         !isRideJob &&
         patch.delivery_photo_url &&
-        (sendPhotoToCustomerChat || isUnattendedDropoffOrder(activeOrder)) &&
-        !sentDropoffPhotoOrderIdsRef.current.has(Number(activeOrder.id))
+        (sendPhotoToCustomerChat || isUnattendedDropoffOrder(activeOrder))
       ) {
-        try {
-          await OrderChatService.sendMessage(
-            Number(activeOrder.id),
-            dropoffChatCaption.trim() || 'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ',
-            'rider',
-            profile?.full_name || 'ไรเดอร์ DUMRI',
-            {
-              imageUrl: String(patch.delivery_photo_url),
-              senderUserId: riderUserId || undefined,
-              channel: 'customer_rider',
-              targetRole: 'customer',
-            }
-          );
-          sentDropoffPhotoOrderIdsRef.current.add(Number(activeOrder.id));
-        } catch (chatErr: any) {
-          console.warn('Auto drop-off chat photo skipped:', chatErr?.message || chatErr);
+        const chatOrderId = canonicalBundleCustomerChatOrderId || Number(activeOrder.id);
+        if (!sentDropoffPhotoOrderIdsRef.current.has(chatOrderId)) {
+          try {
+            await OrderChatService.sendMessage(
+              chatOrderId,
+              dropoffChatCaption.trim() || 'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ',
+              'rider',
+              profile?.full_name || 'ไรเดอร์ DUMRI',
+              {
+                imageUrl: String(patch.delivery_photo_url),
+                senderUserId: riderUserId || undefined,
+                channel: 'customer_rider',
+                targetRole: 'customer',
+              }
+            );
+            sentDropoffPhotoOrderIdsRef.current.add(chatOrderId);
+          } catch (chatErr: any) {
+            console.warn('Auto drop-off chat photo skipped:', chatErr?.message || chatErr);
+          }
         }
       }
 
@@ -1410,6 +1448,8 @@ export default function RiderActiveJobScreen() {
   const handleNotifyApproachingCustomer = async () => {
     if (!activeOrder) return;
     if (['delivered', 'cancelled', 'merchant_rejected'].includes(activeOrder.status)) return;
+    if (isMutatingOrderRef.current) return;
+    isMutatingOrderRef.current = true;
     try {
       setUpdating(true);
       const nowIso = new Date().toISOString();
@@ -1472,8 +1512,9 @@ export default function RiderActiveJobScreen() {
     }
   };
 
-  const makePhoneCall = (phoneNumber: string, isCustomerCall: boolean = false) => {
-    if (isCustomerCall) {
+  const makePhoneCall = async (phoneNumber: string, isCustomerCall: boolean = false) => {
+    const dialed = await callPhoneNumber(phoneNumber, isCustomerCall ? 'ลูกค้า' : 'ร้านค้า');
+    if (isCustomerCall && dialed === true) {
       const oid = Number(activeOrder?.id || 0);
       if (isCustomerGpsArrived && oid > 0) {
         recordNoShowDropoffCheckpoint(oid);
@@ -1498,7 +1539,6 @@ export default function RiderActiveJobScreen() {
         }
       }
     }
-    callPhoneNumber(phoneNumber, isCustomerCall ? 'ลูกค้า' : 'ร้านค้า');
   };
 
   // Rule #26: Rider cancels an active job with mandatory reason (zero compensation & auto-requeues to next rider)
@@ -1955,6 +1995,19 @@ export default function RiderActiveJobScreen() {
                       onPress={() => callPhoneNumber(order.customer_phone, order.customer_name || 'ลูกค้า')}
                     >
                       <Text style={[styles.browseJobsText, { color: '#854D0E', fontSize: 12.5 }]}>📞 โทรลูกค้า</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {order.shop_phone ? (
+                    <TouchableOpacity
+                      style={[styles.browseJobsBtn, { backgroundColor: '#E0F2FE' }]}
+                      onPress={() =>
+                        void callPhoneNumber(
+                          order.shop_phone,
+                          (order as any).provider_name || order.shop_name || 'ร้านซัก-อบผ้า'
+                        )
+                      }
+                    >
+                      <Text style={[styles.browseJobsText, { color: '#0369A1', fontSize: 12.5 }]}>📞 โทรหาร้านซัก</Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -2689,7 +2742,11 @@ export default function RiderActiveJobScreen() {
               ) : (
                 <TouchableOpacity
                   style={[styles.callBtn, { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
-                  onPress={() => router.push(`/chat?orderId=${activeOrder.id}&target=customer` as any)}
+                  onPress={() =>
+                    router.push(
+                      `/chat?orderId=${canonicalBundleCustomerChatOrderId || activeOrder.id}&target=customer` as any
+                    )
+                  }
                   activeOpacity={0.85}
                 >
                   <Text style={[styles.callBtnText, { color: '#FACC15' }]}>💬 แชทลูกค้า</Text>

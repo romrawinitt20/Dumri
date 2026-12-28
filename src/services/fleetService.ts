@@ -998,9 +998,9 @@ export const FleetService = {
             : '<div class="popup-sub" style="color: #F87171; margin-top: 4px;">🛑 ร้านค้าปิดรับออเดอร์อยู่ในขณะนี้</div>') +
           '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + safeActiveOrders + ' รายการ • โทร: ' + safeShopPhoneText + '</div>' +
           (telHref
-            ? '<a href="tel:' + telHref + '" class="popup-action-btn popup-call-btn">' +
+            ? '<button type="button" class="popup-action-btn popup-call-btn" data-phone="' + escapeHtml(telHref) + '" data-name="' + safeShopName + '">' +
                 '📞 โทรหาร้านค้า (' + safeShopPhoneText + ')' +
-              '</a>'
+              '</button>'
             : '') +
           '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(sLat + ',' + sLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
             '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
@@ -1096,6 +1096,18 @@ export const FleetService = {
         var rId = parseInt(msgBtn.getAttribute('data-rider-id'), 10);
         if (!isNaN(rId) && window.parent) {
           window.parent.postMessage({ type: 'OPEN_MESSAGE', riderId: rId }, '*');
+        }
+        return;
+      }
+      var callBtn = target.closest ? target.closest('.popup-call-btn') : null;
+      if (callBtn) {
+        var callPhone = callBtn.getAttribute('data-phone') || '';
+        var callName = callBtn.getAttribute('data-name') || '';
+        var callMsg = { type: 'CALL_SHOP', phone: callPhone, name: callName };
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify(callMsg));
+        } else if (window.parent) {
+          window.parent.postMessage(callMsg, '*');
         }
       }
     });

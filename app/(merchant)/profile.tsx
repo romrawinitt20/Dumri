@@ -929,8 +929,13 @@ export default function MerchantProfileScreen() {
                       {latestChangeReq.requested_data.address_text ? (
                         <Text style={{ fontSize: 11.5, color: '#78350F' }}>
                           • ที่อยู่/หมุดร้านที่ขอเปลี่ยน: {latestChangeReq.requested_data.address_text}
-                          {latestChangeReq.requested_data.lat && latestChangeReq.requested_data.lng
-                            ? ` (${latestChangeReq.requested_data.lat.toFixed(5)}, ${latestChangeReq.requested_data.lng.toFixed(5)})`
+                          {latestChangeReq.requested_data.lat != null &&
+                          latestChangeReq.requested_data.lng != null &&
+                          Number.isFinite(Number(latestChangeReq.requested_data.lat)) &&
+                          Number.isFinite(Number(latestChangeReq.requested_data.lng)) &&
+                          Number(latestChangeReq.requested_data.lat) !== 0 &&
+                          Number(latestChangeReq.requested_data.lng) !== 0
+                            ? ` (${Number(latestChangeReq.requested_data.lat).toFixed(5)}, ${Number(latestChangeReq.requested_data.lng).toFixed(5)})`
                             : ''}
                         </Text>
                       ) : null}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -60,6 +60,11 @@ export default function AdminCommunitySosOversightScreen() {
   const [unfilteredPendingCount, setUnfilteredPendingCount] = useState<number>(0);
   const [incidents, setIncidents] = useState<SosIncidentRecord[]>([]);
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const signedUrlsRef = useRef<Record<string, string>>({});
+  const cacheSignedUrl = useCallback((path: string, url: string) => {
+    signedUrlsRef.current[path] = url;
+    setSignedUrls((prev) => (prev[path] === url ? prev : { ...prev, [path]: url }));
+  }, []);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [previewPhotoTitle, setPreviewPhotoTitle] = useState<string>('🖼️ ภาพหลักฐานเอกสาร / จุดเกิดเหตุ');
   const [rejectModalProvider, setRejectModalProvider] = useState<AdminCommunityProviderRow | null>(null);
@@ -100,36 +105,36 @@ export default function AdminCommunitySosOversightScreen() {
       setIncidents(sosList);
 
       for (const p of provList) {
-        if (p.id_card_photo_path && !signedUrls[p.id_card_photo_path]) {
+        if (p.id_card_photo_path && !signedUrlsRef.current[p.id_card_photo_path]) {
           CommunityService.getSignedMediaUrl('kyc-documents', p.id_card_photo_path)
             .then((u) => {
-              if (u) setSignedUrls((prev) => ({ ...prev, [p.id_card_photo_path!]: u }));
+              if (u) cacheSignedUrl(p.id_card_photo_path!, u);
             })
             .catch(() => {});
         }
-        if (p.selfie_photo_path && !signedUrls[p.selfie_photo_path]) {
+        if (p.selfie_photo_path && !signedUrlsRef.current[p.selfie_photo_path]) {
           CommunityService.getSignedMediaUrl('community-sos-media', p.selfie_photo_path)
             .then((u) => {
-              if (u) setSignedUrls((prev) => ({ ...prev, [p.selfie_photo_path!]: u }));
+              if (u) cacheSignedUrl(p.selfie_photo_path!, u);
             })
             .catch(() => {});
         }
-        if (p.training_cert_path && !signedUrls[p.training_cert_path]) {
+        if (p.training_cert_path && !signedUrlsRef.current[p.training_cert_path]) {
           CommunityService.getSignedMediaUrl('community-sos-media', p.training_cert_path)
             .then((u) => {
-              if (u) setSignedUrls((prev) => ({ ...prev, [p.training_cert_path!]: u }));
+              if (u) cacheSignedUrl(p.training_cert_path!, u);
             })
             .catch(() => {});
         }
       }
       for (const inc of sosList) {
-        if (inc.photo_path && !signedUrls[inc.photo_path]) {
+        if (inc.photo_path && !signedUrlsRef.current[inc.photo_path]) {
           if (/^https?:\/\//i.test(inc.photo_path)) {
-            setSignedUrls((prev) => ({ ...prev, [inc.photo_path!]: inc.photo_path! }));
+            cacheSignedUrl(inc.photo_path!, inc.photo_path!);
           } else {
             CommunityService.getSignedMediaUrl('community-sos-media', inc.photo_path)
               .then((u) => {
-                if (u) setSignedUrls((prev) => ({ ...prev, [inc.photo_path!]: u }));
+                if (u) cacheSignedUrl(inc.photo_path!, u);
               })
               .catch(() => {});
           }
@@ -138,7 +143,7 @@ export default function AdminCommunitySosOversightScreen() {
     } finally {
       setLoading(false);
     }
-  }, [hasAnyAccess, adminAccess?.sub_role, canVerify, canComplaints, isSuperAdmin, providerFilter]);
+  }, [hasAnyAccess, adminAccess?.sub_role, canVerify, canComplaints, isSuperAdmin, providerFilter, cacheSignedUrl]);
 
   useEffect(() => {
     if (adminAccess?.sub_role === 'investor') {
@@ -373,9 +378,34 @@ export default function AdminCommunitySosOversightScreen() {
                   <View style={styles.cardTop}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.cardTitle}>{item.display_name}</Text>
-                      <Text style={styles.cardSub}>
-                        {item.provider_kind} • {getCommunityCategoryMeta(item.category).shortLabelTh} • 📞 {item.phone}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <Text style={styles.cardSub}>
+                          {item.provider_kind} • {getCommunityCategoryMeta(item.category).shortLabelTh} • {item.phone || '-'}
+                        </Text>
+                        {item.phone ? (
+                          <TouchableOpacity
+                            style={{
+                              backgroundColor: '#E0F2FE',
+                              borderWidth: 1,
+                              borderColor: '#7DD3FC',
+                              borderRadius: 999,
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                            }}
+                            onPress={() =>
+                              void callPhoneNumber(
+                                item.phone,
+                                item.display_name || 'ผู้ให้บริการชุมชน'
+                              )
+                            }
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ fontSize: 11, color: '#0369A1', ...makeFontStyle('800') }}>
+                              📞 โทร
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
                     </View>
                     <View style={styles.statusChip}>
                       <Text style={styles.statusChipText}>{item.verification_status}</Text>

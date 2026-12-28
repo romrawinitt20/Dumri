@@ -67,14 +67,19 @@ export default function CustomerOrdersScreen() {
     const unsubscribe = DemoStore.subscribeOrders(() => {
       fetchOrders();
     });
-    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
-      fetchOrders();
-    });
+    const unsubLaundry = profile?.id
+      ? LaundryService.subscribeLaundryOrders(
+          () => {
+            fetchOrders();
+          },
+          { customerId: Number(profile.id), debounceMs: 300 }
+        )
+      : () => {};
     return () => {
       unsubscribe();
       unsubLaundry();
     };
-  }, [profile]);
+  }, [profile?.id]);
 
   const fetchOrders = async () => {
     try {

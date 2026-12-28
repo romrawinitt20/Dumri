@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -75,6 +75,7 @@ export default function LaundryOrderCreateScreen() {
   const [basketPhotoBase64, setBasketPhotoBase64] = useState<string | null>(null);
   const [pocketChecked, setPocketChecked] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const isSubmittingRef = useRef<boolean>(false);
 
   const [feeSettings, setFeeSettings] = useState(() => PlatformSettingsService.getSettingsSync());
 
@@ -306,6 +307,8 @@ export default function LaundryOrderCreateScreen() {
       return;
     }
 
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
     try {
       setSubmitting(true);
       const created = await LaundryService.createLaundryOrder({
@@ -333,6 +336,7 @@ export default function LaundryOrderCreateScreen() {
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
     } finally {
+      isSubmittingRef.current = false;
       setSubmitting(false);
     }
   };

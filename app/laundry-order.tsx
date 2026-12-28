@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -29,6 +29,7 @@ import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { CountdownRingBadge } from '../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../src/utils/alert';
+import { callPhoneNumber } from '../src/utils/phoneCall';
 import { makeFontStyle } from '../src/theme/typography';
 import { useLanguage } from '../src/context/LanguageContext';
 
@@ -66,6 +67,8 @@ export default function LaundryOrderTrackingScreen() {
   const [slipContentHash, setSlipContentHash] = useState<string>('');
   const [paying, setPaying] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const isPayingRef = useRef(false);
+  const isCancellingRef = useRef(false);
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -121,7 +124,8 @@ export default function LaundryOrderTrackingScreen() {
   };
 
   const handleCancelOrder = async () => {
-    if (!order || order.status !== 'pending_washer') return;
+    if (!order || order.status !== 'pending_washer' || isCancellingRef.current) return;
+    isCancellingRef.current = true;
     try {
       setCancelling(true);
       const updated = await LaundryService.cancelLaundryOrder(
@@ -144,12 +148,13 @@ export default function LaundryOrderTrackingScreen() {
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
     } finally {
+      isCancellingRef.current = false;
       setCancelling(false);
     }
   };
 
   const handleSubmitPayment = async () => {
-    if (!order || !profile?.id) return;
+    if (!order || !profile?.id || isPayingRef.current) return;
     if (!slipUri && !slipBase64) {
       showAlert(
         tr('กรุณาแนบสลิป PromptPay', 'PromptPay Slip Required'),
@@ -157,6 +162,7 @@ export default function LaundryOrderTrackingScreen() {
       );
       return;
     }
+    isPayingRef.current = true;
     try {
       setPaying(true);
       const res = await LaundryService.customerSubmitPromptPayPayment(
@@ -198,6 +204,7 @@ export default function LaundryOrderTrackingScreen() {
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
     } finally {
+      isPayingRef.current = false;
       setPaying(false);
     }
   };
@@ -509,6 +516,75 @@ export default function LaundryOrderTrackingScreen() {
               </Text>
             </View>
           )}
+
+          {(() => {
+            const preferLeg2 = ['ready_for_return', 'returning'].includes(order.status);
+            const activeRiderPhone = preferLeg2
+              ? order.leg2_rider_phone || order.leg1_rider_phone || ''
+              : order.leg1_rider_phone || order.leg2_rider_phone || '';
+            const activeRiderName = preferLeg2
+              ? order.leg2_rider_phone
+                ? order.leg2_rider_name
+                : order.leg1_rider_name
+              : order.leg1_rider_phone
+                ? order.leg1_rider_name
+                : order.leg2_rider_name;
+            const activeRiderPlate = preferLeg2
+              ? order.leg2_rider_phone
+                ? order.leg2_rider_plate
+                : order.leg1_rider_plate
+              : order.leg1_rider_phone
+                ? order.leg1_rider_plate
+                : order.leg2_rider_plate;
+            const shopPhone = order.shop_phone || '';
+            if (!shopPhone && !activeRiderPhone) return null;
+            return (
+              <View style={{ marginTop: 10, gap: 8 }}>
+                {activeRiderPhone ? (
+                  <Text style={styles.mutedSmall} numberOfLines={1}>
+                    {tr('ไรเดอร์รับ-ส่งผ้า: ', 'Assigned rider: ')}
+                    {[activeRiderName || tr('ไรเดอร์ DUMRI', 'DUMRI Rider'), activeRiderPlate]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                ) : null}
+                <View style={styles.twoCol}>
+                  {shopPhone ? (
+                    <TouchableOpacity
+                      style={styles.outlineBtn}
+                      onPress={() =>
+                        void callPhoneNumber(
+                          shopPhone,
+                          order.shop_name || tr('ร้านซัก-อบผ้า', 'Laundry Shop')
+                        )
+                      }
+                      activeOpacity={0.82}
+                    >
+                      <Text style={styles.outlineBtnText}>
+                        {tr('📞 โทรหาร้านซัก', '📞 Call Laundry')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {activeRiderPhone ? (
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: '#0284C7', backgroundColor: '#F0F9FF' }]}
+                      onPress={() =>
+                        void callPhoneNumber(
+                          activeRiderPhone,
+                          activeRiderName || tr('ไรเดอร์รับ-ส่งผ้า', 'Laundry Rider')
+                        )
+                      }
+                      activeOpacity={0.82}
+                    >
+                      <Text style={[styles.outlineBtnText, { color: '#0369A1' }]}>
+                        {tr('📞 โทรหาไรเดอร์', '📞 Call Rider')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })()}
         </View>
 
         {/* Transparent Order Cost Summary */}

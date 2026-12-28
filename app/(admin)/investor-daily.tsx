@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -81,6 +82,7 @@ export default function InvestorDailyReportScreen() {
   useEffect(() => {
     loadData();
     const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
       loadData(true);
     }, 30000);
     return () => clearInterval(timer);

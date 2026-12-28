@@ -1124,31 +1124,37 @@ export default function MerchantMenuScreen() {
 
                         return (
                           <View key={item.id} style={styles.menuRow}>
-                            <TouchableOpacity
-                              style={styles.menuRowMain}
-                              onPress={() => openEditItemModal(item)}
-                              activeOpacity={0.78}
-                            >
-                              <SafeRemoteImage
-                                uri={item.image_url}
-                                style={[styles.menuThumb, soldOut && { opacity: 0.45 }]}
-                                fallbackStyle={[
-                                  styles.menuThumbEmpty,
-                                  soldOut && { opacity: 0.45 },
-                                ]}
-                                fallbackBg="#F8FAFC"
-                                fallbackNode={
-                                  <TabIcon name="menu" size={22} color={MERCHANT_COLORS.textSubtle} />
-                                }
-                              />
+                            <View style={styles.menuRowMain}>
+                              <TouchableOpacity
+                                onPress={() => openEditItemModal(item)}
+                                activeOpacity={0.78}
+                              >
+                                <SafeRemoteImage
+                                  uri={item.image_url}
+                                  style={[styles.menuThumb, soldOut && { opacity: 0.45 }]}
+                                  fallbackStyle={[
+                                    styles.menuThumbEmpty,
+                                    soldOut && { opacity: 0.45 },
+                                  ]}
+                                  fallbackBg="#F8FAFC"
+                                  fallbackNode={
+                                    <TabIcon name="menu" size={22} color={MERCHANT_COLORS.textSubtle} />
+                                  }
+                                />
+                              </TouchableOpacity>
 
                               <View style={styles.menuMiddle}>
-                                <Text style={styles.menuItemName} numberOfLines={1}>
-                                  {item.name} ›
-                                </Text>
-                                <Text style={styles.menuItemPrice}>
-                                  ฿{Number(item.price || 0).toFixed(2)}
-                                </Text>
+                                <TouchableOpacity
+                                  onPress={() => openEditItemModal(item)}
+                                  activeOpacity={0.78}
+                                >
+                                  <Text style={styles.menuItemName} numberOfLines={1}>
+                                    {item.name} ›
+                                  </Text>
+                                  <Text style={styles.menuItemPrice}>
+                                    ฿{Number(item.price || 0).toFixed(2)}
+                                  </Text>
+                                </TouchableOpacity>
 
                                 {tracked ? (
                                   <View style={styles.stockInlineRow}>
@@ -1179,7 +1185,7 @@ export default function MerchantMenuScreen() {
                                   </View>
                                 ) : null}
                               </View>
-                            </TouchableOpacity>
+                            </View>
 
                             {reorderMode ? (
                               <View style={styles.reorderArrows}>
@@ -1290,17 +1296,16 @@ export default function MerchantMenuScreen() {
               </View>
             ) : (
               filteredOptionGroups.map((group) => (
-                <TouchableOpacity
-                  key={group.id}
-                  style={styles.optionGroupCard}
-                  onPress={() => openEditGroupModal(group)}
-                  activeOpacity={0.8}
-                >
+                <View key={group.id} style={styles.optionGroupCard}>
                   <View style={styles.optionGroupTop}>
-                    <Text style={[styles.optionGroupTitle, { flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                      {group.name}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <TouchableOpacity
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 8, gap: 6 }}
+                      onPress={() => openEditGroupModal(group)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.optionGroupTitle, { flex: 1 }]} numberOfLines={1}>
+                        {group.name}
+                      </Text>
                       <View
                         style={[
                           styles.reqBadge,
@@ -1316,19 +1321,23 @@ export default function MerchantMenuScreen() {
                           {group.is_required ? 'บังคับเลือก' : 'ไม่บังคับ'} • {group.options.length} รายการ
                         </Text>
                       </View>
-                      {can('can_edit_menu_catalog') && (
-                        <TouchableOpacity
-                          style={styles.optionCardEditBadge}
-                          onPress={() => openEditGroupModal(group)}
-                          activeOpacity={0.8}
-                        >
-                          <TabIcon name="edit" size={13} color={MERCHANT_COLORS.navy} />
-                          <Text style={styles.optionCardEditBadgeText}>แก้ไข</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
+                    </TouchableOpacity>
+                    {can('can_edit_menu_catalog') && (
+                      <TouchableOpacity
+                        style={styles.optionCardEditBadge}
+                        onPress={() => openEditGroupModal(group)}
+                        activeOpacity={0.8}
+                      >
+                        <TabIcon name="edit" size={13} color={MERCHANT_COLORS.navy} />
+                        <Text style={styles.optionCardEditBadgeText}>แก้ไข</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
-                  <View style={styles.optionPillsWrap}>
+                  <TouchableOpacity
+                    style={styles.optionPillsWrap}
+                    onPress={() => openEditGroupModal(group)}
+                    activeOpacity={0.8}
+                  >
                     {group.options.map((opt) => (
                       <View key={opt.id} style={styles.optionMiniPill}>
                         <Text style={styles.optionMiniText}>
@@ -1337,8 +1346,8 @@ export default function MerchantMenuScreen() {
                         </Text>
                       </View>
                     ))}
-                  </View>
-                </TouchableOpacity>
+                  </TouchableOpacity>
+                </View>
               ))
             )}
           </ScrollView>

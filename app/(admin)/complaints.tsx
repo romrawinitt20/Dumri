@@ -177,7 +177,11 @@ export default function AdminComplaintsScreen() {
     }
   };
 
+  const skipInitialFocusKeyRef = React.useRef<string | null>(null);
+
   useEffect(() => {
+    const key = `${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${zoneFilterKey}`;
+    skipInitialFocusKeyRef.current = key;
     executeMarkAllComplaintsSeen();
   }, [
     adminAccess?.user_id,
@@ -189,6 +193,11 @@ export default function AdminComplaintsScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!canHandleComplaints) return;
+      const key = `${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${zoneFilterKey}`;
+      if (skipInitialFocusKeyRef.current === key) {
+        skipInitialFocusKeyRef.current = null;
+        return;
+      }
       let cancelled = false;
       const initAndMarkSeen = async () => {
         try {
@@ -238,7 +247,6 @@ export default function AdminComplaintsScreen() {
   );
 
   useEffect(() => {
-    loadTickets();
     const unsubComplaints = ComplaintService.subscribe(() => {
       loadTickets();
     });
@@ -273,13 +281,13 @@ export default function AdminComplaintsScreen() {
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         return (
-          t.ticket_code.toLowerCase().includes(q) ||
-          t.subject.toLowerCase().includes(q) ||
-          t.reporter_name.toLowerCase().includes(q) ||
-          t.reporter_phone.toLowerCase().includes(q) ||
-          (t.order_no || '').toLowerCase().includes(q) ||
-          (t.district_name || '').toLowerCase().includes(q) ||
-          (t.province_name || '').toLowerCase().includes(q)
+          String(t.ticket_code || '').toLowerCase().includes(q) ||
+          String(t.subject || '').toLowerCase().includes(q) ||
+          String(t.reporter_name || '').toLowerCase().includes(q) ||
+          String(t.reporter_phone || '').toLowerCase().includes(q) ||
+          String(t.order_no || '').toLowerCase().includes(q) ||
+          String(t.district_name || '').toLowerCase().includes(q) ||
+          String(t.province_name || '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -768,6 +776,39 @@ export default function AdminComplaintsScreen() {
                       โทรผู้แจ้ง: {t.reporter_name}
                     </Text>
                   </TouchableOpacity>
+                  {(t as any).customer_phone &&
+                  (t as any).customer_phone !== t.reporter_phone ? (
+                    <TouchableOpacity
+                      style={styles.contactBtn}
+                      onPress={() =>
+                        handleCallPhone(
+                          (t as any).customer_phone,
+                          `ลูกค้า (${(t as any).customer_name || 'ลูกค้า'})`
+                        )
+                      }
+                    >
+                      <TabIcon name="phone" size={14} color="#0369A1" />
+                      <Text style={styles.contactBtnText} numberOfLines={1}>
+                        📞 โทรลูกค้า
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {t.against_phone ? (
+                    <TouchableOpacity
+                      style={styles.contactBtn}
+                      onPress={() =>
+                        handleCallPhone(
+                          t.against_phone,
+                          `คู่กรณี (${t.against_name || t.against_role || 'คู่กรณี'})`
+                        )
+                      }
+                    >
+                      <TabIcon name="phone" size={14} color="#B45309" />
+                      <Text style={styles.contactBtnText} numberOfLines={1}>
+                        📞 โทรคู่กรณี
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {t.merchant_phone ? (
                     <TouchableOpacity
                       style={styles.contactBtn}
@@ -881,18 +922,82 @@ export default function AdminComplaintsScreen() {
                 {/* Quick Dial Panel inside Modal */}
                 <View style={styles.modalContactBox}>
                   <Text style={styles.modalSectionLabel}>สายด่วนประสานงานผู้เกี่ยวข้อง:</Text>
-                  <Text style={styles.modalContactLine}>
-                    • ผู้แจ้ง ({selectedTicket.reporter_role}): {selectedTicket.reporter_name} — {selectedTicket.reporter_phone}
-                  </Text>
-                  {selectedTicket.merchant_name && (
-                    <Text style={styles.modalContactLine}>
-                      • ร้านค้า: {selectedTicket.merchant_name} — {selectedTicket.merchant_phone || '-'}
+                  <TouchableOpacity
+                    onPress={() =>
+                      handleCallPhone(
+                        selectedTicket.reporter_phone,
+                        `ผู้แจ้ง (${selectedTicket.reporter_name})`
+                      )
+                    }
+                    disabled={!selectedTicket.reporter_phone}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.modalContactLine, selectedTicket.reporter_phone ? { color: '#0369A1', textDecorationLine: 'underline' } : null]}>
+                      • ผู้แจ้ง ({selectedTicket.reporter_role}): {selectedTicket.reporter_name} — {selectedTicket.reporter_phone || '-'}
                     </Text>
+                  </TouchableOpacity>
+                  {(selectedTicket as any).customer_phone &&
+                  (selectedTicket as any).customer_phone !== selectedTicket.reporter_phone ? (
+                    <TouchableOpacity
+                      onPress={() =>
+                        handleCallPhone(
+                          (selectedTicket as any).customer_phone,
+                          `ลูกค้า (${(selectedTicket as any).customer_name || 'ลูกค้า'})`
+                        )
+                      }
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.modalContactLine, { color: '#0369A1', textDecorationLine: 'underline' }]}>
+                        • ลูกค้า: {(selectedTicket as any).customer_name || '-'} — {(selectedTicket as any).customer_phone}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {selectedTicket.against_phone ? (
+                    <TouchableOpacity
+                      onPress={() =>
+                        handleCallPhone(
+                          selectedTicket.against_phone,
+                          `คู่กรณี (${selectedTicket.against_name || selectedTicket.against_role || 'คู่กรณี'})`
+                        )
+                      }
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.modalContactLine, { color: '#B45309', textDecorationLine: 'underline' }]}>
+                        • คู่กรณี ({selectedTicket.against_role || '-'}): {selectedTicket.against_name || '-'} — {selectedTicket.against_phone}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {selectedTicket.merchant_name && (
+                    <TouchableOpacity
+                      onPress={() =>
+                        handleCallPhone(
+                          selectedTicket.merchant_phone,
+                          `ร้าน (${selectedTicket.merchant_name})`
+                        )
+                      }
+                      disabled={!selectedTicket.merchant_phone}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.modalContactLine, selectedTicket.merchant_phone ? { color: '#0369A1', textDecorationLine: 'underline' } : null]}>
+                        • ร้านค้า: {selectedTicket.merchant_name} — {selectedTicket.merchant_phone || '-'}
+                      </Text>
+                    </TouchableOpacity>
                   )}
                   {selectedTicket.rider_name && (
-                    <Text style={styles.modalContactLine}>
-                      • ไรเดอร์: {selectedTicket.rider_name} — {selectedTicket.rider_phone || '-'}
-                    </Text>
+                    <TouchableOpacity
+                      onPress={() =>
+                        handleCallPhone(
+                          selectedTicket.rider_phone,
+                          `ไรเดอร์ (${selectedTicket.rider_name})`
+                        )
+                      }
+                      disabled={!selectedTicket.rider_phone}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.modalContactLine, selectedTicket.rider_phone ? { color: '#0369A1', textDecorationLine: 'underline' } : null]}>
+                        • ไรเดอร์: {selectedTicket.rider_name} — {selectedTicket.rider_phone || '-'}
+                      </Text>
+                    </TouchableOpacity>
                   )}
                 </View>
 

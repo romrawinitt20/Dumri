@@ -306,6 +306,20 @@ export function buildLaundrySlipSeenKey(lo: any): string {
     : `laundry_slip:${lo.id}:${phase}`;
 }
 
+const SNAPSHOT_TTL_MS = 4_000;
+const verifySnapshotCache = new Map<string, { data: VerifySnapshot; fetchedAt: number }>();
+const inFlightVerifySnapshot = new Map<string, Promise<VerifySnapshot>>();
+const complaintsSnapshotCache = new Map<string, { data: ComplaintsSnapshot; fetchedAt: number }>();
+const inFlightComplaintsSnapshot = new Map<string, Promise<ComplaintsSnapshot>>();
+
+function buildSnapshotCacheKey(
+  admin: AdminAccountRecord | null | undefined,
+  zoneFilter?: SuperAdminZoneFilter | null
+): string {
+  const z = zoneFilter ? JSON.stringify(zoneFilter) : 'all';
+  return `${admin?.user_id || 0}:${admin?.sub_role || 'none'}:${z}`;
+}
+
 export class AdminAttentionService {
   static subscribe(listener: AttentionListener): () => void {
     attentionListeners.add(listener);
@@ -338,6 +352,8 @@ export class AdminAttentionService {
   }
 
   static emitChange() {
+    verifySnapshotCache.clear();
+    complaintsSnapshotCache.clear();
     attentionListeners.forEach((fn) => {
       try {
         fn();
@@ -364,6 +380,33 @@ export class AdminAttentionService {
     if (!admin || !admin.is_active || admin.account_status !== 'active') {
       return emptyVerifySnapshot();
     }
+
+    const cacheKey = buildSnapshotCacheKey(admin, zoneFilter);
+    const cached = verifySnapshotCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < SNAPSHOT_TTL_MS) {
+      return cached.data;
+    }
+    const inFlight = inFlightVerifySnapshot.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const flight = this.fetchVerifySnapshotInternal(admin, zoneFilter)
+      .then((snap) => {
+        verifySnapshotCache.set(cacheKey, { data: snap, fetchedAt: Date.now() });
+        return snap;
+      })
+      .finally(() => {
+        inFlightVerifySnapshot.delete(cacheKey);
+      });
+    inFlightVerifySnapshot.set(cacheKey, flight);
+    return flight;
+  }
+
+  private static async fetchVerifySnapshotInternal(
+    admin: AdminAccountRecord,
+    zoneFilter?: SuperAdminZoneFilter | null
+  ): Promise<VerifySnapshot> {
 
     const canVerifyEntities = AdminManagementService.hasCapability(admin, 'verify_entities');
     const canVerifyPayments = AdminManagementService.hasCapability(admin, 'verify_payments');
@@ -858,34 +901,52 @@ export class AdminAttentionService {
       };
     }
 
-    const tickets = await ComplaintService.getComplaintsForAdmin(admin, 'all', zoneFilter);
-    const activeTickets = tickets.filter(
-      (t) => t.status === 'open' || t.status === 'in_progress'
-    );
-    const seenKeys = await getAdminSeenSet(STORAGE_KEY_SEEN_COMPLAINTS, admin);
-
-    const unseenTicketIds = new Set<number>();
-    const unseenKeys: string[] = [];
-    for (const t of activeTickets) {
-      const k = getComplaintItemKey(t);
-      if (!seenKeys.has(k)) {
-        unseenTicketIds.add(t.id);
-        unseenKeys.push(k);
-      }
+    const cacheKey = buildSnapshotCacheKey(admin, zoneFilter);
+    const cached = complaintsSnapshotCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < SNAPSHOT_TTL_MS) {
+      return cached.data;
+    }
+    const inFlight = inFlightComplaintsSnapshot.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
     }
 
-    return {
-      tickets,
-      activeTickets,
-      openCount: tickets.filter((t) => t.status === 'open').length,
-      inProgressCount: tickets.filter((t) => t.status === 'in_progress').length,
-      resolvedCount: tickets.filter((t) => t.status === 'resolved').length,
-      activeCount: activeTickets.length,
-      unseenOpenCount: unseenTicketIds.size,
-      unseenTicketIds,
-      unseenKeys,
-      seenKeys,
-    };
+    const flight = (async (): Promise<ComplaintsSnapshot> => {
+      const tickets = await ComplaintService.getComplaintsForAdmin(admin, 'all', zoneFilter);
+      const activeTickets = tickets.filter(
+        (t) => t.status === 'open' || t.status === 'in_progress'
+      );
+      const seenKeys = await getAdminSeenSet(STORAGE_KEY_SEEN_COMPLAINTS, admin);
+
+      const unseenTicketIds = new Set<number>();
+      const unseenKeys: string[] = [];
+      for (const t of activeTickets) {
+        const k = getComplaintItemKey(t);
+        if (!seenKeys.has(k)) {
+          unseenTicketIds.add(t.id);
+          unseenKeys.push(k);
+        }
+      }
+
+      const snap: ComplaintsSnapshot = {
+        tickets,
+        activeTickets,
+        openCount: tickets.filter((t) => t.status === 'open').length,
+        inProgressCount: tickets.filter((t) => t.status === 'in_progress').length,
+        resolvedCount: tickets.filter((t) => t.status === 'resolved').length,
+        activeCount: activeTickets.length,
+        unseenOpenCount: unseenTicketIds.size,
+        unseenTicketIds,
+        unseenKeys,
+        seenKeys,
+      };
+      complaintsSnapshotCache.set(cacheKey, { data: snap, fetchedAt: Date.now() });
+      return snap;
+    })().finally(() => {
+      inFlightComplaintsSnapshot.delete(cacheKey);
+    });
+    inFlightComplaintsSnapshot.set(cacheKey, flight);
+    return flight;
   }
 
   static isComplaintSeen(

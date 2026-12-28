@@ -137,23 +137,30 @@ export function CountdownRingBadge({
   subLabel,
   strokeWidth = 4.5,
 }: CountdownRingBadgeProps) {
-  const safeTotal = Math.max(1, Number(totalSec) || 1);
+  const safeSize = Number.isFinite(Number(size)) && Number(size) > 0 ? Number(size) : 44;
+  const safeStroke = Number.isFinite(Number(strokeWidth)) && Number(strokeWidth) > 0 ? Number(strokeWidth) : 4.5;
+  const safeRem = Number.isFinite(Number(remainingSec)) ? Number(remainingSec) : 0;
+  const safeTotal = Number.isFinite(Number(totalSec)) && Number(totalSec) > 0 ? Number(totalSec) : 1;
   const resolvedState: 'waiting' | 'normal' | 'warning' | 'overdue' =
     state ??
-    (remainingSec <= 0
+    (safeRem <= 0
       ? 'overdue'
-      : remainingSec <= 120
+      : safeRem <= 120
       ? 'warning'
       : 'normal');
 
+  const rawRatio = safeRem / safeTotal;
   const ratio =
     resolvedState === 'overdue'
       ? 1
-      : Math.max(0, Math.min(1, remainingSec / safeTotal));
+      : Number.isFinite(rawRatio)
+      ? Math.max(0, Math.min(1, rawRatio))
+      : 0;
 
-  const radius = (size - strokeWidth) / 2;
+  const radius = Math.max(2, (safeSize - safeStroke) / 2);
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - ratio);
+  const rawDashOffset = circumference * (1 - ratio);
+  const dashOffset = Number.isFinite(rawDashOffset) ? rawDashOffset : 0;
 
   const ringColor =
     resolvedState === 'overdue'
@@ -176,31 +183,31 @@ export function CountdownRingBadge({
       ? '#92400E'
       : '#065F46';
 
-  const fontSize = Math.max(9.5, Math.min(12.5, size * 0.24));
+  const fontSize = Math.max(9.5, Math.min(12.5, safeSize * 0.24));
 
   return (
-    <View style={[styles.ringContainer, { width: size, height: size }]}>
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+    <View style={[styles.ringContainer, { width: safeSize, height: safeSize }]}>
+      <Svg width={safeSize} height={safeSize} viewBox={`0 0 ${safeSize} ${safeSize}`}>
         <Circle
-          cx={size / 2}
-          cy={size / 2}
+          cx={safeSize / 2}
+          cy={safeSize / 2}
           r={radius}
           fill="#FFFFFF"
           stroke={trackColor}
-          strokeWidth={strokeWidth}
+          strokeWidth={safeStroke}
         />
         <Circle
-          cx={size / 2}
-          cy={size / 2}
+          cx={safeSize / 2}
+          cy={safeSize / 2}
           r={radius}
           fill="none"
           stroke={ringColor}
-          strokeWidth={strokeWidth}
+          strokeWidth={safeStroke}
           strokeLinecap="round"
           strokeDasharray={`${circumference.toFixed(1)} ${circumference.toFixed(1)}`}
           strokeDashoffset={dashOffset.toFixed(1)}
           rotation={-90}
-          origin={`${size / 2}, ${size / 2}`}
+          origin={`${safeSize / 2}, ${safeSize / 2}`}
         />
       </Svg>
       <View style={styles.ringCenter}>
@@ -246,30 +253,33 @@ export function RiderUrgentCountdownRing({
   activeColor = '#EAB308',
   trackColor = '#FEF9C3',
 }: RiderUrgentCountdownRingProps) {
-  const safeTotal = Math.max(1, Number(totalSec) || 1);
-  const safeRem = Math.max(0, Math.floor(Number(remainingSec) || 0));
-  const ratio = Math.max(0, Math.min(1, safeRem / safeTotal));
-  const strokeWidth = Math.max(3.5, size * 0.11);
-  const radius = (size - strokeWidth) / 2;
+  const safeSize = Number.isFinite(Number(size)) && Number(size) > 0 ? Number(size) : 38;
+  const safeTotal = Number.isFinite(Number(totalSec)) && Number(totalSec) > 0 ? Number(totalSec) : 1;
+  const safeRem = Number.isFinite(Number(remainingSec)) ? Math.max(0, Math.floor(Number(remainingSec))) : 0;
+  const rawRatio = safeRem / safeTotal;
+  const ratio = Number.isFinite(rawRatio) ? Math.max(0, Math.min(1, rawRatio)) : 0;
+  const strokeWidth = Math.max(3.5, safeSize * 0.11);
+  const radius = Math.max(2, (safeSize - strokeWidth) / 2);
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - ratio);
+  const rawDashOffset = circumference * (1 - ratio);
+  const dashOffset = Number.isFinite(rawDashOffset) ? rawDashOffset : 0;
   const label = centerText ?? `${safeRem}${unitLabel}`;
-  const fontSize = Math.max(9, Math.min(12.5, label.length > 4 ? size * 0.21 : size * 0.27));
+  const fontSize = Math.max(9, Math.min(12.5, label.length > 4 ? safeSize * 0.21 : safeSize * 0.27));
 
   return (
-    <View style={[styles.ringContainer, { width: size, height: size }]}>
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+    <View style={[styles.ringContainer, { width: safeSize, height: safeSize }]}>
+      <Svg width={safeSize} height={safeSize} viewBox={`0 0 ${safeSize} ${safeSize}`}>
         <Circle
-          cx={size / 2}
-          cy={size / 2}
+          cx={safeSize / 2}
+          cy={safeSize / 2}
           r={radius}
           fill="#FFFFFF"
           stroke={trackColor}
           strokeWidth={strokeWidth}
         />
         <Circle
-          cx={size / 2}
-          cy={size / 2}
+          cx={safeSize / 2}
+          cy={safeSize / 2}
           r={radius}
           fill="none"
           stroke={activeColor}
@@ -278,7 +288,7 @@ export function RiderUrgentCountdownRing({
           strokeDasharray={`${circumference.toFixed(1)} ${circumference.toFixed(1)}`}
           strokeDashoffset={dashOffset.toFixed(1)}
           rotation={-90}
-          origin={`${size / 2}, ${size / 2}`}
+          origin={`${safeSize / 2}, ${safeSize / 2}`}
         />
       </Svg>
       <View style={styles.ringCenter}>
@@ -422,9 +432,11 @@ export function RollingCurrencyText({
   decimals,
 }: RollingCurrencyTextProps) {
   const numericVal = typeof amount === 'number' ? amount : Number(String(amount).replace(/,/g, ''));
-  const prevNumericRef = useRef(Number.isFinite(numericVal) ? numericVal : 0);
-  const direction: 1 | -1 =
-    Number.isFinite(numericVal) && numericVal < prevNumericRef.current ? -1 : 1;
+  const safeVal = Number.isFinite(numericVal) ? numericVal : 0;
+  const isNegative = safeVal < 0;
+  const absVal = Math.abs(safeVal);
+  const prevNumericRef = useRef(safeVal);
+  const direction: 1 | -1 = safeVal < prevNumericRef.current ? -1 : 1;
 
   useEffect(() => {
     if (Number.isFinite(numericVal)) {
@@ -432,42 +444,67 @@ export function RollingCurrencyText({
     }
   }, [numericVal]);
 
-  const formatted = useMemo(() => {
+  const absFormatted = useMemo(() => {
     if (typeof decimals === 'number' && Number.isFinite(numericVal)) {
-      return numericVal.toLocaleString('en-US', {
+      return absVal.toLocaleString('en-US', {
         minimumFractionDigits: decimals,
         maximumFractionDigits: decimals,
       });
     }
     if (typeof amount === 'number' && Number.isFinite(amount)) {
-      return Number.isInteger(amount)
-        ? amount.toLocaleString('en-US')
-        : Number(amount.toFixed(2)).toLocaleString('en-US', {
+      return Number.isInteger(absVal)
+        ? absVal.toLocaleString('en-US')
+        : Number(absVal.toFixed(2)).toLocaleString('en-US', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
           });
     }
-    return String(amount ?? '0');
-  }, [amount, decimals, numericVal]);
+    return String(amount ?? '0').replace(/^-/, '');
+  }, [amount, decimals, numericVal, absVal]);
 
-  const chars = formatted.split('');
+  const { outerMargins, innerTextStyle } = useMemo(() => {
+    const flat = (StyleSheet.flatten(textStyle) || {}) as Record<string, any>;
+    const marginKeys = new Set([
+      'margin',
+      'marginTop',
+      'marginBottom',
+      'marginVertical',
+      'marginHorizontal',
+      'marginLeft',
+      'marginRight',
+    ]);
+    const margins: Record<string, any> = {};
+    const rest: Record<string, any> = {};
+    for (const [k, v] of Object.entries(flat)) {
+      if (marginKeys.has(k)) {
+        margins[k] = v;
+      } else {
+        rest[k] = v;
+      }
+    }
+    rest.includeFontPadding = false;
+    return { outerMargins: margins as ViewStyle, innerTextStyle: rest as TextStyle };
+  }, [textStyle]);
+
+  const chars = absFormatted.split('');
   const totalLen = chars.length;
+  const displayPrefix = `${isNegative ? '-' : ''}${prefix}`;
 
   return (
     <View
-      style={styles.rollingRow}
-      accessibilityLabel={`${prefix}${formatted}${suffix}`}
+      style={[styles.rollingRow, outerMargins]}
+      accessibilityLabel={`${displayPrefix}${absFormatted}${suffix}`}
     >
-      {prefix ? <Text style={[textStyle, styles.tabularText]}>{prefix}</Text> : null}
+      {displayPrefix ? <Text style={[innerTextStyle, styles.tabularText]}>{displayPrefix}</Text> : null}
       {chars.map((ch, idx) => (
         <AnimatedSlideDigit
           key={`d-${totalLen - idx}`}
           char={ch}
           direction={direction}
-          textStyle={textStyle}
+          textStyle={innerTextStyle}
         />
       ))}
-      {suffix ? <Text style={[textStyle, styles.tabularText]}>{suffix}</Text> : null}
+      {suffix ? <Text style={[innerTextStyle, styles.tabularText]}>{suffix}</Text> : null}
     </View>
   );
 }
@@ -568,7 +605,7 @@ function OdometerDrum({
               style={[
                 styles.odoText,
                 isGold && styles.odoTextGold,
-                { fontSize },
+                { fontSize, lineHeight: Math.round(fontSize * 1.25), includeFontPadding: false },
               ]}
             >
               {d}

@@ -1,6 +1,9 @@
 import React, { useRef, useImperativeHandle, forwardRef } from 'react';
 import { View, StyleSheet, StyleProp, ViewStyle, Linking } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { callPhoneNumber } from '../utils/phoneCall';
+
+const LOCALHOST_ORIGIN_RE = /^https:\/\/localhost(?:[:/?#]|$)/i;
 
 const NativeWebView = WebView as any;
 
@@ -91,8 +94,12 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
           androidLayerType="hardware"
           onShouldStartLoadWithRequest={(request: any) => {
             const reqUrl = String(request?.url || '').trim();
-            if (!reqUrl || reqUrl === 'about:blank' || reqUrl.startsWith('https://localhost')) {
+            if (!reqUrl || reqUrl === 'about:blank' || LOCALHOST_ORIGIN_RE.test(reqUrl)) {
               return true;
+            }
+            if (/^tel:[+\d-]+$/i.test(reqUrl)) {
+              void callPhoneNumber(reqUrl.slice(4), 'ปลายทาง');
+              return false;
             }
             if (
               isTrustedGoogleEmbedUri &&
@@ -110,7 +117,7 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
             const senderUrl = String(event?.nativeEvent?.url || '');
             if (
               senderUrl &&
-              !senderUrl.startsWith('https://localhost') &&
+              !LOCALHOST_ORIGIN_RE.test(senderUrl) &&
               senderUrl !== 'about:blank'
             ) {
               return;

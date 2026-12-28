@@ -35,6 +35,7 @@ import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { CountdownRingBadge } from '../../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { makeFontStyle } from '../../src/theme/typography';
 
@@ -116,11 +117,14 @@ export default function MerchantLaundryControlScreen() {
 
   useEffect(() => {
     loadAll();
-    const unsub = LaundryService.subscribeLaundryOrders((updated) => {
-      if (Number(updated.merchant_id) === merchantId) {
-        loadAll();
-      }
-    });
+    const unsub = LaundryService.subscribeLaundryOrders(
+      (updated) => {
+        if (Number(updated.merchant_id) === merchantId) {
+          loadAll();
+        }
+      },
+      { merchantId, debounceMs: 300 }
+    );
     return unsub;
   }, [merchantId, loadAll]);
 
@@ -533,6 +537,72 @@ export default function MerchantLaundryControlScreen() {
                   {order.basket_photo_url ? (
                     <Image source={{ uri: order.basket_photo_url }} style={styles.basketImg} resizeMode="cover" />
                   ) : null}
+
+                  {(() => {
+                    const preferLeg2 =
+                      ['ready_for_return', 'returning'].includes(order.status) &&
+                      Boolean(order.leg2_rider_phone);
+                    const activeRiderPhone = preferLeg2
+                      ? order.leg2_rider_phone
+                      : order.leg1_rider_phone || order.leg2_rider_phone;
+                    const activeRiderName = preferLeg2
+                      ? order.leg2_rider_name || 'ไรเดอร์ขา 2'
+                      : order.leg1_rider_phone
+                      ? order.leg1_rider_name || 'ไรเดอร์ขา 1'
+                      : order.leg2_rider_name || 'ไรเดอร์ขา 2';
+                    if (!order.customer_phone && !activeRiderPhone) return null;
+                    return (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                        {order.customer_phone ? (
+                          <TouchableOpacity
+                            style={{
+                              flex: 1,
+                              minWidth: 130,
+                              backgroundColor: '#FEF9C3',
+                              borderWidth: 1,
+                              borderColor: '#FDE047',
+                              borderRadius: 10,
+                              paddingVertical: 8,
+                              paddingHorizontal: 10,
+                              alignItems: 'center',
+                            }}
+                            onPress={() =>
+                              void callPhoneNumber(
+                                order.customer_phone,
+                                order.customer_name || 'ลูกค้า'
+                              )
+                            }
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ fontSize: 12, color: '#854D0E', ...makeFontStyle('800') }}>
+                              📞 โทรหาลูกค้า
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        {activeRiderPhone ? (
+                          <TouchableOpacity
+                            style={{
+                              flex: 1,
+                              minWidth: 130,
+                              backgroundColor: '#E0F2FE',
+                              borderWidth: 1,
+                              borderColor: '#7DD3FC',
+                              borderRadius: 10,
+                              paddingVertical: 8,
+                              paddingHorizontal: 10,
+                              alignItems: 'center',
+                            }}
+                            onPress={() => void callPhoneNumber(activeRiderPhone, activeRiderName)}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ fontSize: 12, color: '#0369A1', ...makeFontStyle('800') }}>
+                              📞 โทรหาไรเดอร์
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    );
+                  })()}
 
                   <Text style={styles.mutedText}>
                     ถัง {order.actual_tier_code || order.estimated_tier_code} (~{order.actual_weight_kg ?? order.estimated_weight_kg} กก.) • ระยะทาง {order.distance_km} กม. • การชำระ:{' '}

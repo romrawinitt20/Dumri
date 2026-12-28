@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
+  AppState,
   Image,
   Modal,
   ScrollView,
@@ -94,6 +95,8 @@ export default function CommunityProviderProfileScreen() {
   const [sosSignedUrls, setSosSignedUrls] = useState<Record<string, string>>({});
   const [previewSosPhotoUrl, setPreviewSosPhotoUrl] = useState<string | null>(null);
   const [sosNavMode, setSosNavMode] = useState<'bike' | 'car'>('car');
+  const [actingIncidentId, setActingIncidentId] = useState<number | null>(null);
+  const actingIncidentRef = useRef<number | null>(null);
   const spokenIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -224,6 +227,7 @@ export default function CommunityProviderProfileScreen() {
     if (!isVolunteer || !sosEnabled) return;
 
     const timer = setInterval(async () => {
+      if (AppState.currentState !== 'active') return;
       try {
         const queue = await SosService.listActiveQueueForVolunteer();
         setSosQueue(queue);
@@ -369,6 +373,9 @@ export default function CommunityProviderProfileScreen() {
     incidentId: number,
     action: 'accept' | 'arrive' | 'resolve' | 'false_alarm'
   ) => {
+    if (actingIncidentRef.current !== null) return;
+    actingIncidentRef.current = incidentId;
+    setActingIncidentId(incidentId);
     try {
       await SosService.responderAction(incidentId, action);
       const queue = await SosService.listActiveQueueForVolunteer();
@@ -376,6 +383,9 @@ export default function CommunityProviderProfileScreen() {
       showAlert('อัปเดตเคส SOS เรียบร้อย', `ดำเนินการ "${action}" บนระบบแล้ว`);
     } catch (err: any) {
       showAlert('ไม่สามารถอัปเดตเคสได้', err?.message || 'กรุณาลองใหม่');
+    } finally {
+      actingIncidentRef.current = null;
+      setActingIncidentId(null);
     }
   };
 
@@ -618,7 +628,8 @@ export default function CommunityProviderProfileScreen() {
                         <View style={styles.sosBtnRow}>
                           {sos.status === 'open' && (
                             <TouchableOpacity
-                              style={styles.primaryGoldBtn}
+                              style={[styles.primaryGoldBtn, actingIncidentId === sos.id && { opacity: 0.6 }]}
+                              disabled={actingIncidentId === sos.id}
                               onPress={() => handleVolunteerAction(sos.id, 'accept')}
                             >
                               <Text style={styles.primaryGoldText}>🚑 กดรับเคสกำลังเข้าช่วยเหลือ</Text>
@@ -626,7 +637,8 @@ export default function CommunityProviderProfileScreen() {
                           )}
                           {sos.status === 'accepted' && sos.responder_user_id === profile?.id && (
                             <TouchableOpacity
-                              style={styles.primaryGoldBtn}
+                              style={[styles.primaryGoldBtn, actingIncidentId === sos.id && { opacity: 0.6 }]}
+                              disabled={actingIncidentId === sos.id}
                               onPress={() => handleVolunteerAction(sos.id, 'arrive')}
                             >
                               <Text style={styles.primaryGoldText}>📍 ถึงจุดเกิดเหตุแล้ว</Text>
@@ -635,13 +647,15 @@ export default function CommunityProviderProfileScreen() {
                           {sos.status === 'arrived' && sos.responder_user_id === profile?.id && (
                             <>
                               <TouchableOpacity
-                                style={styles.greenBtn}
+                                style={[styles.greenBtn, actingIncidentId === sos.id && { opacity: 0.6 }]}
+                                disabled={actingIncidentId === sos.id}
                                 onPress={() => handleVolunteerAction(sos.id, 'resolve')}
                               >
                                 <Text style={styles.greenBtnText}>✅ ช่วยเหลือสำเร็จ</Text>
                               </TouchableOpacity>
                               <TouchableOpacity
-                                style={styles.redOutlineBtn}
+                                style={[styles.redOutlineBtn, actingIncidentId === sos.id && { opacity: 0.6 }]}
+                                disabled={actingIncidentId === sos.id}
                                 onPress={() => {
                                   showAlert(
                                     'ยืนยันแจ้งเหตุเท็จ (False Alarm)',

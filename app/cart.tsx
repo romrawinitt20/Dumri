@@ -173,27 +173,27 @@ export default function CustomerCartScreen() {
     let alive = true;
     (async () => {
       const nextCoords: Record<number, { lat: number; lng: number }> = {};
-      const nextPromos: Record<number, StorePromotion[]> = {};
       const nextVat: Record<number, MerchantVatConfig> = {};
-      await Promise.all(
-        shopBuckets.map(async (b) => {
-          const [c, p, v] = await Promise.all([
+      const [batchedPromos] = await Promise.all([
+        PromotionService.getActivePromotionsForMerchants(
+          shopBuckets.map((b) => b.merchantId)
+        ).catch(() => ({} as Record<number, StorePromotion[]>)),
+        ...shopBuckets.map(async (b) => {
+          const [c, v] = await Promise.all([
             MerchantProfileService.getMerchantCoordinates(b.merchantId).catch(
               () => LAUNCH_HUB_COORDINATES.siThat
             ),
-            PromotionService.getActivePromotions(b.merchantId).catch(() => []),
             MerchantProfileService.getMerchantVatConfig(b.merchantId).catch(
               () => DEFAULT_MERCHANT_VAT_CONFIG
             ),
           ]);
           nextCoords[b.merchantId] = c;
-          nextPromos[b.merchantId] = p;
           nextVat[b.merchantId] = v;
-        })
-      );
+        }),
+      ]);
       if (alive) {
         setMultiCoordsMap(nextCoords);
-        setMultiPromosMap(nextPromos);
+        setMultiPromosMap(batchedPromos);
         setMultiVatMap(nextVat);
       }
     })();

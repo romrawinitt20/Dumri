@@ -213,9 +213,9 @@ export default function AdminManagementScreen() {
         const q = searchQuery.trim().toLowerCase();
         const scopeStr = formatAdminAreaScope(a.area_scope).toLowerCase();
         return (
-          a.full_name.toLowerCase().includes(q) ||
-          a.email.toLowerCase().includes(q) ||
-          a.phone.toLowerCase().includes(q) ||
+          String(a.full_name || '').toLowerCase().includes(q) ||
+          String(a.email || '').toLowerCase().includes(q) ||
+          String(a.phone || '').toLowerCase().includes(q) ||
           scopeStr.includes(q)
         );
       }

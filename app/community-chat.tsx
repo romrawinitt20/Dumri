@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -70,6 +71,10 @@ export default function CommunityAgreementChatScreen() {
   const [providerInfo, setProviderInfo] = useState<any>(null);
   const [messages, setMessages] = useState<CommunityAgreementMessage[]>([]);
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const signedUrlsRef = useRef<Record<string, string>>({});
+  useEffect(() => {
+    signedUrlsRef.current = signedUrls;
+  }, [signedUrls]);
 
   const [chatInput, setChatInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -118,10 +123,13 @@ export default function CommunityAgreementChatScreen() {
       ].filter((n) => Number.isFinite(n) && n > 0);
 
       for (const p of pathsToSign) {
-        if (!signedUrls[p]) {
+        if (!signedUrlsRef.current[p]) {
           CommunityService.getSignedMediaUrl('community-sos-media', p, allowedOwners)
             .then((url) => {
-              if (url) setSignedUrls((prev) => ({ ...prev, [p]: url }));
+              if (url) {
+                signedUrlsRef.current = { ...signedUrlsRef.current, [p]: url };
+                setSignedUrls((prev) => ({ ...prev, [p]: url }));
+              }
             })
             .catch(() => {});
         }
@@ -134,9 +142,20 @@ export default function CommunityAgreementChatScreen() {
   }, [agreementId, communityEnabled]);
 
   useEffect(() => {
-    loadAll();
-    const timer = setInterval(loadAll, 5000);
-    return () => clearInterval(timer);
+    void loadAll();
+    const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      void loadAll();
+    }, 5000);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void loadAll();
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      appStateSub.remove();
+    };
   }, [loadAll]);
 
   const isCustomer = Boolean(profile?.id && agreement?.customer_id === profile.id);

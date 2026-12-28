@@ -135,35 +135,208 @@ export const PlatformFinanceService = {
   CURRENT_YEAR: activeFiscalYear,
   AVAILABLE_YEARS: operationalYears,
   _vatPolicyCache: null as { vat_mode: DividendVatMode; vat_rate_percent: number; fetchedAt: number } | null,
+  _inFlightVatPolicy: null as Promise<{ vat_mode: DividendVatMode; vat_rate_percent: number }> | null,
+  _completedOrdersCache: null as { orders: DemoOrder[]; fetchedAt: number } | null,
+  _inFlightCompletedOrders: null as Promise<{ orders: DemoOrder[]; fetchedFromCloud: boolean }> | null,
+  _claimsCache: null as { rows: any[]; fetchedAt: number } | null,
+  _inFlightClaims: null as Promise<any[] | null> | null,
+
+  invalidateCache(): void {
+    this._vatPolicyCache = null;
+    this._completedOrdersCache = null;
+    this._claimsCache = null;
+  },
+
+  async _fetchAllCompletedOrdersRaw(): Promise<{ orders: DemoOrder[]; fetchedFromCloud: boolean }> {
+    const now = Date.now();
+    if (this._completedOrdersCache && now - this._completedOrdersCache.fetchedAt < 10_000) {
+      return { orders: this._completedOrdersCache.orders, fetchedFromCloud: true };
+    }
+    if (this._inFlightCompletedOrders) {
+      return this._inFlightCompletedOrders;
+    }
+
+    const flight = (async () => {
+      let fetchedFromCloud = false;
+      try {
+        const pageSize = 1000;
+        const maxRows = 25000;
+        const allDbOrders: any[] = [];
+        let offset = 0;
+
+        while (offset < maxRows) {
+          const { data: pageRows, error: dbErr } = await supabase
+            .from('orders')
+            .select('*')
+            .eq('status', 'delivered')
+            .neq('payment_status', 'refunded')
+            .order('id', { ascending: true })
+            .range(offset, offset + pageSize - 1);
+
+          if (dbErr) {
+            throw dbErr;
+          }
+          fetchedFromCloud = true;
+          if (!Array.isArray(pageRows) || pageRows.length === 0) {
+            break;
+          }
+          allDbOrders.push(...pageRows);
+          if (pageRows.length < pageSize) {
+            break;
+          }
+          offset += pageSize;
+        }
+
+        if (fetchedFromCloud) {
+          const mapped = allDbOrders
+            .filter((dbo: any) => {
+              if (dbo.gp_excluded === true) return false;
+              if (dbo.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through') return false;
+              if (dbo.payment_status === 'refunded') return false;
+              if (dbo.payment_method !== 'cash' && dbo.payment_status && dbo.payment_status !== 'paid') {
+                return false;
+              }
+              return true;
+            })
+            .map((dbo: any) => {
+              const svcType = dbo.service_type || 'food';
+              const isFood = svcType === 'food';
+              const sub = Number(dbo.subtotal) || 0;
+              const gpPct =
+                dbo.gp_percent !== null && dbo.gp_percent !== undefined
+                  ? Number(dbo.gp_percent)
+                  : isFood
+                    ? 5
+                    : 0;
+              const gpAmt =
+                dbo.gp_amount !== null && dbo.gp_amount !== undefined
+                  ? Number(dbo.gp_amount)
+                  : Number(((sub * gpPct) / 100).toFixed(2));
+              const cFee =
+                dbo.platform_fee !== null && dbo.platform_fee !== undefined
+                  ? Number(dbo.platform_fee)
+                  : isFood
+                    ? 2
+                    : 0;
+              const mFee =
+                dbo.merchant_platform_fee !== null && dbo.merchant_platform_fee !== undefined
+                  ? Number(dbo.merchant_platform_fee)
+                  : isFood
+                    ? 2
+                    : 0;
+              const mPay =
+                dbo.merchant_payout !== null && dbo.merchant_payout !== undefined
+                  ? Number(dbo.merchant_payout)
+                  : Math.max(0, Number((sub - gpAmt - mFee).toFixed(2)));
+              return {
+                id: dbo.id,
+                order_no: dbo.order_no || `DMR-${this.CURRENT_YEAR}-${dbo.id}`,
+                customer_id: dbo.customer_id,
+                merchant_id: dbo.merchant_id,
+                rider_id: dbo.rider_id,
+                order_type: svcType,
+                delivery_mode: dbo.delivery_mode === 'pickup' ? 'pickup' : 'delivery',
+                shop_name: dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
+                shop_address: dbo.pickup_address || 'ที่อยู่ร้านค้า',
+                customer_name: dbo.drop_detail || 'ลูกค้า Dumri',
+                customer_phone: dbo.contact_phone || '-',
+                status: dbo.status,
+                delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
+                distance_km: Number(dbo.distance_km) || 0,
+                subtotal: sub,
+                delivery_fee: dbo.delivery_fee !== null && dbo.delivery_fee !== undefined ? Number(dbo.delivery_fee) : 0,
+                platform_fee: cFee,
+                merchant_platform_fee: mFee,
+                total_amount: Number(dbo.total_amount) || 0,
+                gp_percent: gpPct,
+                gp_amount: gpAmt,
+                merchant_payout: mPay,
+                rider_payout: dbo.rider_payout !== null && dbo.rider_payout !== undefined ? Number(dbo.rider_payout) : (Number(dbo.delivery_fee) || 0),
+                payment_method: dbo.payment_method || 'promptpay',
+                payment_status: dbo.payment_status || 'paid',
+                items: [],
+                placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+                completed_at: dbo.delivered_at || new Date().toISOString(),
+              } as DemoOrder;
+            });
+          this._completedOrdersCache = { orders: mapped, fetchedAt: Date.now() };
+          return { orders: mapped, fetchedFromCloud: true };
+        }
+      } catch (err: any) {
+        console.warn('Supabase completed orders fetch error:', err?.message);
+      }
+      return { orders: [], fetchedFromCloud: false };
+    })().finally(() => {
+      this._inFlightCompletedOrders = null;
+    });
+    this._inFlightCompletedOrders = flight;
+    return flight;
+  },
+
+  async _fetchCreditedClaimPayoutsRaw(): Promise<any[] | null> {
+    const now = Date.now();
+    if (this._claimsCache && now - this._claimsCache.fetchedAt < 10_000) {
+      return this._claimsCache.rows;
+    }
+    if (this._inFlightClaims) {
+      return this._inFlightClaims;
+    }
+    const flight = (async () => {
+      try {
+        const { data: claimRows, error: claimRowsErr } = await supabase
+          .from('platform_claim_payouts')
+          .select('*')
+          .eq('status', 'credited');
+        if (!claimRowsErr && Array.isArray(claimRows)) {
+          this._claimsCache = { rows: claimRows, fetchedAt: Date.now() };
+          return claimRows;
+        }
+      } catch {}
+      return null;
+    })().finally(() => {
+      this._inFlightClaims = null;
+    });
+    this._inFlightClaims = flight;
+    return flight;
+  },
 
   async getVatPolicy(): Promise<{ vat_mode: DividendVatMode; vat_rate_percent: number }> {
     const now = Date.now();
-    if (this._vatPolicyCache && now - this._vatPolicyCache.fetchedAt < 60_000) {
+    if (this._vatPolicyCache && now - this._vatPolicyCache.fetchedAt < 10_000) {
       return {
         vat_mode: this._vatPolicyCache.vat_mode,
         vat_rate_percent: this._vatPolicyCache.vat_rate_percent,
       };
     }
-    try {
-      const { data } = await supabase
-        .from('dividend_policy_settings')
-        .select('vat_mode, vat_rate_percent')
-        .eq('id', 1)
-        .maybeSingle();
-      if (data) {
-        const mode: DividendVatMode = data.vat_mode === 'exclusive' ? 'exclusive' : 'inclusive';
-        const rate =
-          data.vat_rate_percent !== null && data.vat_rate_percent !== undefined
-            ? Math.max(0, Number(data.vat_rate_percent) || 0)
-            : DEFAULT_DIVIDEND_POLICY.vat_rate_percent;
-        this._vatPolicyCache = { vat_mode: mode, vat_rate_percent: rate, fetchedAt: now };
-        return { vat_mode: mode, vat_rate_percent: rate };
-      }
-    } catch {}
-    return {
-      vat_mode: DEFAULT_DIVIDEND_POLICY.vat_mode,
-      vat_rate_percent: DEFAULT_DIVIDEND_POLICY.vat_rate_percent,
-    };
+    if (this._inFlightVatPolicy) {
+      return this._inFlightVatPolicy;
+    }
+    const flight = (async () => {
+      try {
+        const { data } = await supabase
+          .from('dividend_policy_settings')
+          .select('vat_mode, vat_rate_percent')
+          .eq('id', 1)
+          .maybeSingle();
+        if (data) {
+          const mode: DividendVatMode = data.vat_mode === 'exclusive' ? 'exclusive' : 'inclusive';
+          const rate =
+            data.vat_rate_percent !== null && data.vat_rate_percent !== undefined
+              ? Math.max(0, Number(data.vat_rate_percent) || 0)
+              : DEFAULT_DIVIDEND_POLICY.vat_rate_percent;
+          this._vatPolicyCache = { vat_mode: mode, vat_rate_percent: rate, fetchedAt: Date.now() };
+          return { vat_mode: mode, vat_rate_percent: rate };
+        }
+      } catch {}
+      return {
+        vat_mode: DEFAULT_DIVIDEND_POLICY.vat_mode,
+        vat_rate_percent: DEFAULT_DIVIDEND_POLICY.vat_rate_percent,
+      };
+    })().finally(() => {
+      this._inFlightVatPolicy = null;
+    });
+    this._inFlightVatPolicy = flight;
+    return flight;
   },
 
   computeVatSplit(
@@ -216,116 +389,14 @@ export const PlatformFinanceService = {
   ): Promise<DemoOrder[]> {
     let completedOrders: DemoOrder[] = [];
 
-    // 1. Authoritative: Paginate directly from Supabase Cloud orders table (no 1,000-row cap)
-    let fetchedFromCloud = false;
-    try {
-      const pageSize = 1000;
-      const maxRows = 25000;
-      const allDbOrders: any[] = [];
-      let offset = 0;
-
-      while (offset < maxRows) {
-        const { data: pageRows, error: dbErr } = await supabase
-          .from('orders')
-          .select('*')
-          .eq('status', 'delivered')
-          .neq('payment_status', 'refunded')
-          .order('id', { ascending: true })
-          .range(offset, offset + pageSize - 1);
-
-        if (dbErr) {
-          throw dbErr;
-        }
-        fetchedFromCloud = true;
-        if (!Array.isArray(pageRows) || pageRows.length === 0) {
-          break;
-        }
-        allDbOrders.push(...pageRows);
-        if (pageRows.length < pageSize) {
-          break;
-        }
-        offset += pageSize;
-      }
-
-      if (fetchedFromCloud) {
-        completedOrders = allDbOrders
-          .filter((dbo: any) => {
-            if (dbo.gp_excluded === true) return false;
-            if (dbo.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through') return false;
-            if (dbo.payment_status === 'refunded') return false;
-            if (dbo.payment_method !== 'cash' && dbo.payment_status && dbo.payment_status !== 'paid') {
-              return false;
-            }
-            if (year) {
-              const ordYear = this.getBangkokYear(dbo.delivered_at || dbo.placed_at || dbo.created_at);
-              if (ordYear !== year) return false;
-            }
-            return true;
-          })
-          .map((dbo: any) => {
-            const svcType = dbo.service_type || 'food';
-            const isFood = svcType === 'food';
-            const sub = Number(dbo.subtotal) || 0;
-            const gpPct =
-              dbo.gp_percent !== null && dbo.gp_percent !== undefined
-                ? Number(dbo.gp_percent)
-                : isFood
-                  ? 5
-                  : 0;
-            const gpAmt =
-              dbo.gp_amount !== null && dbo.gp_amount !== undefined
-                ? Number(dbo.gp_amount)
-                : Number(((sub * gpPct) / 100).toFixed(2));
-            const cFee =
-              dbo.platform_fee !== null && dbo.platform_fee !== undefined
-                ? Number(dbo.platform_fee)
-                : isFood
-                  ? 2
-                  : 0;
-            const mFee =
-              dbo.merchant_platform_fee !== null && dbo.merchant_platform_fee !== undefined
-                ? Number(dbo.merchant_platform_fee)
-                : isFood
-                  ? 2
-                  : 0;
-            const mPay =
-              dbo.merchant_payout !== null && dbo.merchant_payout !== undefined
-                ? Number(dbo.merchant_payout)
-                : Math.max(0, Number((sub - gpAmt - mFee).toFixed(2)));
-            return {
-              id: dbo.id,
-              order_no: dbo.order_no || `DMR-${this.CURRENT_YEAR}-${dbo.id}`,
-              customer_id: dbo.customer_id,
-              merchant_id: dbo.merchant_id,
-              rider_id: dbo.rider_id,
-              order_type: svcType,
-              delivery_mode: dbo.delivery_mode === 'pickup' ? 'pickup' : 'delivery',
-              shop_name: dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
-              shop_address: dbo.pickup_address || 'ที่อยู่ร้านค้า',
-              customer_name: dbo.drop_detail || 'ลูกค้า Dumri',
-              customer_phone: dbo.contact_phone || '-',
-              status: dbo.status,
-              delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
-              distance_km: Number(dbo.distance_km) || 0,
-              subtotal: sub,
-              delivery_fee: dbo.delivery_fee !== null && dbo.delivery_fee !== undefined ? Number(dbo.delivery_fee) : 0,
-              platform_fee: cFee,
-              merchant_platform_fee: mFee,
-              total_amount: Number(dbo.total_amount) || 0,
-              gp_percent: gpPct,
-              gp_amount: gpAmt,
-              merchant_payout: mPay,
-              rider_payout: dbo.rider_payout !== null && dbo.rider_payout !== undefined ? Number(dbo.rider_payout) : (Number(dbo.delivery_fee) || 0),
-              payment_method: dbo.payment_method || 'promptpay',
-              payment_status: dbo.payment_status || 'paid',
-              items: [],
-              placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
-              completed_at: dbo.delivered_at || new Date().toISOString(),
-            } as DemoOrder;
-          });
-      }
-    } catch (err: any) {
-      console.warn('Supabase completed orders fetch error:', err?.message);
+    // 1. Cached + in-flight deduplicated authoritative cloud scan (shared across all years)
+    const { orders: allCloudOrders, fetchedFromCloud } = await this._fetchAllCompletedOrdersRaw();
+    if (fetchedFromCloud) {
+      completedOrders = year
+        ? allCloudOrders.filter(
+            (o) => this.getBangkokYear(o.completed_at || o.placed_at) === year
+          )
+        : [...allCloudOrders];
     }
 
     // 2. Offline fallback only if Supabase was completely unreachable
@@ -462,12 +533,9 @@ export const PlatformFinanceService = {
     let claims_loss_total = 0;
     const monthlyClaims = new Array<number>(12).fill(0);
     try {
-      const { data: claimRows, error: claimRowsErr } = await supabase
-        .from('platform_claim_payouts')
-        .select('*')
-        .eq('status', 'credited');
+      const claimRows = await this._fetchCreditedClaimPayoutsRaw();
 
-      if (!claimRowsErr && Array.isArray(claimRows)) {
+      if (Array.isArray(claimRows)) {
         let yearClaims = claimRows.filter(
           (c: any) => this.getBangkokYear(c.credited_at || c.paid_at || c.created_at) === year
         );
@@ -586,6 +654,12 @@ export const PlatformFinanceService = {
   async getAllYearsSummary(
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<AnnualFinanceSummary[]> {
+    // Prime shared caches once so all years reuse the single dataset fetch
+    await Promise.all([
+      this._fetchAllCompletedOrdersRaw(),
+      this._fetchCreditedClaimPayoutsRaw(),
+      this.getVatPolicy(),
+    ]);
     const list: AnnualFinanceSummary[] = [];
     for (const yr of this.AVAILABLE_YEARS) {
       const s = await this.getAnnualSummary(yr, zoneFilter);
@@ -729,6 +803,7 @@ export const PlatformFinanceService = {
   async getAllYearsPayoutSummary(
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<YearPayoutSummary[]> {
+    await this._fetchAllCompletedOrdersRaw();
     const list: YearPayoutSummary[] = [];
     for (const yr of this.AVAILABLE_YEARS) {
       const s = await this.getYearPayoutSummary(yr, zoneFilter);

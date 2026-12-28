@@ -153,6 +153,7 @@ export default function MerchantTabsLayout() {
     let active = true;
     let currentBizType: 'food' | 'laundry' = 'food';
     let currentShopName = 'ร้านค้า';
+    let laundryChannel: ReturnType<typeof supabase.channel> | null = null;
     knownOrderIdsRef.current = new Set();
     initializedPollRef.current = false;
 
@@ -400,6 +401,46 @@ export default function MerchantTabsLayout() {
         }
         setBusinessType(currentBizType);
         void refreshBadgeAndPoll(currentBizType, false);
+        if (currentBizType === 'laundry' && !laundryChannel) {
+          laundryChannel = supabase
+            .channel(`merchant_global_laundry_rt_${currentMerchantId}_${Date.now()}`)
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'laundry_orders',
+                filter: `merchant_id=eq.${currentMerchantId}`,
+              },
+              (payload) => {
+                if (currentBizType !== 'laundry') return;
+                const row = payload.new as any;
+                if (row?.status === 'pending_washer' && payload.eventType === 'INSERT') {
+                  const lid = Number(row.id || 0);
+                  knownOrderIdsRef.current.add(lid);
+                  showOrderBanner(
+                    lid,
+                    'มีงานซัก-อบใหม่!',
+                    `${row.order_no || `#${lid}`} — แตะเพื่อดูรายละเอียด`,
+                    '/(merchant)/laundry'
+                  );
+                  autoPopMerchantOrdersIfNeeded('/(merchant)/laundry', `laundry_${lid}`);
+                  void OrderVoiceAlertService.triggerMerchantOrderAlert(
+                    {
+                      id: `laundry_${lid}`,
+                      merchant_id: currentMerchantId,
+                      order_no: row.order_no,
+                      shop_name: currentShopName,
+                      total_amount: row.total_amount,
+                    },
+                    { skipOpenCheck: true }
+                  ).catch(() => {});
+                }
+                void refreshBadgeAndPoll('laundry');
+              }
+            )
+            .subscribe();
+        }
       });
 
     void refreshBadgeAndPoll();
@@ -444,54 +485,32 @@ export default function MerchantTabsLayout() {
           void refreshBadgeAndPoll('food');
         }
       )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'laundry_orders',
-          filter: `merchant_id=eq.${currentMerchantId}`,
-        },
-        (payload) => {
-          if (currentBizType !== 'laundry') return;
-          const row = payload.new as any;
-          if (row?.status === 'pending_washer' && payload.eventType === 'INSERT') {
-            const lid = Number(row.id || 0);
-            knownOrderIdsRef.current.add(lid);
-            showOrderBanner(
-              lid,
-              'มีงานซัก-อบใหม่!',
-              `${row.order_no || `#${lid}`} — แตะเพื่อดูรายละเอียด`,
-              '/(merchant)/laundry'
-            );
-            autoPopMerchantOrdersIfNeeded('/(merchant)/laundry', `laundry_${lid}`);
-            void OrderVoiceAlertService.triggerMerchantOrderAlert(
-              {
-                id: `laundry_${lid}`,
-                merchant_id: currentMerchantId,
-                order_no: row.order_no,
-                shop_name: currentShopName,
-                total_amount: row.total_amount,
-              },
-              { skipOpenCheck: true }
-            ).catch(() => {});
-          }
-          void refreshBadgeAndPoll('laundry');
-        }
-      )
       .subscribe();
 
     const refreshMerchantUnreadChat = async () => {
       try {
-        const allOrders = await DemoStore.getOrders();
-        const activeIds = allOrders
-          .filter(
-            (o) =>
-              Number(o.merchant_id) === currentMerchantId &&
-              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
-          )
-          .map((o) => Number(o.id))
-          .filter((id) => id > 0);
+        let activeIds: number[] = [];
+        const { data: activeOrderRows, error: activeOrderErr } = await supabase
+          .from('orders')
+          .select('id')
+          .eq('merchant_id', currentMerchantId)
+          .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+          .limit(40);
+        if (!activeOrderErr && Array.isArray(activeOrderRows)) {
+          activeIds = activeOrderRows
+            .map((o) => Number(o.id))
+            .filter((id) => Number.isFinite(id) && id > 0);
+        } else {
+          const cachedOrders = DemoStore.getCachedOrdersLocal();
+          activeIds = cachedOrders
+            .filter(
+              (o) =>
+                Number(o.merchant_id) === currentMerchantId &&
+                !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+            )
+            .map((o) => Number(o.id))
+            .filter((id) => id > 0);
+        }
         const count =
           activeIds.length > 0
             ? await OrderChatService.getUnreadCountForRole(activeIds, 'merchant')
@@ -627,14 +646,9 @@ export default function MerchantTabsLayout() {
       }
     });
 
-    const unsubscribeLaundry = LaundryService.subscribeLaundryOrders((updated) => {
-      if (Number(updated.merchant_id) === currentMerchantId && currentBizType === 'laundry') {
-        void refreshBadgeAndPoll('laundry');
-      }
-    });
-
     // 4. 15-second fallback polling + AppState foreground resume catch-up
     const pollInterval = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
       void refreshBadgeAndPoll(currentBizType, false);
     }, 15_000);
 
@@ -675,10 +689,13 @@ export default function MerchantTabsLayout() {
       appStateSub.remove();
       notifTapSub?.remove?.();
       void supabase.removeChannel(rtChannel);
+      if (laundryChannel) {
+        void supabase.removeChannel(laundryChannel);
+        laundryChannel = null;
+      }
       unsubscribeNotifs();
       unsubscribeGlobalChat();
       unsubscribeDemo();
-      unsubscribeLaundry();
     };
   }, [sessionUserId, profile?.id, profile?.role, profile?.status, loading]);
 
@@ -866,25 +883,27 @@ export default function MerchantTabsLayout() {
           pointerEvents="box-none"
           style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
         >
-          <TouchableOpacity
-            activeOpacity={0.9}
-            style={styles.globalBannerCard}
-            onPress={() => {
-              const target = globalOrderBanner.route;
-              OrderVoiceAlertService.stopAlert();
-              setGlobalOrderBanner(null);
-              router.push(target as any);
-            }}
-          >
-            <View style={styles.globalBannerDot} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.globalBannerTitle} numberOfLines={1}>
-                {globalOrderBanner.title}
-              </Text>
-              <Text style={styles.globalBannerSubtitle} numberOfLines={1}>
-                {globalOrderBanner.subtitle}
-              </Text>
-            </View>
+          <View style={styles.globalBannerCard}>
+            <TouchableOpacity
+              activeOpacity={0.9}
+              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+              onPress={() => {
+                const target = globalOrderBanner.route;
+                OrderVoiceAlertService.stopAlert();
+                setGlobalOrderBanner(null);
+                router.push(target as any);
+              }}
+            >
+              <View style={styles.globalBannerDot} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.globalBannerTitle} numberOfLines={1}>
+                  {globalOrderBanner.title}
+                </Text>
+                <Text style={styles.globalBannerSubtitle} numberOfLines={1}>
+                  {globalOrderBanner.subtitle}
+                </Text>
+              </View>
+            </TouchableOpacity>
             <TouchableOpacity
               hitSlop={10}
               onPress={() => {
@@ -895,7 +914,7 @@ export default function MerchantTabsLayout() {
             >
               <Text style={styles.globalBannerCloseText}>×</Text>
             </TouchableOpacity>
-          </TouchableOpacity>
+          </View>
         </View>
       ) : null}
       <AlertReadinessGateModal

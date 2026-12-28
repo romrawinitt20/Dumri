@@ -211,6 +211,17 @@ export function isTrustedProjectStorageUrl(
   return true;
 }
 
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const inFlightSignedUrls = new Map<string, Promise<string>>();
+
+function invalidateStorageUrlCache(bucket: StorageBucketName, path: string): void {
+  const clean = path.replace(/^\/+/, '');
+  const prefix = `${bucket}:${clean}:`;
+  for (const k of Array.from(signedUrlCache.keys())) {
+    if (k.startsWith(prefix)) signedUrlCache.delete(k);
+  }
+}
+
 export const StorageUploadService = {
   /**
    * Core binary uploader supporting Web + React Native (iOS/Android) against Supabase Storage.
@@ -296,6 +307,7 @@ export const StorageUploadService = {
       );
     }
 
+    invalidateStorageUrlCache(bucket, finalPath);
     const url = await this.getSignedOrPublicUrl(bucket, finalPath, signedUrlExpiresIn);
     return {
       bucket,
@@ -316,13 +328,34 @@ export const StorageUploadService = {
   ): Promise<string> {
     const cleanPath = path.replace(/^\/+/, '');
     if (PRIVATE_BUCKETS.has(bucket)) {
-      const { data, error } = await supabase.storage
-        .from(bucket)
-        .createSignedUrl(cleanPath, expiresInSec);
-      if (error || !data?.signedUrl) {
-        throw new Error(`ไม่สามารถสร้างลิงก์ปลอดภัยสำหรับ ${bucket} ได้: ${error?.message || 'unknown'}`);
+      const cacheKey = `${bucket}:${cleanPath}:${expiresInSec}`;
+      const cached = signedUrlCache.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.url;
       }
-      return data.signedUrl;
+      const inFlight = inFlightSignedUrls.get(cacheKey);
+      if (inFlight) {
+        return inFlight;
+      }
+
+      const flight = (async () => {
+        const { data, error } = await supabase.storage
+          .from(bucket)
+          .createSignedUrl(cleanPath, expiresInSec);
+        if (error || !data?.signedUrl) {
+          throw new Error(`ไม่สามารถสร้างลิงก์ปลอดภัยสำหรับ ${bucket} ได้: ${error?.message || 'unknown'}`);
+        }
+        const ttlMs = Math.min(Math.max(15_000, expiresInSec * 750), 45 * 60_000);
+        signedUrlCache.set(cacheKey, {
+          url: data.signedUrl,
+          expiresAt: Date.now() + ttlMs,
+        });
+        return data.signedUrl;
+      })().finally(() => {
+        inFlightSignedUrls.delete(cacheKey);
+      });
+      inFlightSignedUrls.set(cacheKey, flight);
+      return flight;
     }
     const { data } = supabase.storage.from(bucket).getPublicUrl(cleanPath);
     if (!data?.publicUrl) {
@@ -487,6 +520,7 @@ export const StorageUploadService = {
   ): Promise<boolean> {
     const rel = extractStorageObjectPath(bucket, rawUrlOrPath);
     if (!rel) return false;
+    invalidateStorageUrlCache(bucket, rel);
     try {
       const { error } = await supabase.storage.from(bucket).remove([rel]);
       return !error;
@@ -504,6 +538,7 @@ export const StorageUploadService = {
       )
     );
     if (unique.length === 0) return 0;
+    unique.forEach((rel) => invalidateStorageUrlCache('kyc-documents', rel));
     try {
       const { data, error } = await supabase.storage.from('kyc-documents').remove(unique);
       if (error) return 0;

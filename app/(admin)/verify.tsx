@@ -752,7 +752,11 @@ export default function AdminVerifyScreen() {
     activeTab,
   ]);
 
+  const skipInitialFocusKeyRef = React.useRef<string | null>(null);
+
   useEffect(() => {
+    const key = `${activeTab}|${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${adminAccess?.is_active ? '1' : '0'}|${zoneFilterKey}`;
+    skipInitialFocusKeyRef.current = key;
     loadData();
   }, [
     activeTab,
@@ -765,7 +769,12 @@ export default function AdminVerifyScreen() {
   useFocusEffect(
     useCallback(() => {
       setIsScreenFocused(true);
-      loadData();
+      const key = `${activeTab}|${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${adminAccess?.is_active ? '1' : '0'}|${zoneFilterKey}`;
+      if (skipInitialFocusKeyRef.current === key) {
+        skipInitialFocusKeyRef.current = null;
+      } else {
+        loadData();
+      }
       return () => {
         setIsScreenFocused(false);
       };
@@ -2526,13 +2535,15 @@ export default function AdminVerifyScreen() {
                               <TouchableOpacity
                                 style={styles.mapLinkBtn}
                                 onPress={() => {
-                                  const targetLat = req.requested_data.lat || req.current_data.lat || 16.9688;
-                                  const targetLng = req.requested_data.lng || req.current_data.lng || 103.2185;
+                                  const nLat = Number(req.requested_data.lat ?? req.current_data.lat);
+                                  const nLng = Number(req.requested_data.lng ?? req.current_data.lng);
+                                  const targetLat = Number.isFinite(nLat) && nLat !== 0 ? nLat : 16.9688;
+                                  const targetLng = Number.isFinite(nLng) && nLng !== 0 ? nLng : 103.2185;
                                   const url = `https://www.google.com/maps/search/?api=1&query=${targetLat},${targetLng}`;
                                   if (Platform.OS === 'web') {
                                     window.open(url, '_blank', 'noopener,noreferrer');
                                   } else {
-                                    Linking.openURL(url);
+                                    Linking.openURL(url).catch(() => {});
                                   }
                                 }}
                                 activeOpacity={0.8}

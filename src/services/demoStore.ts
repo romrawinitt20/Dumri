@@ -60,6 +60,7 @@ export type DemoOrder = {
   shop_address: string;
   customer_name: string;
   customer_phone: string;
+  contact_phone?: string;
   status: OrderStatus;
   delivery_address: string;
   delivery_detail?: string;
@@ -274,6 +275,27 @@ const INITIAL_ORDERS: DemoOrder[] = [];
 
 export class DemoStore {
   private static orderListeners = new Set<OrderEventListener>();
+  private static ordersCache: { items: DemoOrder[]; fetchedAt: number } | null = null;
+  private static inFlightGetOrders: Promise<DemoOrder[]> | null = null;
+  private static riderReviewSummaryCache = new Map<
+    number,
+    {
+      data: { average: number; count: number; newCount: number; latestComment: string | null };
+      fetchedAt: number;
+    }
+  >();
+  private static inFlightRiderReviewSummary = new Map<
+    number,
+    Promise<{ average: number; count: number; newCount: number; latestComment: string | null }>
+  >();
+
+  static getCachedOrdersLocal(): DemoOrder[] {
+    return this.ordersCache ? this.ordersCache.items : [];
+  }
+
+  static invalidateOrdersCache(): void {
+    this.ordersCache = null;
+  }
 
   static subscribeOrders(listener: OrderEventListener): () => void {
     this.orderListeners.add(listener);
@@ -352,6 +374,20 @@ export class DemoStore {
   }
 
   static async getOrders(): Promise<DemoOrder[]> {
+    if (this.ordersCache && Date.now() - this.ordersCache.fetchedAt < 4_000) {
+      return this.ordersCache.items;
+    }
+    if (this.inFlightGetOrders) {
+      return this.inFlightGetOrders;
+    }
+    const flight = this.fetchOrdersInternal().finally(() => {
+      this.inFlightGetOrders = null;
+    });
+    this.inFlightGetOrders = flight;
+    return flight;
+  }
+
+  private static async fetchOrdersInternal(): Promise<DemoOrder[]> {
     try {
       await purgeLegacyDemoData();
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ORDERS);
@@ -443,7 +479,8 @@ export class DemoStore {
                 shop_name: meta?.shop_name || dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
                 shop_address: meta?.shop_address || dbo.pickup_address || 'ที่อยู่ร้านค้า',
                 customer_name: meta?.customer_name || dbo.drop_detail || 'ลูกค้า Dumri',
-                customer_phone: dbo.contact_phone || '',
+                customer_phone: dbo.contact_phone || meta?.customer_phone || '',
+                contact_phone: dbo.contact_phone || meta?.customer_phone || '',
                 status: dbo.status,
                 delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
                 delivery_detail: dbo.drop_detail || undefined,
@@ -487,8 +524,13 @@ export class DemoStore {
                 local.delivery_detail = dbo.drop_detail;
                 hasChange = true;
               }
-              if (dbo.contact_phone && local.customer_phone !== dbo.contact_phone) {
-                local.customer_phone = dbo.contact_phone;
+              const hydratedPhone = dbo.contact_phone || meta?.customer_phone || '';
+              if (hydratedPhone && local.customer_phone !== hydratedPhone) {
+                local.customer_phone = hydratedPhone;
+                local.contact_phone = hydratedPhone;
+                hasChange = true;
+              } else if (hydratedPhone && local.contact_phone !== hydratedPhone) {
+                local.contact_phone = hydratedPhone;
                 hasChange = true;
               }
               if (local.status !== dbo.status) {
@@ -592,6 +634,7 @@ export class DemoStore {
         await this.saveOrders(orders);
       }
 
+      this.ordersCache = { items: orders, fetchedAt: Date.now() };
       return orders;
     } catch {
       return INITIAL_ORDERS;
@@ -599,6 +642,7 @@ export class DemoStore {
   }
 
   static async saveOrders(orders: DemoOrder[]): Promise<void> {
+    this.ordersCache = { items: orders, fetchedAt: Date.now() };
     try {
       await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(orders));
     } catch (e) {
@@ -698,6 +742,7 @@ export class DemoStore {
     };
     const updated = [fullOrder, ...orders];
     await this.saveOrders(updated);
+    this.invalidateOrdersCache();
     this.notifyOrderChange(fullOrder, 'created');
 
     // Sync order creation to Supabase Cloud Database (only for valid merchant_id > 0)
@@ -805,6 +850,7 @@ export class DemoStore {
         rider_id: riderId,
         rider_accepted_at: new Date().toISOString(),
       });
+      this.invalidateOrdersCache();
       if (!updated) {
         throw new Error('ไม่สามารถบันทึกการรับงานได้');
       }
@@ -903,6 +949,7 @@ export class DemoStore {
     }
 
     if (!updated) {
+      this.invalidateOrdersCache();
       const fallbackOrder = ({
         ...(existing || {}),
         id: numericId,
@@ -917,6 +964,7 @@ export class DemoStore {
       };
     }
 
+    this.invalidateOrdersCache();
     return { order: updated, requeuedForNextRider: true };
   }
 
@@ -961,6 +1009,7 @@ export class DemoStore {
       ...(status === 'delivered' && previousStatus !== 'delivered' ? { completed_at: nowIso } : {}),
     };
     await this.saveOrders(orders);
+    this.invalidateOrdersCache();
     this.notifyOrderChange(orders[idx], 'status_changed');
 
     if (shouldRestoreStock) {
@@ -1305,11 +1354,40 @@ export class DemoStore {
     newCount: number;
     latestComment: string | null;
   }> {
+    const targetRiderId = Number(riderId || 0);
+    if (!Number.isFinite(targetRiderId) || targetRiderId <= 0) {
+      return { average: 0, count: 0, newCount: 0, latestComment: null };
+    }
+
+    const cached = this.riderReviewSummaryCache.get(targetRiderId);
+    if (cached && Date.now() - cached.fetchedAt < 15_000) {
+      return cached.data;
+    }
+
+    const inFlight = this.inFlightRiderReviewSummary.get(targetRiderId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const flight = this.fetchRiderReviewSummaryInternal(targetRiderId)
+      .then((res) => {
+        this.riderReviewSummaryCache.set(targetRiderId, { data: res, fetchedAt: Date.now() });
+        return res;
+      })
+      .finally(() => {
+        this.inFlightRiderReviewSummary.delete(targetRiderId);
+      });
+    this.inFlightRiderReviewSummary.set(targetRiderId, flight);
+    return flight;
+  }
+
+  private static async fetchRiderReviewSummaryInternal(targetRiderId: number): Promise<{
+    average: number;
+    count: number;
+    newCount: number;
+    latestComment: string | null;
+  }> {
     try {
-      const targetRiderId = Number(riderId || 0);
-      if (!Number.isFinite(targetRiderId) || targetRiderId <= 0) {
-        return { average: 0, count: 0, newCount: 0, latestComment: null };
-      }
 
       // 1. Live Supabase reviews table (authoritative source of truth)
       try {
@@ -1399,6 +1477,8 @@ export class DemoStore {
    */
   static async resetToCleanProduction(): Promise<void> {
     await purgeLegacyDemoData();
+    this.invalidateOrdersCache();
+    this.riderReviewSummaryCache.clear();
     await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify([]));
     await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify([]));
     await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify([]));

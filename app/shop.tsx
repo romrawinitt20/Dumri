@@ -178,6 +178,7 @@ export default function ShopDetailScreen() {
         if (!mounted) return;
 
         if (!error && row && row.shop_name && row.shop_name !== '[ร้านค้าถูกลบแล้ว]') {
+          MerchantProfileService.primePublicMerchantCache([row]);
           const mLat = Number(row.lat);
           const mLng = Number(row.lng);
           const hasLatLng =
@@ -1366,68 +1367,72 @@ export default function ShopDetailScreen() {
                         p.target_menu_ids.includes(item.id)
                     );
                     return (
-                    <TouchableOpacity
+                    <View
                       key={item.id}
                       style={[styles.menuItemRow, soldOut && { opacity: 0.52 }]}
-                      onPress={() => openItemModal(item)}
-                      activeOpacity={soldOut ? 1 : 0.85}
                     >
-                      <SafeRemoteImage
-                        uri={item.image_url}
-                        style={styles.menuItemPhoto}
-                        fallbackEmoji="🍲"
-                        fallbackEmojiSize={24}
-                      />
+                      <TouchableOpacity
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                        onPress={() => openItemModal(item)}
+                        activeOpacity={soldOut ? 1 : 0.85}
+                      >
+                        <SafeRemoteImage
+                          uri={item.image_url}
+                          style={styles.menuItemPhoto}
+                          fallbackEmoji="🍲"
+                          fallbackEmojiSize={24}
+                        />
 
-                      <View style={styles.menuItemCenter}>
-                        <Text style={styles.menuItemTitle} numberOfLines={1}>
-                          {item.name}
-                        </Text>
-                        {item.description ? (
-                          <Text style={styles.menuItemDesc} numberOfLines={1}>
-                            {item.description}
+                        <View style={styles.menuItemCenter}>
+                          <Text style={styles.menuItemTitle} numberOfLines={1}>
+                            {item.name}
                           </Text>
-                        ) : null}
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
-                          {itemPromo && !soldOut ? (
-                            (() => {
-                              const discAmt = getItemPromoDiscountAmount(item.price, itemPromo);
-                              const discountedPrice = Math.max(0, Number((item.price - discAmt).toFixed(2)));
-                              return (
-                                <>
-                                  <PriceDropTag
-                                    originalPrice={item.price}
-                                    discountedPrice={discountedPrice}
-                                    newStyle={[styles.menuItemPrice, { color: '#15803D' }]}
-                                  />
-                                  <View style={styles.menuPromoBadge}>
-                                    <Text style={styles.menuPromoBadgeText}>
-                                      {`🔥 ${getItemPromoShortBadge(itemPromo, language)}`}
-                                    </Text>
-                                  </View>
-                                </>
-                              );
-                            })()
-                          ) : (
-                            <Text style={styles.menuItemPrice}>฿{item.price}</Text>
-                          )}
-                          {soldOut ? (
-                            <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
-                              {tr('หมดสต็อก', 'Sold out')}
-                            </Text>
-                          ) : tracked ? (
-                            <Text
-                              style={{
-                                fontSize: 11,
-                                color: stockQty <= CRITICAL_STOCK_THRESHOLD ? '#DC2626' : '#64748B',
-                                ...makeFontStyle('700'),
-                              }}
-                            >
-                              {tr(`คงเหลือ ${stockQty}`, `${stockQty} left`)}
+                          {item.description ? (
+                            <Text style={styles.menuItemDesc} numberOfLines={1}>
+                              {item.description}
                             </Text>
                           ) : null}
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
+                            {itemPromo && !soldOut ? (
+                              (() => {
+                                const discAmt = getItemPromoDiscountAmount(item.price, itemPromo);
+                                const discountedPrice = Math.max(0, Number((item.price - discAmt).toFixed(2)));
+                                return (
+                                  <>
+                                    <PriceDropTag
+                                      originalPrice={item.price}
+                                      discountedPrice={discountedPrice}
+                                      newStyle={[styles.menuItemPrice, { color: '#15803D' }]}
+                                    />
+                                    <View style={styles.menuPromoBadge}>
+                                      <Text style={styles.menuPromoBadgeText}>
+                                        {`🔥 ${getItemPromoShortBadge(itemPromo, language)}`}
+                                      </Text>
+                                    </View>
+                                  </>
+                                );
+                              })()
+                            ) : (
+                              <Text style={styles.menuItemPrice}>฿{item.price}</Text>
+                            )}
+                            {soldOut ? (
+                              <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
+                                {tr('หมดสต็อก', 'Sold out')}
+                              </Text>
+                            ) : tracked ? (
+                              <Text
+                                style={{
+                                  fontSize: 11,
+                                  color: stockQty <= CRITICAL_STOCK_THRESHOLD ? '#DC2626' : '#64748B',
+                                  ...makeFontStyle('700'),
+                                }}
+                              >
+                                {tr(`คงเหลือ ${stockQty}`, `${stockQty} left`)}
+                              </Text>
+                            ) : null}
+                          </View>
                         </View>
-                      </View>
+                      </TouchableOpacity>
 
                       <TouchableOpacity
                         style={[
@@ -1442,7 +1447,7 @@ export default function ShopDetailScreen() {
                           {soldOut ? tr('หมด', 'Out') : '+'}
                         </Text>
                       </TouchableOpacity>
-                    </TouchableOpacity>
+                    </View>
                     );
                   })
                 )}

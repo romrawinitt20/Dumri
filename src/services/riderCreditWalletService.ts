@@ -149,6 +149,20 @@ async function callAccountWalletApi<T = any>(payload: Record<string, any>): Prom
 }
 
 export class RiderCreditWalletService {
+  private static creditWalletCache = new Map<
+    string,
+    { data: RiderCreditWalletSnapshot; fetchedAt: number }
+  >();
+  private static inFlightCreditWallet = new Map<string, Promise<RiderCreditWalletSnapshot>>();
+
+  static invalidateCreditWalletCache(riderId?: number): void {
+    if (riderId) {
+      this.creditWalletCache.delete(String(riderId));
+      this.creditWalletCache.delete('self');
+    } else {
+      this.creditWalletCache.clear();
+    }
+  }
   /**
    * Grab / LINE MAN Dual-Wallet Credit Rule:
    * - PromptPay / online orders -> 0฿ credit required
@@ -253,10 +267,28 @@ export class RiderCreditWalletService {
   }
 
   static async getCreditWallet(riderId?: number): Promise<RiderCreditWalletSnapshot> {
-    return callAccountWalletApi<RiderCreditWalletSnapshot>({
+    const key = riderId ? String(riderId) : 'self';
+    const cached = this.creditWalletCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < 4_000) {
+      return cached.data;
+    }
+    const inFlight = this.inFlightCreditWallet.get(key);
+    if (inFlight) {
+      return inFlight;
+    }
+    const flight = callAccountWalletApi<RiderCreditWalletSnapshot>({
       action: 'get_rider_credit_wallet',
       ...(riderId ? { riderId } : {}),
-    });
+    })
+      .then((res) => {
+        this.creditWalletCache.set(key, { data: res, fetchedAt: Date.now() });
+        return res;
+      })
+      .finally(() => {
+        this.inFlightCreditWallet.delete(key);
+      });
+    this.inFlightCreditWallet.set(key, flight);
+    return flight;
   }
 
   static async submitTopupRequest(params: {
@@ -311,6 +343,7 @@ export class RiderCreditWalletService {
       bankTransRef: params.bankTransRef || '',
     });
 
+    this.invalidateCreditWalletCache(params.riderId);
     return {
       request: res.request,
       autoVerified: Boolean(res.autoVerified),
@@ -326,10 +359,12 @@ export class RiderCreditWalletService {
     newCreditBalance: number;
     remainingEarnings: number;
   }> {
-    return callAccountWalletApi({
+    const res = await callAccountWalletApi({
       action: 'transfer_rider_earnings_to_credit',
       amount,
     });
+    this.invalidateCreditWalletCache();
+    return res;
   }
 
   static async listTopupRequests(status?: 'pending' | 'approved' | 'rejected'): Promise<RiderCreditTopupRequest[]> {
@@ -382,13 +417,15 @@ export class RiderCreditWalletService {
     rejectReason?: string;
     bankTransRef?: string;
   }): Promise<{ ok: true; id: number; status: string; newCreditBalance?: number }> {
-    return callAccountWalletApi({
+    const res = await callAccountWalletApi({
       action: 'review_rider_credit_topup',
       id: params.id,
       decision: params.decision,
       rejectReason: params.rejectReason || '',
       bankTransRef: params.bankTransRef || '',
     });
+    this.invalidateCreditWalletCache();
+    return res;
   }
 
   static async listRiderCreditAccounts(): Promise<{
@@ -424,20 +461,24 @@ export class RiderCreditWalletService {
     effectiveNegativeLimit: number;
     effectiveAvailableCredit: number;
   }> {
-    return callAccountWalletApi({
+    const res = await callAccountWalletApi({
       action: 'set_rider_credit_limit',
       riderId: params.riderId,
       creditLimit: params.creditLimit,
       reason: params.reason,
     });
+    this.invalidateCreditWalletCache(params.riderId);
+    return res;
   }
 
   static async updateRiderCreditPolicy(
     policy: RiderCreditPolicyConfig
   ): Promise<{ ok: true; policy: RiderCreditPolicyConfig }> {
-    return callAccountWalletApi({
+    const res = await callAccountWalletApi({
       action: 'update_rider_credit_policy',
       ...policy,
     });
+    this.invalidateCreditWalletCache();
+    return res;
   }
 }

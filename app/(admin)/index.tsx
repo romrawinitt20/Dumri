@@ -19,7 +19,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
-import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
+import {
+  getDefaultAdminRoute,
+  isAllowedAdminPathname,
+  isKnownAdminRoutePathname,
+} from '../../src/utils/adminRoleGuard';
 import { DemoStore } from '../../src/services/demoStore';
 import { listAdminRefundRequests } from '../../src/services/orderService';
 import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/services/fleetService';
@@ -311,9 +315,13 @@ export default function AdminDashboardScreen() {
       const q = breakdownSearch.trim().toLowerCase();
       list = list.filter(
         (s) =>
-          s.shop_name.toLowerCase().includes(q) ||
-          s.category.toLowerCase().includes(q) ||
-          s.orders.some((o) => o.order_no.toLowerCase().includes(q) || o.customer_name.toLowerCase().includes(q))
+          String(s.shop_name || '').toLowerCase().includes(q) ||
+          String(s.category || '').toLowerCase().includes(q) ||
+          s.orders.some(
+            (o) =>
+              String(o.order_no || '').toLowerCase().includes(q) ||
+              String(o.customer_name || '').toLowerCase().includes(q)
+          )
       );
     }
     if (breakdownFilter === 'gmv') {
@@ -350,6 +358,20 @@ export default function AdminDashboardScreen() {
     loadDashboard();
   };
 
+  const dashboardInFlightRef = useRef(false);
+  const dashboardPendingReloadRef = useRef(false);
+  const dashboardDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadDashboardRef = useRef<() => Promise<void>>(async () => {});
+  const scheduleDashboardReload = React.useCallback(() => {
+    if (dashboardDebounceTimerRef.current) {
+      clearTimeout(dashboardDebounceTimerRef.current);
+    }
+    dashboardDebounceTimerRef.current = setTimeout(() => {
+      dashboardDebounceTimerRef.current = null;
+      void loadDashboardRef.current();
+    }, 300);
+  }, []);
+
   useEffect(() => {
     if (isNotSuperAdmin) {
       router.replace(getDefaultAdminRoute(adminAccess) as any);
@@ -358,34 +380,38 @@ export default function AdminDashboardScreen() {
     loadDashboard();
 
     const unsubOrders = DemoStore.subscribeOrders(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     const unsubFleet = FleetService.subscribeToFleet(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     const unsubWithdrawals = WithdrawalService.subscribe(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     const unsubComplaints = ComplaintService.subscribe(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     const unsubAdmins = AdminManagementService.subscribe(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     const unsubNotifs = AdminNotificationService.subscribe(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     const unsubAttention = AdminAttentionService.subscribe(() => {
-      loadDashboard();
+      scheduleDashboardReload();
     });
 
     return () => {
+      if (dashboardDebounceTimerRef.current) {
+        clearTimeout(dashboardDebounceTimerRef.current);
+        dashboardDebounceTimerRef.current = null;
+      }
       unsubOrders();
       unsubFleet();
       unsubWithdrawals();
@@ -426,6 +452,11 @@ export default function AdminDashboardScreen() {
       setLoading(false);
       return;
     }
+    if (dashboardInFlightRef.current) {
+      dashboardPendingReloadRef.current = true;
+      return;
+    }
+    dashboardInFlightRef.current = true;
     try {
       setLoading(true);
 
@@ -804,10 +835,16 @@ export default function AdminDashboardScreen() {
     } catch (err: any) {
       console.warn('Admin dashboard error:', err.message);
     } finally {
+      dashboardInFlightRef.current = false;
       setLoading(false);
       setRefreshing(false);
+      if (dashboardPendingReloadRef.current) {
+        dashboardPendingReloadRef.current = false;
+        scheduleDashboardReload();
+      }
     }
   };
+  loadDashboardRef.current = loadDashboard;
 
   const handleSearch = async () => {
     try {
@@ -819,9 +856,9 @@ export default function AdminDashboardScreen() {
       }
       const filtered = demoOrders.filter(
         (o) =>
-          o.order_no.toLowerCase().includes(q) ||
-          o.shop_name.toLowerCase().includes(q) ||
-          o.customer_name.toLowerCase().includes(q)
+          String(o.order_no || '').toLowerCase().includes(q) ||
+          String(o.shop_name || '').toLowerCase().includes(q) ||
+          String(o.customer_name || '').toLowerCase().includes(q)
       );
       setRecentOrders(filtered);
     } catch (err: any) {
@@ -983,6 +1020,8 @@ export default function AdminDashboardScreen() {
         if (targetRider) {
           handleOpenMessageModal(targetRider);
         }
+      } else if (msgData.type === 'CALL_SHOP') {
+        void callPhoneNumber(msgData.phone, msgData.name || 'ร้านค้าพาร์ทเนอร์');
       } else if (msgData.type === 'MAP_READY') {
         fleetMapRef.current?.postMessage?.({
           type: 'SET_TAB_FILTER',
@@ -3427,7 +3466,11 @@ export default function AdminDashboardScreen() {
                         setNotifModalVisible(false);
                         await AdminNotificationService.markAsReadForAdmin(adminAccess, item.id);
                         await loadDashboard();
-                        if (item.action_url && /^\/\(admin\)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9_=&%-]*)?$/.test(item.action_url)) {
+                        if (
+                          item.action_url &&
+                          isKnownAdminRoutePathname(item.action_url) &&
+                          isAllowedAdminPathname(item.action_url, adminAccess)
+                        ) {
                           router.push(item.action_url as any);
                         }
                       }}

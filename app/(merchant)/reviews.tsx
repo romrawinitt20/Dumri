@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Platform,
   RefreshControl,
   ActivityIndicator,
@@ -623,11 +624,8 @@ export default function MerchantReviewsScreen() {
         animationType="fade"
         onRequestClose={() => setPickerType(null)}
       >
-        <TouchableOpacity
-          style={styles.sheetBackdrop}
-          activeOpacity={1}
-          onPress={() => setPickerType(null)}
-        >
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPickerType(null)} />
           <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
             <Text style={styles.sheetTitle}>
               {pickerType === 'date'
@@ -716,7 +714,7 @@ export default function MerchantReviewsScreen() {
                 </TouchableOpacity>
               ))}
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
 
       {/* Reply Composer Modal */}

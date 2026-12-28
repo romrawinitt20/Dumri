@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
+  Pressable,
   View,
   Text,
   TouchableOpacity,
@@ -440,8 +441,9 @@ export const InAppVoiceCallOptionsSheet: React.FC<InAppVoiceCallOptionsSheetProp
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableOpacity style={styles.sheetBackdrop} activeOpacity={1} onPress={onClose}>
-        <View style={styles.sheetContainer} onStartShouldSetResponder={() => true}>
+      <View style={styles.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={styles.sheetContainer}>
           {/* Header handle bar */}
           <View style={styles.sheetHandleBar} />
 
@@ -500,7 +502,7 @@ export const InAppVoiceCallOptionsSheet: React.FC<InAppVoiceCallOptionsSheetProp
             <Text style={styles.sheetCancelBtnText}>ยกเลิก</Text>
           </TouchableOpacity>
         </View>
-      </TouchableOpacity>
+      </View>
     </Modal>
   );
 };

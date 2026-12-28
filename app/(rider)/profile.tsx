@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -161,17 +161,22 @@ export default function RiderProfileScreen() {
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
+  const skipInitialFocusRef = useRef<number>(0);
+
   useEffect(() => {
     loadData();
   }, [riderId]);
 
   useFocusEffect(
     useCallback(() => {
-      if (riderId) {
-        DemoStore.getRiderReviewSummary(riderId)
-          .then((rev) => setRiderReview(rev))
-          .catch(() => {});
+      if (!riderId) return;
+      if (skipInitialFocusRef.current !== riderId) {
+        skipInitialFocusRef.current = riderId;
+        return;
       }
+      DemoStore.getRiderReviewSummary(riderId)
+        .then((rev) => setRiderReview(rev))
+        .catch(() => {});
     }, [riderId])
   );
 

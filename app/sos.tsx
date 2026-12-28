@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Modal,
   ScrollView,
   StyleSheet,
@@ -67,6 +68,7 @@ export default function SosEmergencyScreen() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const isDispatchingRef = useRef(false);
 
   // New SOS Form
   const [isBystander, setIsBystander] = useState(false);
@@ -142,6 +144,7 @@ export default function SosEmergencyScreen() {
 
     // Rule 33: Poll & auto-expand search radius after 2 minutes (120,000 ms)
     const pollTimer = setInterval(async () => {
+      if (AppState.currentState !== 'active') return;
       try {
         const elapsedMs = Date.now() - new Date(activeIncident.created_at).getTime();
         if (activeIncident.status === 'open' && elapsedMs >= SOS_EXPAND_RADIUS_DELAY_MS) {
@@ -195,6 +198,7 @@ export default function SosEmergencyScreen() {
   };
 
   const handleConfirmDispatch = async () => {
+    if (isDispatchingRef.current) return;
     const check = validateSosSubmissionInput({
       description,
       photoPath,
@@ -204,6 +208,7 @@ export default function SosEmergencyScreen() {
       showAlert('ข้อมูลไม่ครบ', check.error || '');
       return;
     }
+    isDispatchingRef.current = true;
     try {
       setSubmitting(true);
       setConfirmModalVisible(false);
@@ -229,6 +234,7 @@ export default function SosEmergencyScreen() {
     } catch (err: any) {
       showAlert('ส่ง SOS ไม่สำเร็จ', err?.message || 'กรุณาโทร 1669 หรือ 191 ทันทีหากเป็นเหตุเร่งด่วน');
     } finally {
+      isDispatchingRef.current = false;
       setSubmitting(false);
     }
   };

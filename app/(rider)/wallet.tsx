@@ -126,6 +126,8 @@ export default function RiderWalletScreen() {
   } | null>(null);
   const [convertingBonus, setConvertingBonus] = useState(false);
 
+  const skipInitialFocusRef = useRef<number>(0);
+
   useEffect(() => {
     loadWalletData();
 
@@ -137,9 +139,12 @@ export default function RiderWalletScreen() {
       loadWalletData();
     });
 
-    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
-      loadWalletData();
-    });
+    const unsubLaundry = LaundryService.subscribeLaundryOrders(
+      () => {
+        loadWalletData();
+      },
+      riderId ? { riderId, debounceMs: 350 } : { debounceMs: 350 }
+    );
 
     return () => {
       unsubOrders();
@@ -150,11 +155,14 @@ export default function RiderWalletScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (riderId) {
-        DemoStore.getRiderReviewSummary(riderId)
-          .then((rev) => setRiderReview(rev))
-          .catch(() => {});
+      if (!riderId) return;
+      if (skipInitialFocusRef.current !== riderId) {
+        skipInitialFocusRef.current = riderId;
+        return;
       }
+      DemoStore.getRiderReviewSummary(riderId)
+        .then((rev) => setRiderReview(rev))
+        .catch(() => {});
     }, [riderId])
   );
 

@@ -2537,107 +2537,121 @@ export default function CustomerRideScreen() {
                 )}
 
                 {/* Vehicle Card 1: Motorcycle (No fake strikethrough price) */}
-                <TouchableOpacity
+                <View
                   style={[
                     styles.grabVehicleCard,
                     selectedVehicle === 'bike' && styles.grabVehicleCardSelected,
                     isParcel && parcelWeightKg > 20 && { opacity: 0.48 },
                   ]}
-                  onPress={() => {
-                    if (isParcel && parcelWeightKg > 20) {
-                      showAlert(
-                        tr('พัสดุหนักเกิน 20 กก.', 'Parcel Exceeds 20 kg'),
-                        tr(
-                          'เพื่อความปลอดภัย พัสดุน้ำหนักเกิน 20 กก. ระบบกำหนดให้ใช้รถยนต์ส่งของครับ',
-                          'For safety, parcels heavier than 20 kg require Car Express delivery.'
-                        )
-                      );
-                      setSelectedVehicle('car');
-                      return;
-                    }
-                    setSelectedVehicle('bike');
-                  }}
-                  activeOpacity={0.9}
                 >
-                  <View style={styles.vehicleIllustrationWrap}>
-                    <ServiceTileSvgIcon type="bike" size={50} />
-                  </View>
-
-                  <View style={styles.vehicleCardMiddle}>
-                    <Text style={styles.vehicleCardTitle}>
-                      {isParcel ? tr('มอเตอร์ไซค์ส่งของ', 'Bike Express') : tr('มอเตอร์ไซค์', 'Motorcycle')}
-                    </Text>
-                    <Text style={styles.vehicleEtaRow}>
-                      {effectiveDistanceKm} {tr('กม.', 'km')} • ~{effectiveDurationMin} {tr('นาที', 'min')}
-                    </Text>
-                    <View style={styles.vehicleTagsRow}>
-                      <View style={styles.yellowSeaterPill}>
-                        <Text style={styles.yellowSeaterText}>
-                          {isParcel ? tr('กล่องเล็ก/เอกสาร', 'Small box / Docs') : tr('1 ที่นั่ง', '1 seat')}
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setSelectedVehicle('bike');
-                          setShowFareDetail((prev) => (selectedVehicle === 'bike' ? !prev : true));
-                        }}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <Text style={styles.fareInfoIcon}>ⓘ</Text>
-                      </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                    onPress={() => {
+                      if (isParcel && parcelWeightKg > 20) {
+                        showAlert(
+                          tr('พัสดุหนักเกิน 20 กก.', 'Parcel Exceeds 20 kg'),
+                          tr(
+                            'เพื่อความปลอดภัย พัสดุน้ำหนักเกิน 20 กก. ระบบกำหนดให้ใช้รถยนต์ส่งของครับ',
+                            'For safety, parcels heavier than 20 kg require Car Express delivery.'
+                          )
+                        );
+                        setSelectedVehicle('car');
+                        return;
+                      }
+                      setSelectedVehicle('bike');
+                    }}
+                    activeOpacity={0.9}
+                  >
+                    <View style={styles.vehicleIllustrationWrap}>
+                      <ServiceTileSvgIcon type="bike" size={50} />
                     </View>
-                  </View>
 
-                  <Text style={styles.priceMainText}>฿{bikeFare.totalAmountToPay}</Text>
-                </TouchableOpacity>
+                    <View style={styles.vehicleCardMiddle}>
+                      <Text style={styles.vehicleCardTitle}>
+                        {isParcel ? tr('มอเตอร์ไซค์ส่งของ', 'Bike Express') : tr('มอเตอร์ไซค์', 'Motorcycle')}
+                      </Text>
+                      <Text style={styles.vehicleEtaRow}>
+                        {effectiveDistanceKm} {tr('กม.', 'km')} • ~{effectiveDurationMin} {tr('นาที', 'min')}
+                      </Text>
+                      <View style={styles.vehicleTagsRow}>
+                        <View style={styles.yellowSeaterPill}>
+                          <Text style={styles.yellowSeaterText}>
+                            {isParcel ? tr('กล่องเล็ก/เอกสาร', 'Small box / Docs') : tr('1 ที่นั่ง', '1 seat')}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+
+                  <View style={{ alignItems: 'flex-end', justifyContent: 'center', gap: 4 }}>
+                    <Text style={styles.priceMainText}>฿{bikeFare.totalAmountToPay}</Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSelectedVehicle('bike');
+                        setShowFareDetail((prev) => (selectedVehicle === 'bike' ? !prev : true));
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityLabel={tr('รายละเอียดค่าบริการ', 'Fare details')}
+                    >
+                      <Text style={styles.fareInfoIcon}>ⓘ</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
 
                 {/* Vehicle Card 2: Car (No fake strikethrough price) */}
-                <TouchableOpacity
+                <View
                   style={[
                     styles.grabVehicleCard,
                     selectedVehicle === 'car' && styles.grabVehicleCardSelected,
                   ]}
-                  onPress={() => setSelectedVehicle('car')}
-                  activeOpacity={0.9}
                 >
-                  <View style={styles.vehicleIllustrationWrap}>
-                    <ServiceTileSvgIcon type="car" size={50} />
-                  </View>
+                  <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                    onPress={() => setSelectedVehicle('car')}
+                    activeOpacity={0.9}
+                  >
+                    <View style={styles.vehicleIllustrationWrap}>
+                      <ServiceTileSvgIcon type="car" size={50} />
+                    </View>
 
-                  <View style={styles.vehicleCardMiddle}>
-                    <Text style={styles.vehicleCardTitle}>
-                      {isParcel ? tr('รถยนต์ส่งของ', 'Car Express') : tr('รถยนต์ 4 ที่นั่ง', 'Car (4 seats)')}
-                    </Text>
-                    <Text style={styles.vehicleEtaRow}>
-                      {effectiveDistanceKm} {tr('กม.', 'km')} • ~{effectiveDurationMin} {tr('นาที', 'min')}
-                    </Text>
-                    <View style={styles.vehicleTagsRow}>
-                      <View style={styles.yellowSeaterPill}>
-                        <Text style={styles.yellowSeaterText}>
-                          {isParcel ? tr('กล่องใหญ่/ของเยอะ', 'Large box / Bulk') : tr('4 ที่นั่ง', '4 seats')}
-                        </Text>
-                      </View>
-                      {isParcel && parcelWeightKg > 20 && (
-                        <View style={styles.recommendedCarPill}>
-                          <Text style={styles.recommendedCarPillText}>
-                            {tr('แนะนำ', 'Recommended')}
+                    <View style={styles.vehicleCardMiddle}>
+                      <Text style={styles.vehicleCardTitle}>
+                        {isParcel ? tr('รถยนต์ส่งของ', 'Car Express') : tr('รถยนต์ 4 ที่นั่ง', 'Car (4 seats)')}
+                      </Text>
+                      <Text style={styles.vehicleEtaRow}>
+                        {effectiveDistanceKm} {tr('กม.', 'km')} • ~{effectiveDurationMin} {tr('นาที', 'min')}
+                      </Text>
+                      <View style={styles.vehicleTagsRow}>
+                        <View style={styles.yellowSeaterPill}>
+                          <Text style={styles.yellowSeaterText}>
+                            {isParcel ? tr('กล่องใหญ่/ของเยอะ', 'Large box / Bulk') : tr('4 ที่นั่ง', '4 seats')}
                           </Text>
                         </View>
-                      )}
-                      <TouchableOpacity
-                        onPress={() => {
-                          setSelectedVehicle('car');
-                          setShowFareDetail((prev) => (selectedVehicle === 'car' ? !prev : true));
-                        }}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <Text style={styles.fareInfoIcon}>ⓘ</Text>
-                      </TouchableOpacity>
+                        {isParcel && parcelWeightKg > 20 && (
+                          <View style={styles.recommendedCarPill}>
+                            <Text style={styles.recommendedCarPillText}>
+                              {tr('แนะนำ', 'Recommended')}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
                     </View>
-                  </View>
+                  </TouchableOpacity>
 
-                  <Text style={styles.priceMainText}>฿{carFare.totalAmountToPay}</Text>
-                </TouchableOpacity>
+                  <View style={{ alignItems: 'flex-end', justifyContent: 'center', gap: 4 }}>
+                    <Text style={styles.priceMainText}>฿{carFare.totalAmountToPay}</Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSelectedVehicle('car');
+                        setShowFareDetail((prev) => (selectedVehicle === 'car' ? !prev : true));
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityLabel={tr('รายละเอียดค่าบริการ', 'Fare details')}
+                    >
+                      <Text style={styles.fareInfoIcon}>ⓘ</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
 
                 {showFareDetail && (
                   <View style={styles.fareDetailDrawer}>

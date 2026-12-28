@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { showAlert } from '../utils/alert';
 
 export interface ApplicationPrintData {
   applicationId: string;
@@ -120,7 +121,10 @@ export function ApplicationPrintModal({ visible, onClose, data }: ApplicationPri
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.print();
     } else {
-      alert('สำหรับการบันทึกเอกสาร A4 ในแอปมือถือ สามารถแคปหน้าจอเอกสารนี้ หรือสั่งพิมพ์ผ่านเบราว์เซอร์ได้ทันที');
+      showAlert(
+        'บันทึกเอกสาร A4',
+        'สำหรับการบันทึกเอกสาร A4 ในแอปมือถือ สามารถแคปหน้าจอเอกสารนี้ หรือสั่งพิมพ์ผ่านเบราว์เซอร์ได้ทันที'
+      );
     }
   };
 
@@ -408,29 +412,46 @@ export function ApplicationPrintModal({ visible, onClose, data }: ApplicationPri
                       {isRider ? (
                         isDual ? (
                           <View style={{ flexDirection: 'row', width: '100%', height: '100%', gap: 4 }}>
-                            <Image
-                              source={{ uri: data.motorcycleLicensePhotoUrl || data.driverLicensePhotoUrl || '' }}
-                              style={[styles.slotImage, { flex: 1 }]}
-                              resizeMode="contain"
-                            />
-                            <Image
-                              source={{ uri: data.carLicensePhotoUrl || '' }}
-                              style={[styles.slotImage, { flex: 1 }]}
-                              resizeMode="contain"
-                            />
+                            {data.motorcycleLicensePhotoUrl || data.driverLicensePhotoUrl ? (
+                              <Image
+                                source={{ uri: (data.motorcycleLicensePhotoUrl || data.driverLicensePhotoUrl)! }}
+                                style={[styles.slotImage, { flex: 1 }]}
+                                resizeMode="contain"
+                              />
+                            ) : (
+                              <View style={[styles.noPhotoPlaceholder, { flex: 1 }]}>
+                                <Text style={styles.noPhotoText}>ไม่มีภาพ จยย.</Text>
+                              </View>
+                            )}
+                            {data.carLicensePhotoUrl ? (
+                              <Image
+                                source={{ uri: data.carLicensePhotoUrl }}
+                                style={[styles.slotImage, { flex: 1 }]}
+                                resizeMode="contain"
+                              />
+                            ) : (
+                              <View style={[styles.noPhotoPlaceholder, { flex: 1 }]}>
+                                <Text style={styles.noPhotoText}>ไม่มีภาพรถยนต์</Text>
+                              </View>
+                            )}
                           </View>
-                        ) : (
-                          <Image
-                            source={{
-                              uri:
-                                data.vehicleType === 'car'
-                                  ? data.carLicensePhotoUrl || ''
-                                  : data.motorcycleLicensePhotoUrl || data.driverLicensePhotoUrl || '',
-                            }}
-                            style={styles.slotImage}
-                            resizeMode="contain"
-                          />
-                        )
+                        ) : (() => {
+                          const singleLicenseUri =
+                            data.vehicleType === 'car'
+                              ? data.carLicensePhotoUrl
+                              : data.motorcycleLicensePhotoUrl || data.driverLicensePhotoUrl;
+                          return singleLicenseUri ? (
+                            <Image
+                              source={{ uri: singleLicenseUri }}
+                              style={styles.slotImage}
+                              resizeMode="contain"
+                            />
+                          ) : (
+                            <View style={styles.noPhotoPlaceholder}>
+                              <Text style={styles.noPhotoText}>ไม่มีภาพในระบบ</Text>
+                            </View>
+                          );
+                        })()
                       ) : data.storefrontPhotoUrl ? (
                         <Image source={{ uri: data.storefrontPhotoUrl }} style={styles.slotImage} resizeMode="contain" />
                       ) : (
@@ -458,29 +479,46 @@ export function ApplicationPrintModal({ visible, onClose, data }: ApplicationPri
                       {isRider ? (
                         isDual ? (
                           <View style={{ flexDirection: 'row', width: '100%', height: '100%', gap: 4 }}>
-                            <Image
-                              source={{ uri: data.motorcyclePhotoUrl || data.vehiclePhotoUrl || '' }}
-                              style={[styles.slotImage, { flex: 1 }]}
-                              resizeMode="contain"
-                            />
-                            <Image
-                              source={{ uri: data.carPhotoUrl || '' }}
-                              style={[styles.slotImage, { flex: 1 }]}
-                              resizeMode="contain"
-                            />
+                            {data.motorcyclePhotoUrl || data.vehiclePhotoUrl ? (
+                              <Image
+                                source={{ uri: (data.motorcyclePhotoUrl || data.vehiclePhotoUrl)! }}
+                                style={[styles.slotImage, { flex: 1 }]}
+                                resizeMode="contain"
+                              />
+                            ) : (
+                              <View style={[styles.noPhotoPlaceholder, { flex: 1 }]}>
+                                <Text style={styles.noPhotoText}>ไม่มีภาพ จยย.</Text>
+                              </View>
+                            )}
+                            {data.carPhotoUrl ? (
+                              <Image
+                                source={{ uri: data.carPhotoUrl }}
+                                style={[styles.slotImage, { flex: 1 }]}
+                                resizeMode="contain"
+                              />
+                            ) : (
+                              <View style={[styles.noPhotoPlaceholder, { flex: 1 }]}>
+                                <Text style={styles.noPhotoText}>ไม่มีภาพรถยนต์</Text>
+                              </View>
+                            )}
                           </View>
-                        ) : (
-                          <Image
-                            source={{
-                              uri:
-                                data.vehicleType === 'car'
-                                  ? data.carPhotoUrl || ''
-                                  : data.motorcyclePhotoUrl || data.vehiclePhotoUrl || '',
-                            }}
-                            style={styles.slotImage}
-                            resizeMode="contain"
-                          />
-                        )
+                        ) : (() => {
+                          const singleVehicleUri =
+                            data.vehicleType === 'car'
+                              ? data.carPhotoUrl
+                              : data.motorcyclePhotoUrl || data.vehiclePhotoUrl;
+                          return singleVehicleUri ? (
+                            <Image
+                              source={{ uri: singleVehicleUri }}
+                              style={styles.slotImage}
+                              resizeMode="contain"
+                            />
+                          ) : (
+                            <View style={styles.noPhotoPlaceholder}>
+                              <Text style={styles.noPhotoText}>ไม่มีภาพในระบบ</Text>
+                            </View>
+                          );
+                        })()
                       ) : data.storefrontPhotoUrl ? (
                         <Image source={{ uri: data.storefrontPhotoUrl }} style={styles.slotImage} resizeMode="contain" />
                       ) : (

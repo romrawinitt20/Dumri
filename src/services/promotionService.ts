@@ -6,7 +6,25 @@ export const DEFAULT_MERCHANT_PROMOTIONS: StorePromotion[] = [];
 
 type PromotionListener = (promos: StorePromotion[], merchantId?: number) => void;
 const listeners: Set<PromotionListener> = new Set();
+const PROMO_CACHE_TTL_MS = 30_000;
 const cacheByMerchant = new Map<number, StorePromotion[]>();
+const promoFetchedAt = new Map<number, number>();
+const inFlightPromos = new Map<number, Promise<StorePromotion[]>>();
+const activePromoCache = new Map<number, { items: StorePromotion[]; fetchedAt: number }>();
+const inFlightActivePromos = new Map<number, Promise<StorePromotion[]>>();
+let allActivePromoCache: { map: Record<number, StorePromotion[]>; fetchedAt: number } | null = null;
+let inFlightAllActivePromos: Promise<Record<number, StorePromotion[]>> | null = null;
+
+function invalidatePromotionCaches(merchantId?: number) {
+  if (merchantId) {
+    promoFetchedAt.delete(merchantId);
+    activePromoCache.delete(merchantId);
+  } else {
+    promoFetchedAt.clear();
+    activePromoCache.clear();
+  }
+  allActivePromoCache = null;
+}
 
 function mapRow(row: any): StorePromotion {
   return {
@@ -165,72 +183,178 @@ export class PromotionService {
   }
 
   /**
-   * Fetch all promotions for a merchant directly from live Supabase
+   * Fetch all promotions for a merchant directly from live Supabase (30s TTL + in-flight dedup)
    */
   static async getPromotions(merchantId: number): Promise<StorePromotion[]> {
     if (!Number.isFinite(merchantId) || merchantId <= 0) return [];
-    const { data, error } = await supabase
-      .from('merchant_promotions')
-      .select(
-        'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
-      )
-      .eq('merchant_id', merchantId)
-      .order('is_active', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      console.warn('PromotionService.getPromotions warning:', error.message);
+    const fetchedAt = promoFetchedAt.get(merchantId) || 0;
+    if (fetchedAt > 0 && Date.now() - fetchedAt < PROMO_CACHE_TTL_MS) {
       return cacheByMerchant.get(merchantId) || [];
     }
-    const mapped = (data || []).map(mapRow);
-    cacheByMerchant.set(merchantId, mapped);
-    return mapped;
+    const inFlight = inFlightPromos.get(merchantId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const flight = (async () => {
+      const { data, error } = await supabase
+        .from('merchant_promotions')
+        .select(
+          'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+        )
+        .eq('merchant_id', merchantId)
+        .order('is_active', { ascending: false })
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.warn('PromotionService.getPromotions warning:', error.message);
+        return cacheByMerchant.get(merchantId) || [];
+      }
+      const mapped = (data || []).map(mapRow);
+      cacheByMerchant.set(merchantId, mapped);
+      promoFetchedAt.set(merchantId, Date.now());
+      return mapped;
+    })().finally(() => {
+      inFlightPromos.delete(merchantId);
+    });
+    inFlightPromos.set(merchantId, flight);
+    return flight;
   }
 
   /**
-   * Fetch currently active & in-window promotions for a merchant
+   * Fetch currently active & in-window promotions for a merchant (30s TTL + in-flight dedup)
    */
   static async getActivePromotions(merchantId: number): Promise<StorePromotion[]> {
     if (!Number.isFinite(merchantId) || merchantId <= 0) return [];
-    const { data, error } = await supabase
-      .from('merchant_promotions')
-      .select(
-        'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
-      )
-      .eq('merchant_id', merchantId)
-      .eq('is_active', true)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      return (cacheByMerchant.get(merchantId) || []).filter((p) => isPromotionWithinWindow(p));
+    const cached = activePromoCache.get(merchantId);
+    if (cached && Date.now() - cached.fetchedAt < PROMO_CACHE_TTL_MS) {
+      return cached.items;
     }
-    const nowMs = Date.now();
-    return (data || []).map(mapRow).filter((p) => isPromotionWithinWindow(p, nowMs));
+    const inFlight = inFlightActivePromos.get(merchantId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const flight = (async () => {
+      const { data, error } = await supabase
+        .from('merchant_promotions')
+        .select(
+          'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+        )
+        .eq('merchant_id', merchantId)
+        .eq('is_active', true)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        return (cacheByMerchant.get(merchantId) || []).filter((p) => isPromotionWithinWindow(p));
+      }
+      const nowMs = Date.now();
+      const filtered = (data || []).map(mapRow).filter((p) => isPromotionWithinWindow(p, nowMs));
+      activePromoCache.set(merchantId, { items: filtered, fetchedAt: nowMs });
+      return filtered;
+    })().finally(() => {
+      inFlightActivePromos.delete(merchantId);
+    });
+    inFlightActivePromos.set(merchantId, flight);
+    return flight;
   }
 
   /**
-   * Fetch active in-window promotions across all merchants for customer promotions listing
+   * Batch fetch active in-window promotions for multiple merchants in ONE query for uncached IDs.
    */
-  static async getAllActivePromotionsMap(): Promise<Record<number, StorePromotion[]>> {
-    const map: Record<number, StorePromotion[]> = {};
+  static async getActivePromotionsForMerchants(
+    merchantIds: ReadonlyArray<number>
+  ): Promise<Record<number, StorePromotion[]>> {
+    const result: Record<number, StorePromotion[]> = {};
+    const missingIds: number[] = [];
+    const nowMs = Date.now();
+    const seen = new Set<number>();
+
+    for (const rawId of merchantIds || []) {
+      const id = Number(rawId);
+      if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+      seen.add(id);
+      const cached = activePromoCache.get(id);
+      if (cached && nowMs - cached.fetchedAt < PROMO_CACHE_TTL_MS) {
+        result[id] = cached.items;
+      } else {
+        missingIds.push(id);
+      }
+    }
+
+    if (missingIds.length === 0) {
+      return result;
+    }
+
     const { data, error } = await supabase
       .from('merchant_promotions')
       .select(
         'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
       )
+      .in('merchant_id', missingIds)
       .eq('is_active', true)
-      .order('created_at', { ascending: false })
-      .limit(200);
+      .order('created_at', { ascending: false });
 
-    if (error || !Array.isArray(data)) return map;
-    const nowMs = Date.now();
-    for (const raw of data) {
-      const p = mapRow(raw);
-      if (!isPromotionWithinWindow(p, nowMs)) continue;
-      if (!map[p.merchant_id]) map[p.merchant_id] = [];
-      map[p.merchant_id].push(p);
+    const grouped: Record<number, StorePromotion[]> = {};
+    for (const id of missingIds) grouped[id] = [];
+
+    if (!error && Array.isArray(data)) {
+      const checkMs = Date.now();
+      for (const raw of data) {
+        const p = mapRow(raw);
+        if (!isPromotionWithinWindow(p, checkMs)) continue;
+        if (!grouped[p.merchant_id]) grouped[p.merchant_id] = [];
+        grouped[p.merchant_id].push(p);
+      }
+      for (const id of missingIds) {
+        activePromoCache.set(id, { items: grouped[id], fetchedAt: checkMs });
+        result[id] = grouped[id];
+      }
+    } else {
+      for (const id of missingIds) {
+        result[id] = (cacheByMerchant.get(id) || []).filter((p) => isPromotionWithinWindow(p, nowMs));
+      }
     }
-    return map;
+
+    return result;
+  }
+
+  /**
+   * Fetch active in-window promotions across all merchants for customer promotions listing (30s TTL + dedup)
+   */
+  static async getAllActivePromotionsMap(): Promise<Record<number, StorePromotion[]>> {
+    if (allActivePromoCache && Date.now() - allActivePromoCache.fetchedAt < PROMO_CACHE_TTL_MS) {
+      return allActivePromoCache.map;
+    }
+    if (inFlightAllActivePromos) {
+      return inFlightAllActivePromos;
+    }
+
+    inFlightAllActivePromos = (async () => {
+      const map: Record<number, StorePromotion[]> = {};
+      const { data, error } = await supabase
+        .from('merchant_promotions')
+        .select(
+          'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+        )
+        .eq('is_active', true)
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      if (error || !Array.isArray(data)) return map;
+      const nowMs = Date.now();
+      for (const raw of data) {
+        const p = mapRow(raw);
+        if (!isPromotionWithinWindow(p, nowMs)) continue;
+        if (!map[p.merchant_id]) map[p.merchant_id] = [];
+        map[p.merchant_id].push(p);
+      }
+      allActivePromoCache = { map, fetchedAt: nowMs };
+      return map;
+    })().finally(() => {
+      inFlightAllActivePromos = null;
+    });
+    return inFlightAllActivePromos;
   }
 
   /**
@@ -302,6 +426,7 @@ export class PromotionService {
     }
 
     const mapped = mapRow(savedRow);
+    invalidatePromotionCaches(merchantId);
     const refreshed = await this.getPromotions(merchantId);
     this.notifyListeners(refreshed, merchantId);
     return mapped;
@@ -319,6 +444,7 @@ export class PromotionService {
       .eq('id', promoId)
       .eq('merchant_id', merchantId);
     if (error) throw new Error(error.message || 'ไม่สามารถเปลี่ยนสถานะโปรโมชั่นได้');
+    invalidatePromotionCaches(merchantId);
     const refreshed = await this.getPromotions(merchantId);
     this.notifyListeners(refreshed, merchantId);
     return true;
@@ -332,6 +458,7 @@ export class PromotionService {
       .eq('id', promoId)
       .eq('merchant_id', merchantId);
     if (error) throw new Error(error.message || 'ไม่สามารถลบโปรโมชั่นได้');
+    invalidatePromotionCaches(merchantId);
     const refreshed = await this.getPromotions(merchantId);
     this.notifyListeners(refreshed, merchantId);
     return true;

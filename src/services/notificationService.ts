@@ -9,7 +9,82 @@ import {
 } from './sosAlertSoundService';
 
 const RECENT_NOTIF_TTL_MS = 60_000;
+const USER_NOTIFS_CACHE_TTL_MS = 5_000;
 const recentLocalOsNotifIds = new Map<string, number>();
+
+const userNotificationsCache = new Map<
+  string,
+  { items: UserNotificationItem[]; fetchedAt: number }
+>();
+const inFlightUserNotifications = new Map<string, Promise<UserNotificationItem[]>>();
+
+function invalidateUserNotificationsCache(userId: number) {
+  const prefix = `${Number(userId)}:`;
+  for (const k of Array.from(userNotificationsCache.keys())) {
+    if (k.startsWith(prefix)) userNotificationsCache.delete(k);
+  }
+}
+
+type SharedUserNotifSubscriber = (notif: Record<string, any>) => void;
+
+type SharedUserNotifEntry = {
+  channel: any | null;
+  subscribers: Set<SharedUserNotifSubscriber>;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  retryAttempt: number;
+};
+
+const sharedUserNotifChannels = new Map<number, SharedUserNotifEntry>();
+
+function connectSharedUserNotifChannel(uid: number, entry: SharedUserNotifEntry) {
+  if (entry.subscribers.size === 0) return;
+  if (entry.channel) {
+    try {
+      supabase.removeChannel(entry.channel);
+    } catch {}
+    entry.channel = null;
+  }
+
+  const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const channel = supabase
+    .channel(`user_notifications_${uid}_${uniqueSuffix}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${uid}`,
+      },
+      (payload) => {
+        invalidateUserNotificationsCache(uid);
+        const notif = payload.new as Record<string, any>;
+        entry.subscribers.forEach((handler) => {
+          try {
+            handler(notif);
+          } catch {}
+        });
+      }
+    )
+    .subscribe((status) => {
+      if (sharedUserNotifChannels.get(uid) !== entry || entry.subscribers.size === 0) return;
+      if (status === 'SUBSCRIBED') {
+        entry.retryAttempt = 0;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        const delayMs = Math.min(30_000, 2000 * Math.pow(2, entry.retryAttempt));
+        entry.retryAttempt = Math.min(entry.retryAttempt + 1, 5);
+        if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
+        entry.reconnectTimer = setTimeout(() => {
+          entry.reconnectTimer = null;
+          if (sharedUserNotifChannels.get(uid) === entry && entry.subscribers.size > 0) {
+            connectSharedUserNotifChannel(uid, entry);
+          }
+        }, delayMs);
+      }
+    });
+
+  entry.channel = channel;
+}
 
 function isDuplicateLocalOsNotifId(rawId: unknown): boolean {
   if (rawId === null || rawId === undefined || rawId === '') return false;
@@ -140,6 +215,8 @@ export async function sendUserNotification(
     created_at: new Date().toISOString(),
   };
 
+  invalidateUserNotificationsCache(userId);
+
   // 1. Save to AsyncStorage for specific user
   try {
     const key = `dumri_user_notifications_${userId}`;
@@ -202,52 +279,85 @@ export async function sendUserNotification(
 }
 
 /**
- * Get all notifications for a specific user
+ * Get all notifications for a specific user (deduplicated with 5s TTL memory cache)
  */
-export async function getUserNotifications(userId: number): Promise<UserNotificationItem[]> {
-  let localItems: UserNotificationItem[] = [];
-  try {
-    const key = `dumri_user_notifications_${userId}`;
-    const raw = await AsyncStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) localItems = parsed;
-    }
-  } catch {}
+export async function getUserNotifications(
+  userId: number,
+  limit: number = 30
+): Promise<UserNotificationItem[]> {
+  const uid = Number(userId);
+  const safeLimit =
+    Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(100, Math.floor(Number(limit))) : 30;
+  const cacheKey = `${uid}:${safeLimit}`;
 
-  if (!Number.isFinite(Number(userId)) || Number(userId) <= 0) {
-    return localItems;
+  if (Number.isFinite(uid) && uid > 0) {
+    const cached = userNotificationsCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < USER_NOTIFS_CACHE_TTL_MS) {
+      return cached.items;
+    }
+    const existingFlight = inFlightUserNotifications.get(cacheKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('notifications')
-      .select('id, user_id, type, title, body, data, is_read, created_at')
-      .eq('user_id', Number(userId))
-      .order('created_at', { ascending: false })
-      .limit(30);
+  const runFetch = async (): Promise<UserNotificationItem[]> => {
+    let localItems: UserNotificationItem[] = [];
+    try {
+      const key = `dumri_user_notifications_${userId}`;
+      const raw = await AsyncStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) localItems = parsed;
+      }
+    } catch {}
 
-    if (!error && Array.isArray(data) && data.length > 0) {
-      const serverItems: UserNotificationItem[] = data.map((row: any) => ({
-        id: `srv_${row.id}`,
-        user_id: Number(row.user_id),
-        type: String(row.data?.client_type || row.type || 'system'),
-        title: String(row.title || ''),
-        body: String(row.body || ''),
-        data: row.data || {},
-        is_read: Boolean(row.is_read),
-        created_at: String(row.created_at || new Date().toISOString()),
-      }));
-      const seenTitles = new Set(serverItems.map((s) => `${s.title}|${s.body}`));
-      const merged = [
-        ...serverItems,
-        ...localItems.filter((l) => !seenTitles.has(`${l.title}|${l.body}`)),
-      ];
-      return merged.slice(0, 40);
+    if (!Number.isFinite(uid) || uid <= 0) {
+      return localItems;
     }
-  } catch {}
 
-  return localItems;
+    try {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('id, user_id, type, title, body, data, is_read, created_at')
+        .eq('user_id', uid)
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const serverItems: UserNotificationItem[] = data.map((row: any) => ({
+          id: `srv_${row.id}`,
+          user_id: Number(row.user_id),
+          type: String(row.data?.client_type || row.type || 'system'),
+          title: String(row.title || ''),
+          body: String(row.body || ''),
+          data: row.data || {},
+          is_read: Boolean(row.is_read),
+          created_at: String(row.created_at || new Date().toISOString()),
+        }));
+        const seenTitles = new Set(serverItems.map((s) => `${s.title}|${s.body}`));
+        const merged = [
+          ...serverItems,
+          ...localItems.filter((l) => !seenTitles.has(`${l.title}|${l.body}`)),
+        ].slice(0, Math.max(40, safeLimit));
+        userNotificationsCache.set(cacheKey, { items: merged, fetchedAt: Date.now() });
+        return merged;
+      }
+    } catch {}
+
+    userNotificationsCache.set(cacheKey, { items: localItems, fetchedAt: Date.now() });
+    return localItems;
+  };
+
+  if (!Number.isFinite(uid) || uid <= 0) {
+    return runFetch();
+  }
+
+  const promise = runFetch().finally(() => {
+    inFlightUserNotifications.delete(cacheKey);
+  });
+  inFlightUserNotifications.set(cacheKey, promise);
+  return promise;
 }
 
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
@@ -286,10 +396,12 @@ export function subscribeToUserNotifications(
   onNotificationReceived?: (n: any) => void,
   options?: { skipLocalNotification?: boolean }
 ) {
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) {
+    return () => {};
+  }
+
   let disposed = false;
-  let activeChannel: any = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let retryAttempt = 0;
   // Per-subscription dedup map so a silent listener can NEVER swallow another subscriber's callback
   const seenByThisSub = new Map<string, number>();
 
@@ -308,124 +420,109 @@ export function subscribeToUserNotifications(
     return false;
   };
 
-  const connect = () => {
+  const subscriber: SharedUserNotifSubscriber = (notif) => {
     if (disposed) return;
-    if (activeChannel) {
-      try {
-        supabase.removeChannel(activeChannel);
-      } catch {}
-      activeChannel = null;
+    if (notif?.id !== undefined && hasSeenInSub(notif.id)) {
+      return;
     }
 
-    const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const channel = supabase
-      .channel(`user_notifications_${userId}_${uniqueSuffix}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'notifications',
-          filter: `user_id=eq.${userId}`,
-        },
-        async (payload) => {
-          const notif = payload.new as Record<string, any>;
-          if (notif?.id !== undefined && hasSeenInSub(notif.id)) {
-            return;
-          }
+    const notifData =
+      notif?.data && typeof notif.data === 'object' ? notif.data : {};
+    const channelId =
+      typeof notifData.channel_id === 'string' && notifData.channel_id.trim()
+        ? notifData.channel_id.trim()
+        : 'default';
 
-          const notifData =
-            notif?.data && typeof notif.data === 'object' ? notif.data : {};
-          const channelId =
-            typeof notifData.channel_id === 'string' && notifData.channel_id.trim()
-              ? notifData.channel_id.trim()
-              : 'default';
-
-          // Trigger native device local notification (deduped globally for OS banner ONLY)
-          const notifEvent = String(notifData.event || '').trim().toLowerCase();
-          const isSosAlert =
-            channelId === 'dumri-sos-emergency-v1' ||
-            channelId === SOS_ALERT_SIREN_CHANNEL_ID ||
-            notifEvent.startsWith('sos_') ||
-            notifEvent.startsWith('admin_sos_');
-          const isOrderAlertChannel =
-            channelId === 'dumri-orders-alert-v2' ||
-            channelId === 'dumri-orders-alert-v3';
-          const skipOrderVoiceChannel =
-            isOrderAlertChannel &&
-            !onNotificationReceived;
-          if (
-            !options?.skipLocalNotification &&
-            !skipOrderVoiceChannel &&
-            !isDuplicateLocalOsNotifId(notif?.id)
-          ) {
-            try {
-              const sosCh = isSosAlert ? getActiveSosAlertChannelConfig() : null;
-              const resolvedChannelId = isSosAlert
-                ? channelId.startsWith('dumri-sos-emergency')
-                  ? channelId
-                  : sosCh!.channelId
-                : channelId;
-              const resolvedSound = isSosAlert
-                ? resolvedChannelId === SOS_ALERT_SIREN_CHANNEL_ID
-                  ? SOS_SIREN_FILENAME
-                  : sosCh!.sound
-                : channelId === 'dumri-orders-alert-v3'
-                ? 'dumri_order_alert.wav'
-                : 'default';
-              await scheduleLocalNotificationSafe({
-                content: {
-                  title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
-                  body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',
-                  data: notifData,
-                  sound: resolvedSound,
-                  priority:
-                    isSosAlert || isOrderAlertChannel
-                      ? Notifications.AndroidNotificationPriority.MAX
-                      : Notifications.AndroidNotificationPriority.HIGH,
-                },
-                trigger: Platform.OS === 'android' ? { channelId: resolvedChannelId } : null,
-              });
-            } catch (e: any) {
-              console.warn('Local notification trigger error:', e.message);
-            }
-          }
-
-          if (onNotificationReceived) {
-            onNotificationReceived(notif);
-          }
+    // Trigger native device local notification (deduped globally for OS banner ONLY)
+    const notifEvent = String(notifData.event || '').trim().toLowerCase();
+    const isSosAlert =
+      channelId === 'dumri-sos-emergency-v1' ||
+      channelId === SOS_ALERT_SIREN_CHANNEL_ID ||
+      notifEvent.startsWith('sos_') ||
+      notifEvent.startsWith('admin_sos_');
+    const isOrderAlertChannel =
+      channelId === 'dumri-orders-alert-v2' ||
+      channelId === 'dumri-orders-alert-v3';
+    const skipOrderVoiceChannel =
+      isOrderAlertChannel &&
+      !onNotificationReceived;
+    if (
+      !options?.skipLocalNotification &&
+      !skipOrderVoiceChannel &&
+      !isDuplicateLocalOsNotifId(notif?.id)
+    ) {
+      void (async () => {
+        try {
+          const sosCh = isSosAlert ? getActiveSosAlertChannelConfig() : null;
+          const resolvedChannelId = isSosAlert
+            ? channelId.startsWith('dumri-sos-emergency')
+              ? channelId
+              : sosCh!.channelId
+            : channelId;
+          const resolvedSound = isSosAlert
+            ? resolvedChannelId === SOS_ALERT_SIREN_CHANNEL_ID
+              ? SOS_SIREN_FILENAME
+              : sosCh!.sound
+            : channelId === 'dumri-orders-alert-v3'
+            ? 'dumri_order_alert.wav'
+            : 'default';
+          await scheduleLocalNotificationSafe({
+            content: {
+              title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
+              body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',
+              data: notifData,
+              sound: resolvedSound,
+              priority:
+                isSosAlert || isOrderAlertChannel
+                  ? Notifications.AndroidNotificationPriority.MAX
+                  : Notifications.AndroidNotificationPriority.HIGH,
+            },
+            trigger: Platform.OS === 'android' ? { channelId: resolvedChannelId } : null,
+          });
+        } catch (e: any) {
+          console.warn('Local notification trigger error:', e.message);
         }
-      )
-      .subscribe((status) => {
-        if (disposed) return;
-        if (status === 'SUBSCRIBED') {
-          retryAttempt = 0;
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          const delayMs = Math.min(30_000, 2000 * Math.pow(2, retryAttempt));
-          retryAttempt = Math.min(retryAttempt + 1, 5);
-          if (reconnectTimer) clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(() => {
-            if (!disposed) connect();
-          }, delayMs);
-        }
-      });
+      })();
+    }
 
-    activeChannel = channel;
+    if (onNotificationReceived) {
+      onNotificationReceived(notif);
+    }
   };
 
-  connect();
+  let entry = sharedUserNotifChannels.get(uid);
+  if (!entry) {
+    entry = {
+      channel: null,
+      subscribers: new Set(),
+      reconnectTimer: null,
+      retryAttempt: 0,
+    };
+    sharedUserNotifChannels.set(uid, entry);
+    entry.subscribers.add(subscriber);
+    connectSharedUserNotifChannel(uid, entry);
+  } else {
+    entry.subscribers.add(subscriber);
+  }
 
   return () => {
     disposed = true;
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    if (activeChannel) {
-      try {
-        supabase.removeChannel(activeChannel);
-      } catch {}
-      activeChannel = null;
+    const activeEntry = sharedUserNotifChannels.get(uid);
+    if (activeEntry) {
+      activeEntry.subscribers.delete(subscriber);
+      if (activeEntry.subscribers.size === 0) {
+        sharedUserNotifChannels.delete(uid);
+        if (activeEntry.reconnectTimer) {
+          clearTimeout(activeEntry.reconnectTimer);
+          activeEntry.reconnectTimer = null;
+        }
+        if (activeEntry.channel) {
+          try {
+            supabase.removeChannel(activeEntry.channel);
+          } catch {}
+          activeEntry.channel = null;
+        }
+      }
     }
   };
 }
@@ -455,6 +552,7 @@ export async function markUserNotificationsRead(
 ): Promise<void> {
   const uid = Number(userId);
   if (!Number.isFinite(uid) || uid <= 0) return;
+  invalidateUserNotificationsCache(uid);
   try {
     let query = supabase
       .from('notifications')
@@ -496,6 +594,7 @@ export async function markSingleUserNotificationRead(
   const uid = Number(userId);
   const idStr = String(rawNotifId || '').trim();
   if (!Number.isFinite(uid) || uid <= 0 || !idStr) return;
+  invalidateUserNotificationsCache(uid);
   const dbNumericId = idStr.startsWith('srv_') ? Number(idStr.slice(4)) : Number(idStr);
   if (Number.isFinite(dbNumericId) && dbNumericId > 0) {
     try {

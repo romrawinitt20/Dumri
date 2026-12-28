@@ -2659,39 +2659,41 @@ export function InAppNavigationMap({
       )}
 
       {/* 3. GRAB DRIVER TURN-BY-TURN TOP INSTRUCTION BANNER (HUD - แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ) */}
-      <TouchableOpacity
-        style={[styles.turnByTurnBanner, isExpanded && styles.turnByTurnBannerExpanded]}
-        activeOpacity={0.9}
-        onPress={handleRepeatVoice}
-        accessibilityLabel="แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ"
-      >
-        <View style={styles.maneuverIconBox}>
-          <Text style={styles.maneuverArrow}>{liveNavState.maneuverIcon}</Text>
-        </View>
-        <View style={{ flex: 1, paddingRight: 8 }}>
-          <Text style={styles.maneuverDistance}>{liveNavState.maneuverArrow}</Text>
-          <Text style={styles.maneuverDesc} numberOfLines={1}>
-            {liveNavState.maneuverDesc}
-          </Text>
-          {liveNavState.nextManeuverText && (
-            <View style={styles.nextManeuverRow}>
-              <Text style={styles.nextManeuverTag}>ถัดไป:</Text>
-              <Text style={styles.nextManeuverText} numberOfLines={1}>
-                {liveNavState.nextManeuverText}
-              </Text>
-            </View>
-          )}
-          {/* Lane guidance (shown within 300 m of a turn when road data has lane info) */}
-          {liveNavState.lanes && liveNavState.lanes.length > 1 && !liveNavState.hasArrived && (
-            <View style={styles.laneStrip} accessibilityLabel="ช่องจราจรที่แนะนำ">
-              {liveNavState.lanes.map((lane, idx) => (
-                <View key={idx} style={[styles.laneBox, lane.valid && styles.laneBoxActive]}>
-                  <Text style={[styles.laneArrow, lane.valid && styles.laneArrowActive]}>{lane.arrow}</Text>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
+      <View style={[styles.turnByTurnBanner, isExpanded && styles.turnByTurnBannerExpanded]}>
+        <TouchableOpacity
+          style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+          activeOpacity={0.9}
+          onPress={handleRepeatVoice}
+          accessibilityLabel="แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ"
+        >
+          <View style={styles.maneuverIconBox}>
+            <Text style={styles.maneuverArrow}>{liveNavState.maneuverIcon}</Text>
+          </View>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={styles.maneuverDistance}>{liveNavState.maneuverArrow}</Text>
+            <Text style={styles.maneuverDesc} numberOfLines={1}>
+              {liveNavState.maneuverDesc}
+            </Text>
+            {liveNavState.nextManeuverText && (
+              <View style={styles.nextManeuverRow}>
+                <Text style={styles.nextManeuverTag}>ถัดไป:</Text>
+                <Text style={styles.nextManeuverText} numberOfLines={1}>
+                  {liveNavState.nextManeuverText}
+                </Text>
+              </View>
+            )}
+            {/* Lane guidance (shown within 300 m of a turn when road data has lane info) */}
+            {liveNavState.lanes && liveNavState.lanes.length > 1 && !liveNavState.hasArrived && (
+              <View style={styles.laneStrip} accessibilityLabel="ช่องจราจรที่แนะนำ">
+                {liveNavState.lanes.map((lane, idx) => (
+                  <View key={idx} style={[styles.laneBox, lane.valid && styles.laneBoxActive]}>
+                    <Text style={[styles.laneArrow, lane.valid && styles.laneArrowActive]}>{lane.arrow}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
         <View style={{ alignItems: 'flex-end', gap: 4 }}>
           <View style={styles.etaBox}>
             <Text style={styles.etaText}>
@@ -2719,7 +2721,7 @@ export function InAppNavigationMap({
             </TouchableOpacity>
           )}
         </View>
-      </TouchableOpacity>
+      </View>
 
       {/* Rerouting Alert Strip */}
       {isRerouting && (
