@@ -545,6 +545,9 @@ export default function CustomerHomeScreen() {
           <TouchableOpacity
             style={styles.headerCircleBtn}
             onPress={() => {
+              if (itemCount === 0 && deliveryMode === 'pickup') {
+                setDeliveryMode('delivery');
+              }
               setViewMode('home');
               setSelectedCuisine('All');
             }}
@@ -604,6 +607,29 @@ export default function CustomerHomeScreen() {
                 <Text style={styles.clearSearchText}>✕</Text>
               </TouchableOpacity>
             )}
+          </View>
+
+          {/* Grab-style Delivery vs Pick-up Mode Switcher (Select Restaurant Screen) */}
+          <View style={styles.deliveryModeToggleRow}>
+            <TouchableOpacity
+              style={[styles.deliveryModeBtn, deliveryMode === 'delivery' && styles.deliveryModeBtnActive]}
+              onPress={() => setDeliveryMode('delivery')}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
+                {tr('🛵 เดลิเวอรี', '🛵 Delivery')}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.deliveryModeBtn, deliveryMode === 'pickup' && styles.deliveryModeBtnActive]}
+              onPress={() => setDeliveryMode('pickup')}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
+                {tr('🛍️ รับเองที่ร้าน (Pick-up)', '🛍️ Self Pick-up')}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {/* Compact Cuisine Category Dropdown (Rule #53: >= 5 options) */}
@@ -1120,29 +1146,6 @@ export default function CustomerHomeScreen() {
               <Text style={styles.clearSearchText}>✕</Text>
             </TouchableOpacity>
           )}
-        </View>
-
-        {/* Grab-style Delivery vs Pick-up Mode Switcher */}
-        <View style={styles.deliveryModeToggleRow}>
-          <TouchableOpacity
-            style={[styles.deliveryModeBtn, deliveryMode === 'delivery' && styles.deliveryModeBtnActive]}
-            onPress={() => setDeliveryMode('delivery')}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
-              {tr('🛵 เดลิเวอรี', '🛵 Delivery')}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.deliveryModeBtn, deliveryMode === 'pickup' && styles.deliveryModeBtnActive]}
-            onPress={() => setDeliveryMode('pickup')}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
-              {tr('🛍️ รับเองที่ร้าน (Pick-up)', '🛍️ Self Pick-up')}
-            </Text>
-          </TouchableOpacity>
         </View>
 
         {/* Active Ongoing Order Shortcut Banner */}
