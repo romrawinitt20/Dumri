@@ -56,6 +56,13 @@ import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
 import { sanitizeRemoteImageUrl } from '../src/utils/safeImageUrl';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import {
+  AnimatedHeartLikeButton,
+  AnimatedSlideNumber,
+  AnimatedStarRatingRow,
+  PriceDropTag,
+  RollingCurrencyText,
+} from '../src/components/DumriNumberMotions';
+import {
   MultiShopAddOnBanner,
   MultiShopAddOnModal,
 } from '../src/components/MultiShopAddOnModal';
@@ -868,18 +875,15 @@ export default function ShopDetailScreen() {
             </TouchableOpacity>
 
             <View style={styles.heroTopRightGroup}>
-              <TouchableOpacity
-                style={styles.floatingCircleBtn}
+              <AnimatedHeartLikeButton
+                active={isFavorite}
+                size={20}
+                activeColor="#EF4444"
+                inactiveColor="#111827"
+                containerStyle={styles.floatingCircleBtn}
                 onPress={toggleFavorite}
-                activeOpacity={0.8}
                 accessibilityLabel={tr('บันทึกร้านโปรด', 'Save favourite restaurant')}
-              >
-                <CleanLineIcon
-                  name={isFavorite ? 'heart-filled' : 'heart'}
-                  size={20}
-                  color={isFavorite ? '#EF4444' : '#111827'}
-                />
-              </TouchableOpacity>
+              />
 
               <TouchableOpacity
                 style={styles.floatingCircleBtn}
@@ -917,7 +921,13 @@ export default function ShopDetailScreen() {
           </View>
 
           <View style={styles.ratingRow}>
-            <Text style={styles.starYellow}>★</Text>
+            {shop.reviewCount > 0 && Number(shop.rating) > 0 ? (
+              <View style={{ marginRight: 6 }}>
+                <AnimatedStarRatingRow rating={shop.rating} size={14} gap={1} />
+              </View>
+            ) : (
+              <Text style={styles.starYellow}>★</Text>
+            )}
             <Text style={styles.ratingScoreText}>{shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}</Text>
             <Text style={styles.ratingReviewsText}>
               ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ยังไม่มีรีวิว', 'No reviews yet')})
@@ -1385,18 +1395,11 @@ export default function ShopDetailScreen() {
                               const discountedPrice = Math.max(0, Number((item.price - discAmt).toFixed(2)));
                               return (
                                 <>
-                                  <Text style={[styles.menuItemPrice, { color: '#15803D' }]}>
-                                    ฿{discountedPrice}
-                                  </Text>
-                                  <Text
-                                    style={{
-                                      fontSize: 12,
-                                      color: '#9CA3AF',
-                                      textDecorationLine: 'line-through',
-                                    }}
-                                  >
-                                    ฿{item.price}
-                                  </Text>
+                                  <PriceDropTag
+                                    originalPrice={item.price}
+                                    discountedPrice={discountedPrice}
+                                    newStyle={[styles.menuItemPrice, { color: '#15803D' }]}
+                                  />
                                   <View style={styles.menuPromoBadge}>
                                     <Text style={styles.menuPromoBadgeText}>
                                       {`🔥 ${getItemPromoShortBadge(itemPromo, language)}`}
@@ -1535,7 +1538,11 @@ export default function ShopDetailScreen() {
           </View>
           <View style={{ justifyContent: 'center' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.bottomTotalText}>฿{shopCartPromoResult.netSubtotal}</Text>
+              <RollingCurrencyText
+                amount={shopCartPromoResult.netSubtotal}
+                prefix="฿"
+                textStyle={styles.bottomTotalText}
+              />
               {isMultiShop && (
                 <View
                   style={{
@@ -1757,7 +1764,7 @@ export default function ShopDetailScreen() {
                     >
                       <Text style={styles.qtyBtnLabel}>−</Text>
                     </TouchableOpacity>
-                    <Text style={styles.qtyValueText}>{quantity}</Text>
+                    <AnimatedSlideNumber value={quantity} textStyle={styles.qtyValueText} />
                     <TouchableOpacity
                       style={styles.qtyBtn}
                       onPress={() => {

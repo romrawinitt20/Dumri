@@ -21,6 +21,7 @@ import { LaundryService } from '../../src/services/laundryService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getMerchantGpTier, calculateMerchantPlatformFee } from '../../src/utils/pricing';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import { AnimatedBellBadge } from '../../src/components/DumriNumberMotions';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
@@ -825,14 +826,24 @@ export default function MerchantHomeScreen() {
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity
-          style={styles.headerGearBtn}
-          onPress={() => router.push('/(merchant)/settings' as any)}
-          activeOpacity={0.75}
-          accessibilityLabel="การตั้งค่าร้านค้า"
-        >
-          <TabIcon name="settings" size={21} color={MERCHANT_COLORS.navy} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={styles.headerGearBtn}
+            onPress={() => router.push('/(merchant)/orders' as any)}
+            activeOpacity={0.75}
+            accessibilityLabel="ออเดอร์ใหม่รอรับ"
+          >
+            <AnimatedBellBadge count={pendingOrders.length} size={20} bellColor={MERCHANT_COLORS.navy} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerGearBtn}
+            onPress={() => router.push('/(merchant)/settings' as any)}
+            activeOpacity={0.75}
+            accessibilityLabel="การตั้งค่าร้านค้า"
+          >
+            <TabIcon name="settings" size={21} color={MERCHANT_COLORS.navy} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {isStaff && (

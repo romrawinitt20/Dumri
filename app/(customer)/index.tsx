@@ -39,6 +39,10 @@ import {
 } from '../../src/services/notificationService';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import {
+  AnimatedBellBadge,
+  AnimatedHeartLikeButton,
+} from '../../src/components/DumriNumberMotions';
+import {
   DumriLogoWordmark,
   ServiceTileSvgIcon,
   CuisineSvgIcon,
@@ -570,8 +574,12 @@ export default function CustomerHomeScreen() {
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <SosHeaderButton />
-            <TouchableOpacity
-              style={[
+            <AnimatedHeartLikeButton
+              active={activeFilterChip === 'favorites'}
+              size={21}
+              inactiveColor="#111827"
+              activeColor="#DC2626"
+              containerStyle={[
                 styles.headerCircleBtn,
                 activeFilterChip === 'favorites' && {
                   backgroundColor: '#FEE2E2',
@@ -582,15 +590,8 @@ export default function CustomerHomeScreen() {
                 void loadFavoriteShopIds();
                 setActiveFilterChip((prev) => (prev === 'favorites' ? 'all' : 'favorites'));
               }}
-              activeOpacity={0.75}
               accessibilityLabel={tr('ร้านโปรดของฉัน', 'My favorite shops')}
-            >
-              <CleanLineIcon
-                name="heart"
-                size={22}
-                color={activeFilterChip === 'favorites' ? '#DC2626' : '#111827'}
-              />
-            </TouchableOpacity>
+            />
           </View>
         </View>
 
@@ -1053,27 +1054,7 @@ export default function CustomerHomeScreen() {
             activeOpacity={0.75}
             accessibilityLabel={tr('กล่องแจ้งเตือน', 'Notifications')}
           >
-            {Platform.OS === 'web' ? (
-              <svg width={25} height={25} viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"
-                  stroke="#111827"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M13.73 21a2 2 0 0 1-3.46 0"
-                  stroke="#111827"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            ) : (
-              <Text style={{ fontSize: 21 }}>🔔</Text>
-            )}
-            {unreadNotifsCount > 0 && <View style={styles.bellRedDot} />}
+            <AnimatedBellBadge count={unreadNotifsCount} size={24} bellColor="#111827" />
           </TouchableOpacity>
         </View>
       </View>

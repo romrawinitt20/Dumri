@@ -51,6 +51,7 @@ import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModa
 import { TabIcon } from '../../src/components/TabIcon';
 import type { OrderStatus } from '../../src/types/database.types';
 import { calculateDeliveryFee } from '../../src/utils/pricing';
+import { RiderUrgentCountdownRing } from '../../src/components/DumriNumberMotions';
 import { showAlert } from '../../src/utils/alert';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
@@ -146,6 +147,8 @@ export default function RiderActiveJobScreen() {
     'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ'
   );
   const [sendingDropoffChat, setSendingDropoffChat] = useState<boolean>(false);
+  const [customerChatDropoffNote, setCustomerChatDropoffNote] = useState<string | null>(null);
+  const [chatSyncedProofFlag, setChatSyncedProofFlag] = useState<boolean>(false);
   const sentDropoffPhotoOrderIdsRef = useRef<Set<number>>(new Set());
   const pickupPhotoBase64Ref = useRef<string | null>(null);
   const deliveryPhotoBase64Ref = useRef<string | null>(null);
@@ -241,7 +244,72 @@ export default function RiderActiveJobScreen() {
 
   useEffect(() => {
     setSendPhotoToCustomerChat(isUnattendedDropoffOrder(activeOrder));
+    setCustomerChatDropoffNote(null);
+    setChatSyncedProofFlag(false);
   }, [activeOrder?.id, activeOrder?.drop_detail, activeOrder?.note]);
+
+  // v7.67: Live two-way sync with customer_rider chat during delivery:
+  // 1. Auto-detect customer drop-off confirmation message in chat -> auto-enable photo-to-chat toggle
+  // 2. Auto-attach rider live photo already sent in chat AFTER picked_up_at (excludes Mart shop QR photos!)
+  useEffect(() => {
+    const oid = Number(activeOrder?.id || 0);
+    const st = String(activeOrder?.status || '');
+    const svc = classifyRiderServiceType(activeOrder);
+    if (!oid || (st !== 'picked_up' && st !== 'delivering') || svc === 'ride') {
+      return;
+    }
+    const pickedMs = activeOrder?.picked_up_at
+      ? new Date(activeOrder.picked_up_at).getTime()
+      : 0;
+    const dropoffRegex =
+      /ฝากวาง|วางไว้|วางเลย|แขวนไว้|แขวนเลย|หน้าบ้าน|หน้าห้อง|ใต้ตึก|ล็อบบี้|โต๊ะ|รั้ว|ป้อม|เก้าอี้|ตะกร้า|ไม่ต้องลง|ไม่ได้ลง|leave at/i;
+
+    const inspectMessages = (msgs: any[]) => {
+      if (!Array.isArray(msgs) || msgs.length === 0) return;
+      const latestConfirm = [...msgs]
+        .reverse()
+        .find((m) => m?.sender === 'customer' && dropoffRegex.test(String(m?.text || '')));
+      if (latestConfirm && latestConfirm.text) {
+        setCustomerChatDropoffNote(String(latestConfirm.text).trim());
+        setSendPhotoToCustomerChat(true);
+      }
+
+      const latestDropoffPhoto = [...msgs].reverse().find((m) => {
+        if (m?.sender !== 'rider') return false;
+        const url = String(m?.image_url || '');
+        if (!/^https?:\/\//i.test(url)) return false;
+        if (String(m?.text || '').startsWith('📸 รูปสินค้าจริงคู่กับป้าย QR')) return false;
+        if (!pickedMs) return true;
+        const msgMs = new Date(m?.created_at || 0).getTime();
+        return !Number.isFinite(msgMs) || msgMs >= pickedMs - 5000;
+      });
+      if (latestDropoffPhoto?.image_url) {
+        sentDropoffPhotoOrderIdsRef.current.add(oid);
+        setSendPhotoToCustomerChat(true);
+        setDeliveryPhotoUri((prev) => prev || String(latestDropoffPhoto.image_url));
+        setChatSyncedProofFlag(true);
+      }
+    };
+
+    let alive = true;
+    OrderChatService.getMessages(oid, { channel: 'customer_rider' })
+      .then((msgs) => {
+        if (alive) inspectMessages(msgs);
+      })
+      .catch(() => {});
+
+    const unsub = OrderChatService.subscribe(
+      oid,
+      (msgs) => {
+        if (alive) inspectMessages(msgs);
+      },
+      'customer_rider'
+    );
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [activeOrder?.id, activeOrder?.status, activeOrder?.picked_up_at, activeOrder?.service_type, activeOrder?.order_type]);
 
   const handleSendDropoffPhotoToChatNow = async () => {
     if (!activeOrder || !deliveryPhotoUri || sendingDropoffChat) return;
@@ -2963,10 +3031,62 @@ export default function RiderActiveJobScreen() {
                     {/* Unattended Drop-off -> Auto Photo to Customer Chat */}
                     {!isRideJob && (
                       <View style={styles.dropoffChatBox}>
-                        {isUnattendedDropoffOrder(activeOrder) ? (
+                        {customerChatDropoffNote ? (
+                          <View
+                            style={{
+                              backgroundColor: '#DCFCE7',
+                              borderWidth: 1,
+                              borderColor: '#16A34A',
+                              borderRadius: 10,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              marginBottom: 8,
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, color: '#166534', fontWeight: '800', lineHeight: 17 }}>
+                              💬 ลูกค้ายืนยันในแชทแล้ว: "{customerChatDropoffNote}" — ถ่ายรูปจุดวางของ 1 ครั้ง ระบบส่งเข้าแชทและกดปิดงานได้ทันที (ไม่ต้องรอ 10 นาที)
+                            </Text>
+                          </View>
+                        ) : isUnattendedDropoffOrder(activeOrder) ? (
                           <View style={styles.dropoffChatAlert}>
                             <Text style={styles.dropoffChatAlertText}>
                               ลูกค้าแจ้งฝากวางไว้: {String(activeOrder?.drop_detail || activeOrder?.note || '').trim()}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {chatSyncedProofFlag && deliveryPhotoUri ? (
+                          <View
+                            style={{
+                              backgroundColor: '#ECFDF5',
+                              borderWidth: 1,
+                              borderColor: '#10B981',
+                              borderRadius: 10,
+                              paddingHorizontal: 10,
+                              paddingVertical: 7,
+                              marginBottom: 8,
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, color: '#065F46', fontWeight: '800' }}>
+                              ✓ ซิงก์รูปที่ถ่ายส่งในแชทลูกค้าเรียบร้อยแล้ว กดปุ่มปิดงานด้านล่างได้ทันที
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {sendPhotoToCustomerChat && activeOrder.payment_method === 'cash' ? (
+                          <View
+                            style={{
+                              backgroundColor: '#FEF3C7',
+                              borderWidth: 1,
+                              borderColor: '#F59E0B',
+                              borderRadius: 10,
+                              paddingHorizontal: 10,
+                              paddingVertical: 7,
+                              marginBottom: 8,
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, color: '#92400E', fontWeight: '800' }}>
+                              ⚠️ ออเดอร์เงินสด (฿{activeOrder.total_amount}): กรุณาตรวจสอบว่าได้รับเงินสดครบแล้วก่อนวางของและกดปิดงาน
                             </Text>
                           </View>
                         ) : null}
@@ -3064,6 +3184,64 @@ export default function RiderActiveJobScreen() {
                           🛡️ กรณีติดต่อลูกค้าไม่ได้ / ลูกค้าไม่มารับของ
                         </Text>
                       </View>
+
+                      {(isWaitingAtDropoff || dropWaitSeconds > 0 || customerCallCount > 0) && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 12,
+                            backgroundColor: '#FFFFFF',
+                            borderWidth: 1,
+                            borderColor: '#E2E8F0',
+                            borderRadius: 12,
+                            padding: 10,
+                            marginBottom: 10,
+                          }}
+                        >
+                          <RiderUrgentCountdownRing
+                            remainingSec={Math.max(0, 600 - dropWaitSeconds)}
+                            totalSec={600}
+                            size={52}
+                            centerText={formatWaitTimer(dropWaitSeconds)}
+                            activeColor={dropWaitSeconds >= 600 ? '#10B981' : '#DC2626'}
+                            trackColor={dropWaitSeconds >= 600 ? '#DCFCE7' : '#FEE2E2'}
+                          />
+                          <View style={{ flex: 1, gap: 4 }}>
+                            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>
+                              นับเวลารอหน้าบ้านลูกค้า ({formatWaitTimer(dropWaitSeconds)} / 10:00)
+                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              {[1, 2, 3].map((callNum) => {
+                                const done = customerCallCount >= callNum;
+                                return (
+                                  <View
+                                    key={`call-dot-${callNum}`}
+                                    style={{
+                                      paddingHorizontal: 7,
+                                      paddingVertical: 2,
+                                      borderRadius: 999,
+                                      backgroundColor: done ? '#DCFCE7' : '#F1F5F9',
+                                      borderWidth: 1,
+                                      borderColor: done ? '#16A34A' : '#CBD5E1',
+                                    }}
+                                  >
+                                    <Text
+                                      style={{
+                                        fontSize: 10.5,
+                                        fontWeight: '800',
+                                        color: done ? '#166534' : '#64748B',
+                                      }}
+                                    >
+                                      {done ? `✓ สาย ${callNum}` : `สาย ${callNum}`}
+                                    </Text>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          </View>
+                        </View>
+                      )}
 
                       <Text style={styles.noShowRuleDesc}>
                         • <Text style={{ fontWeight: '800', color: '#15803D' }}>ถ้ารับสาย หรือแจ้งในแชทให้วางไว้จุดใดจุดหนึ่ง:</Text> ให้ถ่ายรูปจุดวางของด้านบน แล้วกดปิดงานรับค่ารอบได้เลยทันที{'\n'}

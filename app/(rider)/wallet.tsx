@@ -40,6 +40,7 @@ import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { RollingCurrencyText } from '../../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 type PeriodType = 'today' | 'month' | 'all';
@@ -1064,7 +1065,7 @@ export default function RiderWalletScreen() {
         {/* DUAL WALLET 2: Earnings Wallet (PromptPay Payouts + Bonus + T+1 Withdrawal) */}
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>💰 กระเป๋ารายได้รอถอน (Earnings Wallet)</Text>
-          <Text style={styles.balanceAmount}>฿{balance.toLocaleString()}</Text>
+          <RollingCurrencyText amount={balance} prefix="฿" textStyle={styles.balanceAmount} />
 
           <View
             style={{
@@ -1082,9 +1083,11 @@ export default function RiderWalletScreen() {
           >
             <View>
               <Text style={{ fontSize: 11, color: '#475569' }}>✅ พร้อมถอน (ก่อนสรุปรายวัน)</Text>
-              <Text style={{ fontSize: 15, fontWeight: '800', color: '#15803D' }}>
-                ฿{withdrawableBalance.toLocaleString()}
-              </Text>
+              <RollingCurrencyText
+                amount={withdrawableBalance}
+                prefix="฿"
+                textStyle={{ fontSize: 15, fontWeight: '800', color: '#15803D' }}
+              />
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <Text style={{ fontSize: 11, color: '#475569' }}>⏳ ยอดวันนี้ (ถอนได้พรุ่งนี้)</Text>

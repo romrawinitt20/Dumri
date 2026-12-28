@@ -27,6 +27,7 @@ import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { AnimatedBellBadge, RiderUrgentCountdownRing } from '../../src/components/DumriNumberMotions';
 import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
@@ -116,6 +117,12 @@ export default function RiderHomeScreen() {
   const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const pendingGoOnlineRef = useRef(false);
   const [jobs, setJobs] = useState<AvailableJob[]>([]);
+  const [waveNowMs, setWaveNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!jobs.some((j) => j.dispatch_wave === 1)) return;
+    const t = setInterval(() => setWaveNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [jobs]);
   const [refreshing, setRefreshing] = useState(false);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [incomingJobAlert, setIncomingJobAlert] = useState<AvailableJob | null>(null);
@@ -1265,6 +1272,20 @@ export default function RiderHomeScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.refreshBtn}
+            onPress={() => {
+              scrollRef.current?.scrollTo({ y: 260, animated: true });
+            }}
+            activeOpacity={0.8}
+            accessibilityLabel="งานใหม่รอรับ"
+          >
+            <AnimatedBellBadge
+              count={jobs.length + laundryOpenJobs.length}
+              size={18}
+              bellColor="#0F172A"
+            />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
             onPress={handleHomePress}
             activeOpacity={0.8}
             accessibilityLabel="กลับหน้าหลักไรเดอร์"
@@ -2137,20 +2158,30 @@ export default function RiderHomeScreen() {
                           </Text>
                         </View>
                       )}
-                      {job.dispatch_wave === 1 && (
-                        <View style={{
-                          backgroundColor: '#FEF9C3',
-                          borderWidth: 1,
-                          borderColor: '#EAB308',
-                          paddingHorizontal: 7,
-                          paddingVertical: 2,
-                          borderRadius: 6,
-                        }}>
-                          <Text style={{ color: '#854D0E', fontSize: 10.5, fontWeight: '900' }}>
-                            ⚡ สิทธิ์ใกล้ร้าน 20 วิ (≤ 3 กม.)
-                          </Text>
-                        </View>
-                      )}
+                      {job.dispatch_wave === 1 && (() => {
+                        const remSec = job.wave2_opens_at
+                          ? Math.max(0, Math.ceil((new Date(job.wave2_opens_at).getTime() - waveNowMs) / 1000))
+                          : 20;
+                        return (
+                          <View style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            backgroundColor: '#FEF9C3',
+                            borderWidth: 1,
+                            borderColor: '#EAB308',
+                            paddingLeft: 4,
+                            paddingRight: 8,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                          }}>
+                            <RiderUrgentCountdownRing remainingSec={Math.min(20, remSec)} totalSec={20} size={32} />
+                            <Text style={{ color: '#854D0E', fontSize: 10.5, fontWeight: '900' }}>
+                              ⚡ สิทธิ์ใกล้ร้าน (≤ 3 กม.)
+                            </Text>
+                          </View>
+                        );
+                      })()}
                     </View>
                     <Text style={styles.jobItemsCount}>
                       {isRide

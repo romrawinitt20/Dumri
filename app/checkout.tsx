@@ -28,6 +28,10 @@ import {
   type OrderQuote,
 } from '../src/services/orderService';
 import {
+  AnimatedSlideNumber,
+  RollingCurrencyText,
+} from '../src/components/DumriNumberMotions';
+import {
   PlatformSecurityGuard,
 } from '../src/services/platformSecurityGuard';
 import {
@@ -1309,9 +1313,10 @@ export default function CustomerCheckoutScreen() {
                       >
                         <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800') }}>−</Text>
                       </TouchableOpacity>
-                      <Text style={{ minWidth: 34, textAlign: 'center', fontSize: 14, color: '#0F172A', ...makeFontStyle('800') }}>
-                        {safeCoinCount}
-                      </Text>
+                      <AnimatedSlideNumber
+                        value={safeCoinCount}
+                        textStyle={{ minWidth: 34, textAlign: 'center', fontSize: 14, color: '#0F172A', ...makeFontStyle('800') }}
+                      />
                       <TouchableOpacity
                         onPress={() => setCoinCount(Math.min(maxCoinsUsable, safeCoinCount + 1))}
                         disabled={safeCoinCount >= maxCoinsUsable}
@@ -1581,9 +1586,11 @@ export default function CustomerCheckoutScreen() {
 
           <View style={[styles.summaryRow, { marginTop: 8 }]}>
             <Text style={styles.totalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
-            <Text style={styles.totalVal}>
-              ฿{Number((finalTotal - coinPreviewDiscount).toFixed(2))}
-            </Text>
+            <RollingCurrencyText
+              amount={Number((finalTotal - coinPreviewDiscount).toFixed(2))}
+              prefix="฿"
+              textStyle={styles.totalVal}
+            />
           </View>
         </View>
       </ScrollView>

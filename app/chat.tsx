@@ -147,6 +147,50 @@ export default function OrderChatScreen() {
     String(order?.shop_name || '').toLowerCase().includes('mart') ||
     String(order?.note || '').includes('[ฝากซื้อ]');
 
+  const isRideOrder =
+    String(
+      order?.service_type ||
+        (order as any)?.order?.service_type ||
+        order?.order_type ||
+        ''
+    ).toLowerCase() === 'ride';
+
+  const orderStatusLower = String(
+    order?.status || (order as any)?.order?.status || ''
+  ).toLowerCase();
+
+  const isRiderDeliveryProofPhase =
+    senderRole === 'rider' &&
+    chatChannel === 'customer_rider' &&
+    !isRideOrder &&
+    !isMartOrder &&
+    (orderStatusLower === 'picked_up' || orderStatusLower === 'delivering');
+
+  const [sentDeliveryProofInChatUrl, setSentDeliveryProofInChatUrl] = useState<string | null>(
+    null
+  );
+
+  const pickedUpAtMs = (() => {
+    const raw = order?.picked_up_at || (order as any)?.order?.picked_up_at;
+    if (!raw) return 0;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  })();
+
+  const hasSentDropoffProofInChat = Boolean(
+    sentDeliveryProofInChatUrl ||
+      (isRiderDeliveryProofPhase &&
+        messages.some((m) => {
+          if (m.sender !== 'rider' || !m.image_url || !/^https?:\/\//i.test(m.image_url)) {
+            return false;
+          }
+          if (String(m.text || '').startsWith('📸 รูปสินค้าจริงคู่กับป้าย QR')) return false;
+          if (!pickedUpAtMs) return true;
+          const msgMs = new Date(m.created_at || 0).getTime();
+          return !Number.isFinite(msgMs) || msgMs >= pickedUpAtMs - 5000;
+        }))
+  );
+
   const loadOrderAndMessages = useCallback(async () => {
     if (!Number.isFinite(orderIdNum) || orderIdNum <= 0) {
       setLoading(false);
@@ -280,9 +324,8 @@ export default function OrderChatScreen() {
       return;
     }
     try {
-      // v7.41 Rule #29: Rider evidence on Mart orders must be a LIVE camera photo of the goods next to
-      // the shop's PromptPay QR (gallery is NOT allowed). Server gates "picked_up" on this photo.
-      const cameraOnly = senderRole === 'rider' && isMartOrder;
+      // v7.41 Rule #29 & v7.67: Rider evidence on Mart orders AND drop-off proof phase MUST be a LIVE camera photo.
+      const cameraOnly = senderRole === 'rider' && (isMartOrder || isRiderDeliveryProofPhase);
       const pickerOptions = {
         title: isMartOrder
           ? tr('📸 ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน', '📸 Photo of Items with Store QR')
@@ -319,7 +362,7 @@ export default function OrderChatScreen() {
       if (!asset?.uri) return;
 
       setUploadingPhoto(true);
-      const storagePath = `${profile.id}/chat_${orderIdNum}_${Date.now()}.jpg`;
+      const storagePath = `${profile.id}/${isRiderDeliveryProofPhase ? 'delivery' : 'chat'}_${orderIdNum}_${Date.now()}.jpg`;
       const uploadRes = await StorageUploadService.uploadImageToBucket({
         bucket: 'delivery-proofs',
         path: storagePath,
@@ -333,7 +376,13 @@ export default function OrderChatScreen() {
             '📸 รูปสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน (กรุณาตรวจชื่อบัญชีให้ตรงกับร้านค้าก่อนโอนครับ)',
             '📸 Photo of items & store PromptPay QR (please verify account name matches the store before paying)'
           )
-        : inputText.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent an order photo');
+        : isRiderDeliveryProofPhase
+          ? inputText.trim() ||
+            tr(
+              '📸 วางสินค้าไว้ ณ จุดที่ลูกค้าแจ้งเรียบร้อยครับ',
+              '📸 Order placed at your requested drop-off spot.'
+            )
+          : inputText.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent an order photo');
 
       await OrderChatService.sendMessage(
         orderIdNum,
@@ -342,6 +391,9 @@ export default function OrderChatScreen() {
         senderName,
         { imageUrl: uploadRes.url, senderUserId: profile.id, channel: chatChannel }
       );
+      if (isRiderDeliveryProofPhase) {
+        setSentDeliveryProofInChatUrl(uploadRes.url);
+      }
       if (inputText.trim() && !isMartOrder) setInputText('');
     } catch (err: any) {
       showAlert(
@@ -837,6 +889,28 @@ export default function OrderChatScreen() {
               })
             )}
           </ScrollView>
+        )}
+
+        {/* Return-to-close-job banner when rider sent live drop-off proof photo in chat */}
+        {isRiderDeliveryProofPhase && hasSentDropoffProofInChat && (
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#FACC15',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderTopWidth: 1,
+              borderTopColor: '#EAB308',
+            }}
+            onPress={goBackSafely}
+            activeOpacity={0.85}
+          >
+            <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('800'), flex: 1 }}>
+              ✓ ส่งรูปจุดวางของในแชทแล้ว • แตะกลับไปกดปิดงานรับค่ารอบได้ทันที →
+            </Text>
+          </TouchableOpacity>
         )}
 
         {/* Composer */}

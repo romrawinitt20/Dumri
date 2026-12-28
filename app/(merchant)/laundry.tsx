@@ -32,6 +32,7 @@ import {
 } from '../../src/utils/laundryPricing';
 import { CompactSelectDropdown, type SelectOption } from '../../src/components/CompactSelectDropdown';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { CountdownRingBadge } from '../../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../../src/utils/alert';
 import { showQuickToast } from '../../src/components/QuickToastHost';
@@ -545,8 +546,18 @@ export default function MerchantLaundryControlScreen() {
                   </Text>
 
                   {(order.status === 'washing' || order.status === 'drying') && (
-                    <View style={styles.timerBanner}>
-                      <Text style={styles.timerLabel}>
+                    <View style={[styles.timerBanner, { alignItems: 'center', gap: 10 }]}>
+                      <CountdownRingBadge
+                        remainingSec={order.status === 'washing' ? washSec : drySec}
+                        totalSec={
+                          order.status === 'washing'
+                            ? Math.max(60, Number(order.wash_duration_min || 30) * 60)
+                            : Math.max(60, (Number(order.dry_duration_min || 30) + Number(order.dry_extra_min || 0)) * 60)
+                        }
+                        formattedClock={formatCountdownMMSS(order.status === 'washing' ? washSec : drySec)}
+                        size={44}
+                      />
+                      <Text style={[styles.timerLabel, { flex: 1 }]}>
                         {order.status === 'washing' ? 'กำลังซัก • เวลาคงเหลือ' : 'กำลังอบ • เวลาคงเหลือ'}
                       </Text>
                       <Text style={styles.timerValue}>

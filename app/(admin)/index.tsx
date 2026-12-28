@@ -26,6 +26,10 @@ import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import {
+  AdminBigCountWithBars,
+  AnimatedBellBadge,
+} from '../../src/components/DumriNumberMotions';
 import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { DumriMapWebView } from '../../src/components/DumriMapWebView';
@@ -181,6 +185,61 @@ export default function AdminDashboardScreen() {
     () => calculatePlatformRevenueBreakdown(revenueOrders, 'today'),
     [revenueOrders]
   );
+  // v7.67 (6B): Real 5-day mini bars from live Supabase `revenueOrders` (100% factual, zero mock data)
+  const morning5DayBars = useMemo(() => {
+    const BKK_OFFSET_MS = 7 * 3600 * 1000;
+    const toBkkDayKey = (ms: number) => new Date(ms + BKK_OFFSET_MS).toISOString().slice(0, 10);
+    const nowMs = Date.now();
+    const dayKeys: string[] = [];
+    for (let offset = 4; offset >= 0; offset -= 1) {
+      dayKeys.push(toBkkDayKey(nowMs - offset * 86400 * 1000));
+    }
+    const dayUsers = new Map<string, Set<number>>();
+    const dayOrders = new Map<string, number>();
+    const dayRevenue = new Map<string, number>();
+    for (const k of dayKeys) {
+      dayUsers.set(k, new Set<number>());
+      dayOrders.set(k, 0);
+      dayRevenue.set(k, 0);
+    }
+    for (const o of revenueOrders as any[]) {
+      const rawDate = o?.delivered_at || o?.completed_at || o?.placed_at;
+      if (!rawDate) continue;
+      const ms = new Date(rawDate).getTime();
+      if (!Number.isFinite(ms)) continue;
+      const key = toBkkDayKey(ms);
+      if (!dayOrders.has(key)) continue;
+      const cid = Number(o?.customer_id || 0);
+      if (cid > 0) dayUsers.get(key)?.add(cid);
+      if (o?.status === 'delivered') {
+        dayOrders.set(key, (dayOrders.get(key) || 0) + 1);
+        const sysFee = Number(o?.platform_fee || 0) + Number(o?.merchant_platform_fee || 0);
+        const gpAmt = Number(o?.gp_amount || 0);
+        dayRevenue.set(key, (dayRevenue.get(key) || 0) + sysFee + gpAmt);
+      }
+    }
+    const lastIdx = dayKeys.length - 1;
+    return {
+      users: dayKeys.map((k, idx) => ({
+        label: k.slice(5),
+        value: idx === lastIdx ? Math.max(dayUsers.get(k)?.size || 0, Number(stats.today_active_users || 0)) : dayUsers.get(k)?.size || 0,
+      })),
+      orders: dayKeys.map((k, idx) => ({
+        label: k.slice(5),
+        value: idx === lastIdx ? Number(stats.today_orders || 0) : dayOrders.get(k) || 0,
+      })),
+      revenue: dayKeys.map((k, idx) => {
+        const val = idx === lastIdx
+          ? Math.round(Number(todayRevenueReport.totalPlatformRevenue || 0))
+          : Math.round(dayRevenue.get(k) || 0);
+        return {
+          label: k.slice(5),
+          value: val,
+          display: val >= 1000 ? `${(val / 1000).toFixed(1)}k` : String(val),
+        };
+      }),
+    };
+  }, [revenueOrders, stats.today_active_users, stats.today_orders, todayRevenueReport.totalPlatformRevenue]);
   const selectedRevenueReport = useMemo(
     () => calculatePlatformRevenueBreakdown(revenueOrders, revenueModalPeriod),
     [revenueOrders, revenueModalPeriod]
@@ -1319,14 +1378,7 @@ export default function AdminDashboardScreen() {
             activeOpacity={0.75}
             accessibilityLabel="กล่องแจ้งเตือนแอดมิน"
           >
-            <TabIcon name="bell" size={18} color={MERCHANT_COLORS.navy} />
-            {unreadNotifsCount > 0 && (
-              <View style={styles.hubCircleBadge}>
-                <Text style={styles.hubCircleBadgeText}>
-                  {unreadNotifsCount > 99 ? '99+' : unreadNotifsCount}
-                </Text>
-              </View>
-            )}
+            <AnimatedBellBadge count={unreadNotifsCount} size={19} bellColor={MERCHANT_COLORS.navy} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -1485,10 +1537,14 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งานวันนี้</Text>
-                <Text style={styles.hubMorningVal}>
-                  {Number(stats.today_active_users || 0).toLocaleString()}{' '}
-                  <Text style={styles.hubMorningUnit}>คน</Text>
-                </Text>
+                <AdminBigCountWithBars
+                  valueText={Number(stats.today_active_users || 0).toLocaleString()}
+                  unitText="คน"
+                  valueStyle={styles.hubMorningVal}
+                  unitStyle={styles.hubMorningUnit}
+                  bars={morning5DayBars.users}
+                  accentColor={MERCHANT_COLORS.gold}
+                />
                 <Text style={styles.hubMorningHint}>
                   เปิด {openShopsCount} ร้าน • ออนไลน์ {onlineRidersCount} ไรเดอร์ ›
                 </Text>
@@ -1500,9 +1556,14 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>ยอดจบงานวันนี้</Text>
-                <Text style={styles.hubMorningVal}>
-                  {stats.today_orders} <Text style={styles.hubMorningUnit}>ออเดอร์</Text>
-                </Text>
+                <AdminBigCountWithBars
+                  valueText={String(stats.today_orders)}
+                  unitText="ออเดอร์"
+                  valueStyle={styles.hubMorningVal}
+                  unitStyle={styles.hubMorningUnit}
+                  bars={morning5DayBars.orders}
+                  accentColor={MERCHANT_COLORS.gold}
+                />
                 <Text style={styles.hubMorningHint}>
                   เดือนนี้ {stats.month_orders} รายการ
                 </Text>
@@ -1518,13 +1579,16 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>รายได้แพลตฟอร์มวันนี้</Text>
-                <Text style={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}>
-                  ฿
-                  {Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
+                <AdminBigCountWithBars
+                  valueText={`฿${Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
-                  })}
-                </Text>
+                  })}`}
+                  valueStyle={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}
+                  bars={morning5DayBars.revenue}
+                  accentColor={MERCHANT_COLORS.gold}
+                  alignEnd
+                />
                 <Text style={styles.hubMorningHint}>
                   หมุนเวียน ฿{Number(stats.today_gmv).toLocaleString()}
                 </Text>

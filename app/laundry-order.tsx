@@ -26,6 +26,7 @@ import {
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
 import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { CountdownRingBadge } from '../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../src/utils/alert';
 import { makeFontStyle } from '../src/theme/typography';
@@ -464,13 +465,25 @@ export default function LaundryOrderTrackingScreen() {
               </View>
             </View>
             {(order.status === 'washing' || order.status === 'drying') && (
-              <View style={styles.countdownPill}>
-                <Text style={styles.countdownType}>
-                  {order.status === 'washing' ? tr('กำลังซัก', 'Washing') : tr('กำลังอบ', 'Drying')}
-                </Text>
-                <Text style={styles.countdownVal}>
-                  {formatCountdownMMSS(order.status === 'washing' ? washRemSec : dryRemSec)}
-                </Text>
+              <View style={[styles.countdownPill, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+                <CountdownRingBadge
+                  remainingSec={order.status === 'washing' ? washRemSec : dryRemSec}
+                  totalSec={
+                    order.status === 'washing'
+                      ? Math.max(60, Number(order.wash_duration_min || 30) * 60)
+                      : Math.max(60, (Number(order.dry_duration_min || 30) + Number(order.dry_extra_min || 0)) * 60)
+                  }
+                  formattedClock={formatCountdownMMSS(order.status === 'washing' ? washRemSec : dryRemSec)}
+                  size={44}
+                />
+                <View>
+                  <Text style={styles.countdownType}>
+                    {order.status === 'washing' ? tr('กำลังซัก', 'Washing') : tr('กำลังอบ', 'Drying')}
+                  </Text>
+                  <Text style={styles.countdownVal}>
+                    {formatCountdownMMSS(order.status === 'washing' ? washRemSec : dryRemSec)}
+                  </Text>
+                </View>
               </View>
             )}
           </View>

@@ -25,6 +25,7 @@ import {
   type Address,
 } from '../../src/services/addressService';
 import { GiftBox3DSvg, CleanLineIcon, DumriCoin3DSvg } from '../../src/components/CustomerGrabIcons';
+import { GoldOdometerCounter } from '../../src/components/DumriNumberMotions';
 import { BankLogo } from '../../src/components/BankLogo';
 import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
 import {
@@ -525,8 +526,8 @@ export default function CustomerProfileScreen() {
                 {tr('เหรียญดำริ (Dumri Coin)', 'DUMRI Coin Rewards')}
               </Text>
             </View>
-            <View style={styles.pointsRow}>
-              <Text style={styles.pointsBigNumber}>{coinSummary.coins}</Text>
+            <View style={[styles.pointsRow, { alignItems: 'center', gap: 8 }]}>
+              <GoldOdometerCounter value={coinSummary.coins} minDigits={3} size="sm" />
               <Text style={styles.pointsUnitText}>{tr('เหรียญ', 'Coins')}</Text>
             </View>
             <Text style={styles.coinHintText}>
@@ -962,9 +963,19 @@ export default function CustomerProfileScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <View>
                   <Text style={styles.coinBalanceLabel}>{tr('เหรียญดำริที่ใช้ได้ของคุณ', 'Your spendable DUMRI Coins')}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
-                    <Text style={styles.coinBalanceNumber}>{coinSummary.coins}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                    <GoldOdometerCounter value={coinSummary.coins} minDigits={3} size="md" />
                     <Text style={styles.coinBalanceUnit}>{tr('เหรียญ', 'Coins')}</Text>
+                  </View>
+                  <View style={{ marginTop: 10 }}>
+                    <Text style={[styles.coinBalanceLabel, { color: '#FDE68A', marginBottom: 4 }]}>
+                      {tr('เหรียญที่ออกแล้วทั้งระบบ (เพดาน 1,000,000 เหรียญ)', 'Total issued / 1,000,000 system cap')}
+                    </Text>
+                    <GoldOdometerCounter
+                      value={Number(coinSummary.systemIssuedCoins ?? coinSummary.issuedCoins ?? 0)}
+                      minDigits={6}
+                      size="sm"
+                    />
                   </View>
                   <Text style={[styles.coinBalanceLabel, { marginTop: 4 }]}>
                     {tr(

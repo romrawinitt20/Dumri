@@ -41,6 +41,11 @@ import { WhiteHomeIcon } from '../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../src/components/TabIcon';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import {
+  AnimatedHeartLikeButton,
+  AnimatedStarRatingRow,
+  CountdownRingBadge,
+} from '../src/components/DumriNumberMotions';
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
 import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
@@ -1089,8 +1094,15 @@ export default function OrderTrackingScreen() {
               }
               if (cd.state === 'overdue') {
                 return (
-                  <View style={[styles.prepSyncPill, styles.prepSyncPillWarm]}>
-                    <Text style={[styles.prepSyncText, styles.prepSyncTextWarm]}>
+                  <View style={[styles.prepSyncPill, styles.prepSyncPillWarm, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+                    <CountdownRingBadge
+                      remainingSec={cd.remainingSec}
+                      totalSec={targetMin * 60}
+                      formattedClock={cd.formattedClock}
+                      state={cd.state}
+                      size={40}
+                    />
+                    <Text style={[styles.prepSyncText, styles.prepSyncTextWarm, { flex: 1 }]}>
                       {tr(
                         `⏰ ร้านกำลังเร่งปรุงอาหารให้คุณ (เป้า ${targetMin} นาที • เกิน ${cd.formattedClock})`,
                         `⏰ Kitchen finishing your order (${targetMin} min target • +${cd.formattedClock})`
@@ -1100,8 +1112,15 @@ export default function OrderTrackingScreen() {
                 );
               }
               return (
-                <View style={styles.prepSyncPill}>
-                  <Text style={styles.prepSyncText}>
+                <View style={[styles.prepSyncPill, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+                  <CountdownRingBadge
+                    remainingSec={cd.remainingSec}
+                    totalSec={targetMin * 60}
+                    formattedClock={cd.formattedClock}
+                    state={cd.state}
+                    size={40}
+                  />
+                  <Text style={[styles.prepSyncText, { flex: 1 }]}>
                     {tr(
                       `⏳ เตรียมอาหารเหลือ ~${cd.formattedClock} / เป้า ${targetMin} นาที (${totalPieces} ชิ้น)`,
                       `⏳ Prep countdown ~${cd.formattedClock} / ${targetMin} min (${totalPieces} pcs)`
@@ -1669,21 +1688,15 @@ export default function OrderTrackingScreen() {
                   'Save this store to Favorites for quick ordering next time'
                 )}
               </Text>
-              <TouchableOpacity
-                style={[styles.grabFavHeartBtn, isFavoriteShop && styles.grabFavHeartBtnActive]}
+              <AnimatedHeartLikeButton
+                active={isFavoriteShop}
+                size={19}
+                activeColor="#DC2626"
+                inactiveColor="#0F172A"
+                containerStyle={[styles.grabFavHeartBtn, isFavoriteShop && styles.grabFavHeartBtnActive]}
                 onPress={() => void handleToggleFavoriteShop(Number(o.merchant_id || order.merchant_id))}
-                activeOpacity={0.8}
                 accessibilityLabel={isFavoriteShop ? tr('ลบออกจากร้านโปรด', 'Remove favorite') : tr('เพิ่มเป็นร้านโปรด', 'Save favorite')}
-              >
-                <Svg width={19} height={19} viewBox="0 0 24 24" fill={isFavoriteShop ? '#DC2626' : 'none'}>
-                  <Path
-                    d="M12 21s-7.5-4.35-9.5-8.5C.9 9.2 2.6 5.5 6.3 5.5c2 0 3.5 1.1 4.4 2.5L12 9.8l1.3-1.8c.9-1.4 2.4-2.5 4.4-2.5 3.7 0 5.4 3.7 3.8 7-2 4.15-9.5 8.5-9.5 8.5z"
-                    stroke={isFavoriteShop ? '#DC2626' : '#0F172A'}
-                    strokeWidth={1.9}
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-              </TouchableOpacity>
+              />
             </View>
           )}
         </View>
@@ -2206,13 +2219,13 @@ export default function OrderTrackingScreen() {
               )}
             </Text>
             <View style={styles.starsRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity key={star} onPress={() => setMerchantRating(star)}>
-                  <Text style={[styles.starIcon, star <= merchantRating && styles.starIconActive]}>
-                    ★
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              <AnimatedStarRatingRow
+                rating={merchantRating}
+                size={30}
+                gap={8}
+                interactive
+                onSelectRating={(star) => setMerchantRating(star)}
+              />
             </View>
 
             {/* Merchant Quick Tags */}
@@ -2301,13 +2314,13 @@ export default function OrderTrackingScreen() {
                   )}
                 </Text>
                 <View style={styles.starsRow}>
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <TouchableOpacity key={star} onPress={() => setRiderRating(star)}>
-                      <Text style={[styles.starIcon, star <= riderRating && styles.starIconActive]}>
-                        ★
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  <AnimatedStarRatingRow
+                    rating={riderRating}
+                    size={30}
+                    gap={8}
+                    interactive
+                    onSelectRating={(star) => setRiderRating(star)}
+                  />
                 </View>
 
                 {/* Rider Quick Tags */}

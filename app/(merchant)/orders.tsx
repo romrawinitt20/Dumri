@@ -40,6 +40,7 @@ import {
   type MerchantDaySchedule,
 } from '../../src/services/merchantHoursService';
 import { TabIcon } from '../../src/components/TabIcon';
+import { CountdownRingBadge } from '../../src/components/DumriNumberMotions';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -997,10 +998,20 @@ export default function MerchantOrdersScreen() {
                   {(() => {
                     const prepBadge = getOrderPrepDisplay(order);
                     if (!prepBadge) return null;
+                    const showRing =
+                      order.status === 'merchant_accepted' || order.status === 'preparing';
+                    const targetMin = calculateOrderPrepTargetMinutes(
+                      countOrderTotalItems(order),
+                      clampMerchantPrepMinutes(prepTimeMin)
+                    );
+                    const cd = showRing
+                      ? evaluateOrderPrepCountdown(order.accepted_at, targetMin, nowTick)
+                      : null;
                     return (
                       <View
                         style={[
                           styles.prepCardBadge,
+                          { flexDirection: 'row', alignItems: 'center', gap: 8 },
                           prepBadge.tone === 'red'
                             ? styles.prepCardBadgeRed
                             : prepBadge.tone === 'amber'
@@ -1008,9 +1019,19 @@ export default function MerchantOrdersScreen() {
                             : styles.prepCardBadgeGreen,
                         ]}
                       >
+                        {cd && (
+                          <CountdownRingBadge
+                            remainingSec={cd.remainingSec}
+                            totalSec={targetMin * 60}
+                            formattedClock={cd.formattedClock}
+                            state={cd.state}
+                            size={42}
+                          />
+                        )}
                         <Text
                           style={[
                             styles.prepCardBadgeText,
+                            { flex: 1 },
                             prepBadge.tone === 'red'
                               ? { color: MERCHANT_COLORS.red }
                               : prepBadge.tone === 'amber'

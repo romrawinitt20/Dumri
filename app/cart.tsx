@@ -44,6 +44,10 @@ import {
   MultiShopAddOnModal,
 } from '../src/components/MultiShopAddOnModal';
 import {
+  AnimatedSlideNumber,
+  RollingCurrencyText,
+} from '../src/components/DumriNumberMotions';
+import {
   calculateMultiShopBundlePricing,
   MAX_INTER_SHOP_RADIUS_KM,
   type BundleShopCoordinateInput,
@@ -625,7 +629,7 @@ export default function CustomerCartScreen() {
                   >
                     <Text style={styles.stepperBtnText}>−</Text>
                   </TouchableOpacity>
-                  <Text style={styles.stepperCount}>{cartItem.quantity}</Text>
+                  <AnimatedSlideNumber value={cartItem.quantity} textStyle={styles.stepperCount} />
                   <TouchableOpacity
                     style={[
                       styles.stepperBtn,
@@ -920,13 +924,20 @@ export default function CustomerCartScreen() {
           }}
           activeOpacity={0.9}
         >
-          <Text style={[styles.checkoutYellowText, isOutOfRange && { color: '#64748B' }]}>
-            {isOutOfRange
-              ? tr(`นอกพื้นที่ส่ง (>25 กม.) • ฿${totalAmount}`, `Out of range (>25 km) • ฿${totalAmount}`)
-              : isPickup
-                ? tr(`ชำระเงินรับที่ร้าน • ฿${totalAmount}`, `Pick-up Checkout • ฿${totalAmount}`)
-                : tr(`ไปชำระเงิน • ฿${totalAmount}`, `Checkout • ฿${totalAmount}`)}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <Text style={[styles.checkoutYellowText, isOutOfRange && { color: '#64748B' }]}>
+              {isOutOfRange
+                ? tr('นอกพื้นที่ส่ง (>25 กม.) •', 'Out of range (>25 km) •')
+                : isPickup
+                  ? tr('ชำระเงินรับที่ร้าน •', 'Pick-up Checkout •')
+                  : tr('ไปชำระเงิน •', 'Checkout •')}
+            </Text>
+            <RollingCurrencyText
+              amount={totalAmount}
+              prefix="฿"
+              textStyle={[styles.checkoutYellowText, isOutOfRange && { color: '#64748B' }]}
+            />
+          </View>
         </TouchableOpacity>
       </View>
       {/* Multi-Shop Add-On Picker Modal */}
