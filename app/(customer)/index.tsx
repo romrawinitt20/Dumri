@@ -226,7 +226,17 @@ export default function CustomerHomeScreen() {
     React.useCallback(() => {
       void loadFavoriteShopIds();
       void loadRealCustomerNotifications();
-    }, [loadFavoriteShopIds, loadRealCustomerNotifications])
+      if (viewMode === 'home' && itemCount === 0 && deliveryMode === 'pickup') {
+        setDeliveryMode('delivery');
+      }
+    }, [
+      loadFavoriteShopIds,
+      loadRealCustomerNotifications,
+      viewMode,
+      itemCount,
+      deliveryMode,
+      setDeliveryMode,
+    ])
   );
 
   // Subscribe to live Supabase & in-app real-time notifications

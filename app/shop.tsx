@@ -304,6 +304,7 @@ export default function ShopDetailScreen() {
     isMultiShop,
     setCartMerchant,
     deliveryMode,
+    setDeliveryMode,
     orderScheduleMode,
     scheduledForIso,
     setOrderSchedule,
@@ -971,6 +972,47 @@ export default function ShopDetailScreen() {
             </View>
           )}
 
+          {/* Grab-style Delivery vs Self Pick-up Switcher (Customer Shop Screen) */}
+          <View style={styles.deliveryModeToggleRow}>
+            <TouchableOpacity
+              style={[
+                styles.deliveryModeBtn,
+                deliveryMode === 'delivery' && styles.deliveryModeBtnActive,
+              ]}
+              onPress={() => setDeliveryMode('delivery')}
+              activeOpacity={0.85}
+              accessibilityLabel={tr('เลือกจัดส่งเดลิเวอรี', 'Select delivery mode')}
+            >
+              <Text
+                style={[
+                  styles.deliveryModeBtnText,
+                  deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive,
+                ]}
+              >
+                {tr('🛵 เดลิเวอรี (ส่งถึงที่)', '🛵 Delivery')}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.deliveryModeBtn,
+                deliveryMode === 'pickup' && styles.deliveryModeBtnActive,
+              ]}
+              onPress={() => setDeliveryMode('pickup')}
+              activeOpacity={0.85}
+              accessibilityLabel={tr('เลือกรับเองที่ร้าน', 'Select self pick-up at store')}
+            >
+              <Text
+                style={[
+                  styles.deliveryModeBtnText,
+                  deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive,
+                ]}
+              >
+                {tr('🛍️ รับเองที่ร้าน (Pick-up)', '🛍️ Self Pick-up')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Crystal-Clear Customer ↔ Shop Distance & Delivery Fee Clarity Card */}
           <View style={styles.deliveryClarityCard}>
             <View style={{ flex: 1, paddingRight: 10 }}>
@@ -1094,17 +1136,27 @@ export default function ShopDetailScreen() {
 
                 {selectedScheduleMeta ? (
                   <Text style={styles.scheduleTimelineNote}>
-                    {tr(
-                      `📅 นัดรับ ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'th')} • แจ้งร้านทำอาหาร ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} น. • ไรเดอร์เข้ารับ ${formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} น. (ก่อน 40 นาที)`,
-                      `📅 Scheduled ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'en')} • Store alert ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} • Rider pickup ${formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} (40 min prior)`
-                    )}
+                    {deliveryMode === 'pickup'
+                      ? tr(
+                          `📅 นัดรับเองที่ร้าน ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'th')} • แจ้งร้านเตรียมอาหาร ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} น. (ไม่มีค่าจัดส่ง ฿0)`,
+                          `📅 Self pick-up ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'en')} • Store alert ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} (฿0 delivery fee)`
+                        )
+                      : tr(
+                          `📅 นัดรับ ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'th')} • แจ้งร้านทำอาหาร ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} น. • ไรเดอร์เข้ารับ ${formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} น. (ก่อน 40 นาที)`,
+                          `📅 Scheduled ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'en')} • Store alert ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} • Rider pickup ${formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} (40 min prior)`
+                        )}
                   </Text>
                 ) : (
                   <Text style={styles.scheduleTimelineNote}>
-                    {tr(
-                      '⏰ ระบบจะแจ้งเตือนร้านค้าก่อนเวลาไรเดอร์เข้ารับ (40 นาทีก่อนเวลานัดรับ)',
-                      '⏰ Store is alerted right before rider dispatch (40 min before receive time).'
-                    )}
+                    {deliveryMode === 'pickup'
+                      ? tr(
+                          '🛍️ ระบบจะแจ้งเตือนร้านค้าเตรียมอาหารล่วงหน้าตามเวลานัดรับของคุณ',
+                          '🛍️ Store is alerted ahead of your scheduled self pick-up time.'
+                        )
+                      : tr(
+                          '⏰ ระบบจะแจ้งเตือนร้านค้าก่อนเวลาไรเดอร์เข้ารับ (40 นาทีก่อนเวลานัดรับ)',
+                          '⏰ Store is alerted right before rider dispatch (40 min before receive time).'
+                        )}
                   </Text>
                 )}
               </View>
@@ -1132,6 +1184,24 @@ export default function ShopDetailScreen() {
                   `Distance from your pin is ${realDistanceKm} km (fee ฿${realDeliveryFee}). Move your pin within 25 km on Home or switch to Self Pick-up.`
                 )}
               </Text>
+              {!isMultiShop && (
+                <TouchableOpacity
+                  style={{
+                    alignSelf: 'flex-start',
+                    marginTop: 4,
+                    backgroundColor: '#FACC15',
+                    borderRadius: 999,
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                  }}
+                  onPress={() => setDeliveryMode('pickup')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={{ fontSize: 12, color: '#111827', ...makeFontStyle('800') }}>
+                    {tr('🛍️ เปลี่ยนเป็นรับเองที่ร้าน (ฟรี ฿0)', '🛍️ Switch to Self Pick-up (฿0)')}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
 
@@ -1427,10 +1497,15 @@ export default function ShopDetailScreen() {
                 <Text style={styles.aboutMeta}>{tr(`🏠 ที่ตั้งร้าน: ${shop.address}`, `🏠 Address: ${shop.address}`)}</Text>
               ) : null}
               <Text style={styles.aboutMeta}>
-                {tr(
-                  `📍 ระยะทางจากคุณ: ${realDistanceKm} กม. • ค่าส่ง: ฿${realDeliveryFee}`,
-                  `📍 Distance: ${realDistanceKm} km • Delivery fee: ฿${realDeliveryFee}`
-                )}
+                {deliveryMode === 'pickup'
+                  ? tr(
+                      `📍 ระยะทางจากคุณ: ${realDistanceKm} กม. • รับเองที่ร้าน: ฟรี ฿0`,
+                      `📍 Distance: ${realDistanceKm} km • Self Pick-up: Free ฿0`
+                    )
+                  : tr(
+                      `📍 ระยะทางจากคุณ: ${realDistanceKm} กม. • ค่าส่ง: ฿${realDeliveryFee}`,
+                      `📍 Distance: ${realDistanceKm} km • Delivery fee: ฿${realDeliveryFee}`
+                    )}
               </Text>
               <Text style={styles.aboutMeta}>
                 {tr('🕒 เวลาเตรียมอาหารโดยประมาณ: ', '🕒 Estimated prep time: ')}
@@ -1908,6 +1983,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 14,
+  },
+  deliveryModeToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 24,
+    padding: 4,
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  deliveryModeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+  },
+  deliveryModeBtnActive: {
+    backgroundColor: '#FACC15',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  deliveryModeBtnText: {
+    fontSize: 13,
+    color: '#6B7280',
+    ...makeFontStyle('700'),
+  },
+  deliveryModeBtnTextActive: {
+    color: '#111827',
+    ...makeFontStyle('800'),
   },
   deliveryClarityCard: {
     flexDirection: 'row',
