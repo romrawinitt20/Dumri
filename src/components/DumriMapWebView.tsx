@@ -8,6 +8,9 @@ export interface DumriMapWebViewProps {
   onMessage?: (data: any) => void;
   iframeRef?: React.RefObject<any>;
   title?: string;
+  onTouchStart?: () => void;
+  onTouchEnd?: () => void;
+  onTouchCancel?: () => void;
 }
 
 const IFRAME_STYLE: React.CSSProperties = {
@@ -17,7 +20,7 @@ const IFRAME_STYLE: React.CSSProperties = {
 };
 
 const DumriMapWebViewInner = forwardRef<any, DumriMapWebViewProps>(function DumriMapWebView(
-  { html, uri, style, onMessage, iframeRef, title = 'Dumri Interactive Map' },
+  { html, uri, style, onMessage, iframeRef, title = 'Dumri Interactive Map', onTouchStart, onTouchEnd, onTouchCancel },
   ref
 ) {
   const localIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -51,7 +54,12 @@ const DumriMapWebViewInner = forwardRef<any, DumriMapWebViewProps>(function Dumr
   }, []);
 
   return (
-    <View style={[styles.container, style]}>
+    <View
+      style={[styles.container, style]}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchCancel}
+    >
       {uri ? (
         <iframe
           ref={effectiveRef}
@@ -81,6 +89,7 @@ export const DumriMapWebView = memo(
     prev.html === next.html &&
     prev.uri === next.uri &&
     prev.title === next.title &&
+    prev.style === next.style &&
     prev.onMessage === next.onMessage
 );
 

@@ -22,13 +22,16 @@ export function buildNativeGoogleRideMapHtml(params: {
 <html>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body, #map {
       width: 100%; height: 100%;
       background: #F1F5F9;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
     }
 
     /* Fixed Center Teardrop Pin for Map Picker Mode */

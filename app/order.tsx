@@ -121,6 +121,7 @@ export default function OrderTrackingScreen() {
     DEFAULT_MERCHANT_PREP_MIN
   );
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [riderMapTouchActive, setRiderMapTouchActive] = useState(false);
   const [mapProximityState, setMapProximityState] = useState<{
     showLiveMap: boolean;
     straightDistM: number | null;
@@ -196,6 +197,12 @@ export default function OrderTrackingScreen() {
       alive = false;
     };
   }, [profile?.id]);
+
+  useEffect(() => {
+    if (!mapProximityState.showLiveMap) {
+      setRiderMapTouchActive(false);
+    }
+  }, [mapProximityState.showLiveMap]);
 
   useEffect(() => {
     setMapProximityState({
@@ -1001,6 +1008,7 @@ export default function OrderTrackingScreen() {
 
       <ScrollView
         style={styles.container}
+        scrollEnabled={!riderMapTouchActive}
         contentContainerStyle={[styles.content, { paddingBottom: sheetBottomPad + 64 }]}
         refreshControl={
           <RefreshControl
@@ -1320,6 +1328,11 @@ export default function OrderTrackingScreen() {
                   ? { height: undefined, backgroundColor: '#FFFFFF' }
                   : !mapProximityState.showLiveMap && { height: undefined, backgroundColor: '#FFFFFF' },
               ]}
+              onTouchStart={() => {
+                if (mapProximityState.showLiveMap) setRiderMapTouchActive(true);
+              }}
+              onTouchEnd={() => setRiderMapTouchActive(false)}
+              onTouchCancel={() => setRiderMapTouchActive(false)}
             >
               <RealTimeRiderMap
                 orderId={effectiveTrackingOrderId}

@@ -460,12 +460,12 @@ export function RealTimeRiderMap({
 <html>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body, #map { width: 100%; height: 100%; background: #ECEFF4; font-family: system-ui, -apple-system, sans-serif; }
+    html, body, #map { width: 100%; height: 100%; background: #ECEFF4; font-family: system-ui, -apple-system, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; }
     .leaflet-control-attribution { font-size: 9px !important; opacity: 0.7; }
 
     /* Pickup Target Pin (Phase 1) */

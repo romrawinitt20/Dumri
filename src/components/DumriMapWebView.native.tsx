@@ -14,10 +14,13 @@ export interface DumriMapWebViewProps {
   onMessage?: (data: any) => void;
   iframeRef?: React.RefObject<any>;
   title?: string;
+  onTouchStart?: () => void;
+  onTouchEnd?: () => void;
+  onTouchCancel?: () => void;
 }
 
 export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function DumriMapWebView(
-  { html, uri, style, onMessage, iframeRef },
+  { html, uri, style, onMessage, iframeRef, onTouchStart, onTouchEnd, onTouchCancel },
   ref
 ) {
   const webViewRef = useRef<any>(null);
@@ -64,7 +67,7 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
   );
   const safeEmbedHtml =
     isTrustedGoogleEmbedUri && uri
-      ? `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;}</style></head><body><iframe src="${uri.replace(/"/g, '&quot;')}" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></body></html>`
+      ? `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;touch-action:none;}</style></head><body><iframe src="${uri.replace(/"/g, '&quot;')}" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></body></html>`
       : null;
   const source = html
     ? { html, baseUrl: 'https://localhost' }
@@ -73,7 +76,12 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
     : undefined;
 
   return (
-    <View style={[styles.container, style]}>
+    <View
+      style={[styles.container, style]}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchCancel}
+    >
       {source ? (
         <NativeWebView
           ref={webViewRef}
@@ -91,6 +99,10 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
           showsHorizontalScrollIndicator={false}
           showsVerticalScrollIndicator={false}
           scrollEnabled={false}
+          nestedScrollEnabled={true}
+          bounces={false}
+          overScrollMode="never"
+          scalesPageToFit={false}
           androidLayerType="hardware"
           onShouldStartLoadWithRequest={(request: any) => {
             const reqUrl = String(request?.url || '').trim();

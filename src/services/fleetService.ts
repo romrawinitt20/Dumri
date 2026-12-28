@@ -587,7 +587,7 @@ export const FleetService = {
 <html>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="stylesheet" href="${GOOGLE_FONTS_STYLESHEET_URL}" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -602,12 +602,18 @@ export const FleetService = {
       font-family: ${WEB_FONT_STACK};
       -webkit-font-smoothing: antialiased;
       overflow: hidden;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
     }
     #map {
       width: 100%;
       height: 100%;
       min-height: 340px;
       background: #0A0A0C;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
     }
 
     /* Floating Google Layer Switcher */
@@ -942,7 +948,23 @@ export const FleetService = {
     };
     var focusedKey = initialFocus ? (initialFocus.type + '_' + initialFocus.id) : null;
 
-    var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], initialZoom);
+    var map = L.map('map', {
+      zoomControl: true,
+      dragging: true,
+      touchZoom: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+      boxZoom: true,
+      tap: false,
+      inertia: true,
+      inertiaDeceleration: 2600
+    }).setView([centerLat, centerLng], initialZoom);
+
+    var layerControlsEl = document.querySelector('.layer-controls');
+    if (layerControlsEl && L.DomEvent) {
+      L.DomEvent.disableClickPropagation(layerControlsEl);
+      L.DomEvent.disableScrollPropagation(layerControlsEl);
+    }
 
     function updateScopePill() {
       var el = document.getElementById('scope-status-text');
@@ -1362,6 +1384,12 @@ export const FleetService = {
         );
       } else if (payload.type === 'REFRESH_GOOGLE_TILES') {
         refreshGoogleTiles();
+      } else if (payload.type === 'INVALIDATE_SIZE') {
+        try { map.invalidateSize({ animate: true }); } catch (e) {}
+      } else if (payload.type === 'PAN_BY') {
+        try {
+          map.panBy([Number(payload.dx) || 0, Number(payload.dy) || 0], { animate: true, duration: 0.25 });
+        } catch (e) {}
       }
     }
 

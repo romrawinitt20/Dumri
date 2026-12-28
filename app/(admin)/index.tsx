@@ -14,6 +14,7 @@ import {
   Modal,
   Alert,
   Linking,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -268,6 +269,10 @@ export default function AdminDashboardScreen() {
     () => OperationalZoneService.getCachedConfig().unlocked_districts || ['4611', '4109']
   );
   const [mapScopeKey, setMapScopeKey] = useState<string>('all_thailand');
+  const [fleetPartnerSearch, setFleetPartnerSearch] = useState<string>('');
+  const [fleetSearchDropdownOpen, setFleetSearchDropdownOpen] = useState<boolean>(false);
+  const [fleetMapTouchActive, setFleetMapTouchActive] = useState<boolean>(false);
+  const [fleetMapExpanded, setFleetMapExpanded] = useState<boolean>(false);
   const [lastFleetSyncText, setLastFleetSyncText] = useState<string>('');
   const [syncingFleetLive, setSyncingFleetLive] = useState<boolean>(false);
   const [mapHtmlSessionKey, setMapHtmlSessionKey] = useState<number>(0);
@@ -283,6 +288,7 @@ export default function AdminDashboardScreen() {
   } | null>(null);
   const fleetRefreshInFlightRef = useRef(false);
   const prevShowMapModalRef = useRef(false);
+  const skipNextViewportFitRef = useRef(false);
   const mapOpenInitRef = useRef<{
     riders: FleetRider[];
     shops: FleetShop[];
@@ -405,6 +411,111 @@ export default function AdminDashboardScreen() {
     () => mapShops.filter((s) => s.is_open).length,
     [mapShops]
   );
+
+  const normalizedFleetQuery = useMemo(
+    () =>
+      fleetPartnerSearch
+        .trim()
+        .toLowerCase()
+        .replace(/[\u0E48-\u0E4C]/g, '')
+        .replace(/\s+/g, ' '),
+    [fleetPartnerSearch]
+  );
+  const compactFleetQuery = useMemo(
+    () => normalizedFleetQuery.replace(/[\s\-_]/g, ''),
+    [normalizedFleetQuery]
+  );
+
+  const matchesFleetRider = (r: FleetRider) => {
+    if (!normalizedFleetQuery) return true;
+    const rawHay = `${r.name || ''} ${r.phone || ''} ${r.plate || ''} ${r.location_name || ''} ${r.current_order || ''} ${r.id || ''}`
+      .toLowerCase()
+      .replace(/[\u0E48-\u0E4C]/g, '')
+      .replace(/\s+/g, ' ');
+    if (rawHay.includes(normalizedFleetQuery)) return true;
+    const compactHay = rawHay.replace(/[\s\-_]/g, '');
+    return compactFleetQuery.length > 0 && compactHay.includes(compactFleetQuery);
+  };
+
+  const matchesFleetShop = (s: FleetShop) => {
+    if (!normalizedFleetQuery) return true;
+    const rawHay = `${s.name || ''} ${s.category || ''} ${s.phone || ''} ${s.address || ''} ${s.id || ''}`
+      .toLowerCase()
+      .replace(/[\u0E48-\u0E4C]/g, '')
+      .replace(/\s+/g, ' ');
+    if (rawHay.includes(normalizedFleetQuery)) return true;
+    const compactHay = rawHay.replace(/[\s\-_]/g, '');
+    return compactFleetQuery.length > 0 && compactHay.includes(compactFleetQuery);
+  };
+
+  const mapRiderIdSet = useMemo(() => new Set(mapRiders.map((r) => r.id)), [mapRiders]);
+  const mapShopIdSet = useMemo(() => new Set(mapShops.map((s) => s.id)), [mapShops]);
+
+  const displayedMapRiders = useMemo(() => {
+    if (!normalizedFleetQuery) return mapRiders;
+    const matched = allScopedRiders.filter(matchesFleetRider);
+    return matched.sort((a, b) => {
+      const aIn = mapRiderIdSet.has(a.id) ? 0 : 1;
+      const bIn = mapRiderIdSet.has(b.id) ? 0 : 1;
+      if (aIn !== bIn) return aIn - bIn;
+      const aOn = a.status !== 'offline' ? 0 : 1;
+      const bOn = b.status !== 'offline' ? 0 : 1;
+      return aOn - bOn;
+    });
+  }, [normalizedFleetQuery, compactFleetQuery, mapRiders, allScopedRiders, mapRiderIdSet]);
+
+  const displayedMapShops = useMemo(() => {
+    if (!normalizedFleetQuery) return mapShops;
+    const matched = allScopedShops.filter(matchesFleetShop);
+    return matched.sort((a, b) => {
+      const aIn = mapShopIdSet.has(a.id) ? 0 : 1;
+      const bIn = mapShopIdSet.has(b.id) ? 0 : 1;
+      if (aIn !== bIn) return aIn - bIn;
+      const aOpen = a.is_open ? 0 : 1;
+      const bOpen = b.is_open ? 0 : 1;
+      return aOpen - bOpen;
+    });
+  }, [normalizedFleetQuery, compactFleetQuery, mapShops, allScopedShops, mapShopIdSet]);
+
+  const displayedOnlineRidersCount = useMemo(
+    () => displayedMapRiders.filter((r) => r.status !== 'offline').length,
+    [displayedMapRiders]
+  );
+  const displayedOpenShopsCount = useMemo(
+    () => displayedMapShops.filter((s) => s.is_open).length,
+    [displayedMapShops]
+  );
+
+  const fleetSearchSuggestions = useMemo(() => {
+    if (!normalizedFleetQuery) return [] as Array<
+      | { key: string; kind: 'rider'; rider: FleetRider; outsideScope: boolean }
+      | { key: string; kind: 'shop'; shop: FleetShop; outsideScope: boolean }
+    >;
+    const riderItems = displayedMapRiders.map((rider) => ({
+      key: `r-${rider.id}`,
+      kind: 'rider' as const,
+      rider,
+      outsideScope: !mapRiderIdSet.has(rider.id),
+    }));
+    const shopItems = displayedMapShops.map((shop) => ({
+      key: `s-${shop.id}`,
+      kind: 'shop' as const,
+      shop,
+      outsideScope: !mapShopIdSet.has(shop.id),
+    }));
+    if (mapTab === 'riders') return [...riderItems, ...shopItems].slice(0, 6);
+    if (mapTab === 'shops') return [...shopItems, ...riderItems].slice(0, 6);
+    const mixed: Array<
+      | { key: string; kind: 'rider'; rider: FleetRider; outsideScope: boolean }
+      | { key: string; kind: 'shop'; shop: FleetShop; outsideScope: boolean }
+    > = [];
+    const maxLen = Math.max(riderItems.length, shopItems.length);
+    for (let i = 0; i < maxLen && mixed.length < 6; i++) {
+      if (i < riderItems.length) mixed.push(riderItems[i]);
+      if (mixed.length < 6 && i < shopItems.length) mixed.push(shopItems[i]);
+    }
+    return mixed;
+  }, [normalizedFleetQuery, displayedMapRiders, displayedMapShops, mapTab, mapRiderIdSet, mapShopIdSet]);
 
   const activeMapViewport = useMemo(
     () => resolveFleetMapScopeViewport(mapScopeKey, unlockedDistrictCodes),
@@ -685,6 +796,10 @@ export default function AdminDashboardScreen() {
   useEffect(() => {
     const wasOpen = prevShowMapModalRef.current;
     prevShowMapModalRef.current = showMapModal;
+    if (!showMapModal) {
+      setFleetMapTouchActive(false);
+      return;
+    }
     if (showMapModal && !wasOpen && !isNotSuperAdmin) {
       let initScope = 'all_thailand';
       if (zoneFilter.mode === 'district' && zoneFilter.district_code) {
@@ -719,6 +834,9 @@ export default function AdminDashboardScreen() {
         viewport: initVp,
       };
       setMapScopeKey(initScope);
+      setFleetPartnerSearch('');
+      setFleetSearchDropdownOpen(false);
+      setFleetMapTouchActive(false);
       setFocusTarget(null);
       setMapHtmlSessionKey((k) => k + 1);
       void OperationalZoneService.getConfig().then((cfg) => {
@@ -1315,19 +1433,111 @@ export default function AdminDashboardScreen() {
     modalScrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
+  const handleToggleFleetMapExpanded = () => {
+    setFleetMapExpanded((prev) => !prev);
+    const invalidate = () => {
+      fleetMapRef.current?.postMessage?.({ type: 'INVALIDATE_SIZE' });
+    };
+    setTimeout(invalidate, 60);
+    setTimeout(invalidate, 240);
+  };
+
+  const handleQuickJumpToPartner = (
+    item:
+      | { kind: 'rider'; rider: FleetRider }
+      | { kind: 'shop'; shop: FleetShop }
+  ) => {
+    Keyboard.dismiss();
+    setFleetSearchDropdownOpen(false);
+    setFleetMapTouchActive(false);
+
+    if (item.kind === 'rider') {
+      const targetTab = mapTab === 'shops' ? 'all' : mapTab;
+      if (targetTab !== mapTab) {
+        setMapTab(targetTab);
+        fleetMapRef.current?.postMessage?.({
+          type: 'SET_TAB_FILTER',
+          tab: targetTab,
+          fit: false,
+        });
+      }
+      if (!mapRiderIdSet.has(item.rider.id)) {
+        const geo = resolveGeographyFromInput({
+          address: item.rider.location_name,
+          lat: item.rider.lat,
+          lng: item.rider.lng,
+        });
+        skipNextViewportFitRef.current = true;
+        setMapScopeKey(geo.province_code ? `province:${geo.province_code}` : 'all_thailand');
+      }
+      fleetMapRef.current?.postMessage?.({
+        type: 'UPDATE_FLEET_DATA',
+        riders: displayedMapRiders,
+        shops: displayedMapShops,
+      });
+      handleFocusRider(item.rider);
+      return;
+    }
+
+    const targetTab = mapTab === 'riders' ? 'all' : mapTab;
+    if (targetTab !== mapTab) {
+      setMapTab(targetTab);
+      fleetMapRef.current?.postMessage?.({
+        type: 'SET_TAB_FILTER',
+        tab: targetTab,
+        fit: false,
+      });
+    }
+    if (!mapShopIdSet.has(item.shop.id)) {
+      const geo = resolveGeographyFromInput({
+        address: item.shop.address,
+        lat: item.shop.lat,
+        lng: item.shop.lng,
+      });
+      skipNextViewportFitRef.current = true;
+      setMapScopeKey(geo.province_code ? `province:${geo.province_code}` : 'all_thailand');
+    }
+    fleetMapRef.current?.postMessage?.({
+      type: 'UPDATE_FLEET_DATA',
+      riders: displayedMapRiders,
+      shops: displayedMapShops,
+    });
+    handleFocusShop(item.shop);
+  };
+
+  const handleClearFleetSearch = () => {
+    setFleetPartnerSearch('');
+    setFleetSearchDropdownOpen(false);
+    setFocusTarget(null);
+    fleetMapRef.current?.postMessage?.({
+      type: 'UPDATE_FLEET_DATA',
+      riders: mapRiders,
+      shops: mapShops,
+    });
+    fleetMapRef.current?.postMessage?.({
+      type: 'SET_VIEWPORT_BOUNDS',
+      ...activeMapViewport,
+      forceFullBounds: mapScopeKey === 'all_thailand',
+    });
+  };
+
   const fleetMapRef = React.useRef<any>(null);
 
   useEffect(() => {
     if (!showMapModal) return;
     fleetMapRef.current?.postMessage?.({
       type: 'UPDATE_FLEET_DATA',
-      riders: mapRiders,
-      shops: mapShops,
+      riders: displayedMapRiders,
+      shops: displayedMapShops,
     });
-  }, [showMapModal, mapRiders, mapShops]);
+  }, [showMapModal, displayedMapRiders, displayedMapShops]);
 
   useEffect(() => {
     if (!showMapModal) return;
+    if (skipNextViewportFitRef.current) {
+      skipNextViewportFitRef.current = false;
+      return;
+    }
     fleetMapRef.current?.postMessage?.({
       type: 'SET_VIEWPORT_BOUNDS',
       ...activeMapViewport,
@@ -1350,8 +1560,8 @@ export default function AdminDashboardScreen() {
       } else if (msgData.type === 'MAP_READY') {
         fleetMapRef.current?.postMessage?.({
           type: 'UPDATE_FLEET_DATA',
-          riders: mapRiders,
-          shops: mapShops,
+          riders: displayedMapRiders,
+          shops: displayedMapShops,
         });
         fleetMapRef.current?.postMessage?.({
           type: 'SET_TAB_FILTER',
@@ -1374,7 +1584,7 @@ export default function AdminDashboardScreen() {
         }
       }
     },
-    [allScopedRiders, riders, mapRiders, mapShops, focusTarget, mapTab, activeMapViewport, mapScopeKey]
+    [allScopedRiders, riders, displayedMapRiders, displayedMapShops, focusTarget, mapTab, activeMapViewport, mapScopeKey]
   );
 
   const activeLat =
@@ -2074,6 +2284,111 @@ export default function AdminDashboardScreen() {
 
           {/* Zone / Province / Nationwide Selector & Google Live Sync Bar */}
           <View style={styles.mapScopeBar}>
+            {/* Instant Search by Shop Name or Rider/Driver Name, Phone, Plate */}
+            <View style={styles.fleetSearchRow}>
+              <Text style={styles.fleetSearchIcon}>🔍</Text>
+              <TextInput
+                style={styles.fleetSearchInput}
+                value={fleetPartnerSearch}
+                onChangeText={(txt) => {
+                  setFleetPartnerSearch(txt);
+                  setFleetSearchDropdownOpen(Boolean(txt.trim()));
+                }}
+                onFocus={() => {
+                  if (fleetPartnerSearch.trim()) setFleetSearchDropdownOpen(true);
+                }}
+                placeholder="ค้นหาชื่อร้านค้า หรือ ชื่อคนขับ / เบอร์โทร / ทะเบียน..."
+                placeholderTextColor="#64748B"
+                returnKeyType="search"
+                autoCorrect={false}
+                onSubmitEditing={() => {
+                  if (fleetSearchSuggestions.length > 0) {
+                    const top = fleetSearchSuggestions[0];
+                    handleQuickJumpToPartner(
+                      top.kind === 'rider'
+                        ? { kind: 'rider', rider: top.rider }
+                        : { kind: 'shop', shop: top.shop }
+                    );
+                  }
+                }}
+              />
+              {fleetPartnerSearch.length > 0 && (
+                <TouchableOpacity
+                  style={styles.fleetSearchClearBtn}
+                  onPress={handleClearFleetSearch}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.fleetSearchClearText}>✕</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {normalizedFleetQuery.length > 0 && (
+              <View style={styles.fleetSearchMetaWrap}>
+                <View style={styles.fleetSearchMetaRow}>
+                  <Text style={styles.fleetSearchMetaText} numberOfLines={1}>
+                    {`พบคนขับ ${displayedMapRiders.length} คน • ร้านค้า ${displayedMapShops.length} ร้าน`}
+                  </Text>
+                  {fleetSearchSuggestions.length > 0 && (
+                    <TouchableOpacity
+                      onPress={() => setFleetSearchDropdownOpen((prev) => !prev)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.fleetSearchToggleText}>
+                        {fleetSearchDropdownOpen ? 'ซ่อนรายการ ▲' : 'ดูผลลัพธ์ ▾'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {fleetSearchDropdownOpen && (
+                  <View style={styles.fleetSearchResultsCard}>
+                    {fleetSearchSuggestions.length === 0 ? (
+                      <Text style={styles.fleetSearchEmptyText}>
+                        {`ไม่พบร้านค้าหรือคนขับที่ตรงกับ "${fleetPartnerSearch.trim()}"`}
+                      </Text>
+                    ) : (
+                      fleetSearchSuggestions.map((item) => {
+                        const isRider = item.kind === 'rider';
+                        const title = isRider ? item.rider.name : item.shop.name;
+                        const sub = isRider
+                          ? `${item.rider.plate || '-'} • ${item.rider.status_text} • ${item.rider.location_name || '-'}`
+                          : `${item.shop.category || 'ร้านค้า'} • ${item.shop.is_open ? 'เปิดร้าน' : 'ปิดร้าน'} • ${item.shop.address || '-'}`;
+                        return (
+                          <TouchableOpacity
+                            key={item.key}
+                            style={styles.fleetSearchResultRow}
+                            onPress={() =>
+                              handleQuickJumpToPartner(
+                                isRider
+                                  ? { kind: 'rider', rider: item.rider }
+                                  : { kind: 'shop', shop: item.shop }
+                              )
+                            }
+                            activeOpacity={0.75}
+                          >
+                            <View style={styles.fleetSearchResultIcon}>
+                              <Text style={{ fontSize: 15 }}>{isRider ? '🛵' : '🏪'}</Text>
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={styles.fleetSearchResultTitle} numberOfLines={1}>
+                                {title}
+                              </Text>
+                              <Text style={styles.fleetSearchResultSub} numberOfLines={1}>
+                                {sub}
+                                {item.outsideScope ? ' • (นอกโซนที่เลือก)' : ''}
+                              </Text>
+                            </View>
+                            <Text style={styles.fleetSearchJumpBadge}>ชี้พิกัด ›</Text>
+                          </TouchableOpacity>
+                        );
+                      })
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
+
             <View style={styles.mapScopeQuickRow}>
               <TouchableOpacity
                 style={[
@@ -2178,7 +2493,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('riders')}
             >
               <Text style={[styles.tabText, mapTab === 'riders' && styles.tabTextActive]}>
-                🛵 ไรเดอร์ ({mapOnlineRidersCount}/{mapRiders.length})
+                🛵 ไรเดอร์ ({displayedOnlineRidersCount}/{displayedMapRiders.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -2186,7 +2501,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('shops')}
             >
               <Text style={[styles.tabText, mapTab === 'shops' && styles.tabTextActive]}>
-                🏪 ร้านค้า ({mapOpenShopsCount}/{mapShops.length})
+                🏪 ร้านค้า ({displayedOpenShopsCount}/{displayedMapShops.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -2194,7 +2509,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('all')}
             >
               <Text style={[styles.tabText, mapTab === 'all' && styles.tabTextActive]}>
-                🌐 ทั้งหมด ({mapOnlineRidersCount + mapOpenShopsCount}/{mapRiders.length + mapShops.length})
+                🌐 ทั้งหมด ({displayedOnlineRidersCount + displayedOpenShopsCount}/{displayedMapRiders.length + displayedMapShops.length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -2210,10 +2525,10 @@ export default function AdminDashboardScreen() {
             >
               <Text style={[styles.viewModeText, mapViewMode === 'multi' && styles.viewModeTextActive]}>
                 {mapTab === 'riders'
-                  ? `🛵 Google สดไรเดอร์ (${mapOnlineRidersCount}/${mapRiders.length})`
+                  ? `🛵 Google สดไรเดอร์ (${displayedOnlineRidersCount}/${displayedMapRiders.length})`
                   : mapTab === 'shops'
-                  ? `🏪 Google สดร้านค้า (${mapOpenShopsCount}/${mapShops.length})`
-                  : `🌐 Google สดรวม (${mapOnlineRidersCount + mapOpenShopsCount}/${mapRiders.length + mapShops.length})`}
+                  ? `🏪 Google สดร้านค้า (${displayedOpenShopsCount}/${displayedMapShops.length})`
+                  : `🌐 Google สดรวม (${displayedOnlineRidersCount + displayedOpenShopsCount}/${displayedMapRiders.length + displayedMapShops.length})`}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -2226,11 +2541,17 @@ export default function AdminDashboardScreen() {
             </TouchableOpacity>
           </View>
 
-          <ScrollView ref={modalScrollRef} style={styles.modalBody} contentContainerStyle={{ paddingBottom: 60 }}>
+          <ScrollView
+            ref={modalScrollRef}
+            style={styles.modalBody}
+            scrollEnabled={!fleetMapTouchActive}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: 60 }}
+          >
             {/* Live Interactive Map Box */}
             <View style={styles.mapFrameCard}>
-              <View style={styles.mapFrameHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
+              <View style={[styles.mapFrameHeader, { flexWrap: 'wrap', gap: 8 }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 160 }}>
                   <Text style={styles.mapPinIcon}>{focusTarget ? '🎯' : mapViewMode === 'multi' ? '🌐' : '📍'}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.mapTargetTitle} numberOfLines={1}>
@@ -2239,22 +2560,41 @@ export default function AdminDashboardScreen() {
                         : mapViewMode === 'multi'
                         ? `${activeMapViewport.label} • ${
                             mapTab === 'riders'
-                              ? `ไรเดอร์ ${mapOnlineRidersCount}/${mapRiders.length}`
+                              ? `ไรเดอร์ ${displayedOnlineRidersCount}/${displayedMapRiders.length}`
                               : mapTab === 'shops'
-                              ? `ร้านค้า ${mapOpenShopsCount}/${mapShops.length}`
-                              : `รวม ${mapOnlineRidersCount + mapOpenShopsCount}/${mapRiders.length + mapShops.length}`
+                              ? `ร้านค้า ${displayedOpenShopsCount}/${displayedMapShops.length}`
+                              : `รวม ${displayedOnlineRidersCount + displayedOpenShopsCount}/${displayedMapRiders.length + displayedMapShops.length}`
                           }`
                         : activeTitle}
                     </Text>
                     <Text style={styles.mapCoordsText} numberOfLines={1}>
                       {focusTarget
                         ? `พิกัด GPS: ${activeLat.toFixed(5)}, ${activeLng.toFixed(5)} (ซูมระดับ 16)`
-                        : `ขอบเขตแผนที่ Google Maps (ซูม ${activeMapViewport.zoom}) • แตะหมุดเพื่อดูรายละเอียดสด`}
+                        : `ลาก 1 นิ้วเลื่อนซ้าย-ขวาได้ • ซูม ${activeMapViewport.zoom} • แตะหมุดดูรายละเอียด`}
                     </Text>
                   </View>
                 </View>
 
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {mapViewMode === 'multi' && (
+                    <TouchableOpacity
+                      style={[
+                        styles.fleetExpandMapBtn,
+                        fleetMapExpanded && styles.fleetExpandMapBtnActive,
+                      ]}
+                      onPress={handleToggleFleetMapExpanded}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.fleetExpandMapText,
+                          fleetMapExpanded && styles.fleetExpandMapTextActive,
+                        ]}
+                      >
+                        {fleetMapExpanded ? '🗕 ย่อแมพ' : '⛶ ขยายแมพ'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                   {focusTarget && (
                     <TouchableOpacity
                       style={styles.resetFocusBtn}
@@ -2289,22 +2629,40 @@ export default function AdminDashboardScreen() {
                 </View>
               </View>
 
-              {/* Embedded Web Map or Native WebView */}
-              {mapViewMode === 'multi' ? (
-                <DumriMapWebView
-                  ref={fleetMapRef}
-                  title="All Fleet Markers Map"
-                  html={multiMarkerHtml}
-                  onMessage={handleFleetMapMessage}
-                  style={{ width: '100%', height: 360, borderRadius: 12, overflow: 'hidden' }}
-                />
-              ) : (
-                <DumriMapWebView
-                  title="Google Maps Fleet View"
-                  uri={`https://maps.google.com/maps?q=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&ll=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&z=${focusTarget ? 16 : activeMapViewport.zoom}&hl=th&gl=TH&t=h&output=embed`}
-                  style={{ width: '100%', height: 360, borderRadius: 12, overflow: 'hidden' }}
-                />
-              )}
+              {/* Embedded Web Map or Native WebView (locks parent ScrollView while dragging) */}
+              <View
+                style={{
+                  width: '100%',
+                  height: fleetMapExpanded ? 520 : 360,
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                }}
+                onTouchStart={() => setFleetMapTouchActive(true)}
+                onTouchEnd={() => setFleetMapTouchActive(false)}
+                onTouchCancel={() => setFleetMapTouchActive(false)}
+              >
+                {mapViewMode === 'multi' ? (
+                  <DumriMapWebView
+                    ref={fleetMapRef}
+                    title="All Fleet Markers Map"
+                    html={multiMarkerHtml}
+                    onMessage={handleFleetMapMessage}
+                    onTouchStart={() => setFleetMapTouchActive(true)}
+                    onTouchEnd={() => setFleetMapTouchActive(false)}
+                    onTouchCancel={() => setFleetMapTouchActive(false)}
+                    style={{ width: '100%', height: '100%' }}
+                  />
+                ) : (
+                  <DumriMapWebView
+                    title="Google Maps Fleet View"
+                    uri={`https://maps.google.com/maps?q=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&ll=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&z=${focusTarget ? 16 : activeMapViewport.zoom}&hl=th&gl=TH&t=h&output=embed`}
+                    onTouchStart={() => setFleetMapTouchActive(true)}
+                    onTouchEnd={() => setFleetMapTouchActive(false)}
+                    onTouchCancel={() => setFleetMapTouchActive(false)}
+                    style={{ width: '100%', height: '100%' }}
+                  />
+                )}
+              </View>
             </View>
 
             {/* List Section: Riders */}
@@ -2312,23 +2670,29 @@ export default function AdminDashboardScreen() {
               <View style={styles.fleetListSection}>
                 <View style={styles.listSectionHeader}>
                   <Text style={styles.listSectionTitle}>
-                    🛵 ไรเดอร์ในพื้นที่ {activeMapViewport.label} ({mapOnlineRidersCount}/{mapRiders.length} ออนไลน์)
+                    {normalizedFleetQuery
+                      ? `🛵 ไรเดอร์ที่ตรงคำค้น "${fleetPartnerSearch.trim()}" (${displayedOnlineRidersCount}/${displayedMapRiders.length} ออนไลน์)`
+                      : `🛵 ไรเดอร์ในพื้นที่ ${activeMapViewport.label} (${displayedOnlineRidersCount}/${displayedMapRiders.length} ออนไลน์)`}
                   </Text>
                   <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดสด หรือกดส่งข้อความ</Text>
                 </View>
 
-                {mapRiders.length === 0 && (
+                {displayedMapRiders.length === 0 && (
                   <View style={styles.mapEmptyStateCard}>
                     <Text style={styles.mapEmptyStateTitle}>
-                      ยังไม่มีไรเดอร์ในพื้นที่ {activeMapViewport.label}
+                      {normalizedFleetQuery
+                        ? `ไม่พบไรเดอร์ที่ตรงกับ "${fleetPartnerSearch.trim()}"`
+                        : `ยังไม่มีไรเดอร์ในพื้นที่ ${activeMapViewport.label}`}
                     </Text>
                     <Text style={styles.mapEmptyStateSub}>
-                      แผนที่ Google Maps ด้านบนแสดงขอบเขตพื้นที่ปัจจุบันของโซนนี้แล้ว กดเลือก &quot;ทั้งประเทศ&quot; เพื่อดูไรเดอร์ทั้งหมด
+                      {normalizedFleetQuery
+                        ? 'ลองค้นด้วยชื่อเล่น เบอร์โทร ทะเบียนรถ หรือกดปุ่ม ✕ เพื่อล้างคำค้น'
+                        : 'แผนที่ Google Maps ด้านบนแสดงขอบเขตพื้นที่ปัจจุบันของโซนนี้แล้ว กดเลือก "ทั้งประเทศ" เพื่อดูไรเดอร์ทั้งหมด'}
                     </Text>
                   </View>
                 )}
 
-                {mapRiders.map((r) => {
+                {displayedMapRiders.map((r) => {
                   const isSelected = selectedRider?.id === r.id;
                   const isOffline = r.status === 'offline';
                   const isFocused = focusTarget?.type === 'rider' && focusTarget.id === r.id;
@@ -2451,23 +2815,29 @@ export default function AdminDashboardScreen() {
               <View style={styles.fleetListSection}>
                 <View style={styles.listSectionHeader}>
                   <Text style={styles.listSectionTitle}>
-                    🏪 ร้านค้าพาร์ทเนอร์ในพื้นที่ {activeMapViewport.label} ({mapOpenShopsCount}/{mapShops.length} เปิดร้าน)
+                    {normalizedFleetQuery
+                      ? `🏪 ร้านค้าที่ตรงคำค้น "${fleetPartnerSearch.trim()}" (${displayedOpenShopsCount}/${displayedMapShops.length} เปิดร้าน)`
+                      : `🏪 ร้านค้าพาร์ทเนอร์ในพื้นที่ ${activeMapViewport.label} (${displayedOpenShopsCount}/${displayedMapShops.length} เปิดร้าน)`}
                   </Text>
                   <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดร้านบนแผนที่</Text>
                 </View>
 
-                {mapShops.length === 0 && (
+                {displayedMapShops.length === 0 && (
                   <View style={styles.mapEmptyStateCard}>
                     <Text style={styles.mapEmptyStateTitle}>
-                      ยังไม่มีร้านค้าพาร์ทเนอร์ในพื้นที่ {activeMapViewport.label}
+                      {normalizedFleetQuery
+                        ? `ไม่พบร้านค้าที่ตรงกับ "${fleetPartnerSearch.trim()}"`
+                        : `ยังไม่มีร้านค้าพาร์ทเนอร์ในพื้นที่ ${activeMapViewport.label}`}
                     </Text>
                     <Text style={styles.mapEmptyStateSub}>
-                      แผนที่ Google Maps ด้านบนแสดงขอบเขตพื้นที่ปัจจุบันของโซนนี้แล้ว กดเลือก &quot;ทั้งประเทศ&quot; เพื่อดูร้านค้าทั้งหมด
+                      {normalizedFleetQuery
+                        ? 'ลองค้นด้วยชื่อร้าน หมวดหมู่ เบอร์โทร ที่อยู่ หรือกดปุ่ม ✕ เพื่อล้างคำค้น'
+                        : 'แผนที่ Google Maps ด้านบนแสดงขอบเขตพื้นที่ปัจจุบันของโซนนี้แล้ว กดเลือก "ทั้งประเทศ" เพื่อดูร้านค้าทั้งหมด'}
                     </Text>
                   </View>
                 )}
 
-                {mapShops.map((s) => {
+                {displayedMapShops.map((s) => {
                   const isSelected = selectedShop?.id === s.id;
                   const isFocused = focusTarget?.type === 'shop' && focusTarget.id === s.id;
                   const isClosed = !s.is_open;
@@ -5101,6 +5471,140 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+  },
+  fleetSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 38,
+    marginBottom: 6,
+    gap: 6,
+  },
+  fleetSearchIcon: {
+    fontSize: 13,
+  },
+  fleetSearchInput: {
+    flex: 1,
+    fontSize: 12.5,
+    color: '#0F172A',
+    paddingVertical: 0,
+    ...makeFontStyle('600', 'thai'),
+  },
+  fleetSearchClearBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fleetSearchClearText: {
+    fontSize: 11,
+    color: '#334155',
+    ...makeFontStyle('800', 'thai'),
+  },
+  fleetSearchMetaWrap: {
+    marginBottom: 6,
+  },
+  fleetSearchMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    marginBottom: 4,
+    gap: 8,
+  },
+  fleetSearchMetaText: {
+    flex: 1,
+    fontSize: 11,
+    color: '#047857',
+    ...makeFontStyle('700', 'thai'),
+  },
+  fleetSearchToggleText: {
+    fontSize: 11,
+    color: '#0369A1',
+    ...makeFontStyle('800', 'thai'),
+  },
+  fleetSearchResultsCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  fleetSearchEmptyText: {
+    fontSize: 11.5,
+    color: '#64748B',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    textAlign: 'center',
+    ...makeFontStyle('600', 'thai'),
+  },
+  fleetSearchResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    gap: 8,
+  },
+  fleetSearchResultIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fleetSearchResultTitle: {
+    fontSize: 12.5,
+    color: '#0F172A',
+    ...makeFontStyle('800', 'thai'),
+  },
+  fleetSearchResultSub: {
+    fontSize: 10.5,
+    color: '#64748B',
+    marginTop: 1,
+    ...makeFontStyle('500', 'thai'),
+  },
+  fleetSearchJumpBadge: {
+    fontSize: 11,
+    color: '#B45309',
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    overflow: 'hidden',
+    ...makeFontStyle('800', 'thai'),
+  },
+  fleetExpandMapBtn: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  fleetExpandMapBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  fleetExpandMapText: {
+    fontSize: 11.5,
+    color: '#334155',
+    ...makeFontStyle('800', 'thai'),
+  },
+  fleetExpandMapTextActive: {
+    color: '#FACC15',
   },
   mapScopeQuickRow: {
     flexDirection: 'row',
