@@ -69,6 +69,25 @@ export interface PlatformFinancialSettings {
   laundry_platform_fee?: number;
   laundry_overweight_per_kg?: number;
 
+  /** ค่าส่งอาหาร 7 ช่วงไหลลื่น (Plan A — ซิงก์ลง public.pricing_tiers อัตโนมัติ) */
+  food_base_fare?: number;
+  food_tier2_per_km?: number;
+  food_tier3_per_km?: number;
+  food_tier4_per_km?: number;
+  food_tier5_per_km?: number;
+  food_tier6_per_km?: number;
+  food_tier7_per_km?: number;
+
+  /** ค่าแวะร้านพ่วง 2–5 ร้าน (Multi-shop bundle hop fee) */
+  bundle_hop_base_fee?: number;
+  bundle_hop_per_km_rate?: number;
+
+  /** ค่าส่งพัสดุ (Express Parcel) — มอไซค์อิงเรตอาหาร 7 ช่วง + น้ำหนัก, รถยนต์แยกเรตได้ */
+  parcel_free_weight_kg?: number;
+  parcel_overweight_per_kg?: number;
+  parcel_car_base_fare?: number;
+  parcel_car_km_rate?: number;
+
   /** บันทึกเวลาที่อัปเดตล่าสุด */
   updated_at: string;
   /** ผู้ที่อัปเดตล่าสุด */
@@ -105,6 +124,19 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformFinancialSettings = {
   laundry_wash_dry_fold_fee: 35,
   laundry_platform_fee: 2,
   laundry_overweight_per_kg: 5,
+  food_base_fare: 15,
+  food_tier2_per_km: 10,
+  food_tier3_per_km: 5,
+  food_tier4_per_km: 2,
+  food_tier5_per_km: 5,
+  food_tier6_per_km: 7,
+  food_tier7_per_km: 10,
+  bundle_hop_base_fee: 5,
+  bundle_hop_per_km_rate: 5,
+  parcel_free_weight_kg: 20,
+  parcel_overweight_per_kg: 5,
+  parcel_car_base_fare: 35,
+  parcel_car_km_rate: 10,
   updated_at: new Date().toISOString(),
   updated_by: 'Super Admin',
 };
@@ -417,6 +449,19 @@ export class PlatformSettingsService {
       laundry_wash_dry_fold_fee: sanitizeNumber(patch.laundry_wash_dry_fold_fee ?? current.laundry_wash_dry_fold_fee, 35, 0, 1000),
       laundry_platform_fee: sanitizeNumber(patch.laundry_platform_fee ?? current.laundry_platform_fee, 2, 0, 500),
       laundry_overweight_per_kg: sanitizeNumber(patch.laundry_overweight_per_kg ?? current.laundry_overweight_per_kg, 5, 0, 500),
+      food_base_fare: Math.round(sanitizeNumber(patch.food_base_fare ?? current.food_base_fare, 15, 0, 1000)),
+      food_tier2_per_km: sanitizeNumber(patch.food_tier2_per_km ?? current.food_tier2_per_km, 10, 0, 500),
+      food_tier3_per_km: sanitizeNumber(patch.food_tier3_per_km ?? current.food_tier3_per_km, 5, 0, 500),
+      food_tier4_per_km: sanitizeNumber(patch.food_tier4_per_km ?? current.food_tier4_per_km, 2, 0, 500),
+      food_tier5_per_km: sanitizeNumber(patch.food_tier5_per_km ?? current.food_tier5_per_km, 5, 0, 500),
+      food_tier6_per_km: sanitizeNumber(patch.food_tier6_per_km ?? current.food_tier6_per_km, 7, 0, 500),
+      food_tier7_per_km: sanitizeNumber(patch.food_tier7_per_km ?? current.food_tier7_per_km, 10, 0, 500),
+      bundle_hop_base_fee: Math.round(sanitizeNumber(patch.bundle_hop_base_fee ?? current.bundle_hop_base_fee, 5, 0, 1000)),
+      bundle_hop_per_km_rate: Math.round(sanitizeNumber(patch.bundle_hop_per_km_rate ?? current.bundle_hop_per_km_rate, 5, 0, 500)),
+      parcel_free_weight_kg: sanitizeNumber(patch.parcel_free_weight_kg ?? current.parcel_free_weight_kg, 20, 0, 200),
+      parcel_overweight_per_kg: Math.round(sanitizeNumber(patch.parcel_overweight_per_kg ?? current.parcel_overweight_per_kg, 5, 0, 500)),
+      parcel_car_base_fare: Math.round(sanitizeNumber(patch.parcel_car_base_fare ?? current.parcel_car_base_fare, 35, 0, 10000)),
+      parcel_car_km_rate: Math.round(sanitizeNumber(patch.parcel_car_km_rate ?? current.parcel_car_km_rate, 10, 0, 1000)),
       updated_at: new Date().toISOString(),
       updated_by: admin.full_name || 'Super Admin',
     };

@@ -25,7 +25,7 @@ import { useLanguage } from '../src/context/LanguageContext';
 import { useUserLocation, getFreshDeviceGps } from '../src/utils/userLocation';
 import {
   calculateRideFare,
-  getRideVehicleOptions,
+  getServiceVehicleOptions,
 } from '../src/utils/ridePricing';
 import { PlatformSettingsService } from '../src/services/platformSettingsService';
 import { PlatformSecurityGuard } from '../src/services/platformSecurityGuard';
@@ -437,16 +437,47 @@ export default function CustomerRideScreen() {
       .slice(0, Math.max(0, 5 - Math.min(3, recentServicePlaces.length)));
   }, [partnerShops, pickupCoords.lat, pickupCoords.lng, recentServicePlaces]);
 
-  const vehicleOptions = useMemo(() => getRideVehicleOptions(), [settingsVersion]);
+  const liveParcelCfg = useMemo(() => {
+    const s = PlatformSettingsService.getSettingsSync();
+    return {
+      freeWeightKg: Number.isFinite(Number(s.parcel_free_weight_kg))
+        ? Math.max(0, Math.min(200, Number(s.parcel_free_weight_kg)))
+        : 20,
+      overweightPerKg: Number.isFinite(Number(s.parcel_overweight_per_kg))
+        ? Math.max(0, Math.round(Number(s.parcel_overweight_per_kg)))
+        : 5,
+    };
+  }, [settingsVersion]);
+  const parcelWeightSurchargePreview =
+    parcelWeightKg > liveParcelCfg.freeWeightKg
+      ? Math.ceil(parcelWeightKg - liveParcelCfg.freeWeightKg) * liveParcelCfg.overweightPerKg
+      : 0;
+
+  const vehicleOptions = useMemo(
+    () => getServiceVehicleOptions(isParcel ? 'parcel' : 'ride'),
+    [settingsVersion, isParcel]
+  );
   const bikeOption = vehicleOptions.find((v) => v.id === 'bike') || vehicleOptions[0];
   const carOption = vehicleOptions.find((v) => v.id === 'car') || vehicleOptions[1];
 
   const bikeFare = useMemo(
-    () => calculateRideFare(effectiveDistanceKm, 'bike', isParcel ? parcelWeightKg : 0),
+    () =>
+      calculateRideFare(
+        effectiveDistanceKm,
+        'bike',
+        isParcel ? parcelWeightKg : 0,
+        isParcel ? 'parcel' : 'ride'
+      ),
     [effectiveDistanceKm, settingsVersion, isParcel, parcelWeightKg]
   );
   const carFare = useMemo(
-    () => calculateRideFare(effectiveDistanceKm, 'car', isParcel ? parcelWeightKg : 0),
+    () =>
+      calculateRideFare(
+        effectiveDistanceKm,
+        'car',
+        isParcel ? parcelWeightKg : 0,
+        isParcel ? 'parcel' : 'ride'
+      ),
     [effectiveDistanceKm, settingsVersion, isParcel, parcelWeightKg]
   );
 
@@ -2404,18 +2435,21 @@ export default function CustomerRideScreen() {
                       <View
                         style={[
                           styles.parcelWeightBadge,
-                          parcelWeightKg > 20 && { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' },
+                          parcelWeightSurchargePreview > 0 && { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' },
                         ]}
                       >
                         <Text
                           style={[
                             styles.parcelWeightBadgeText,
-                            parcelWeightKg > 20 && { color: '#DC2626' },
+                            parcelWeightSurchargePreview > 0 && { color: '#DC2626' },
                           ]}
                         >
-                          {parcelWeightKg > 20
-                            ? tr(`เกิน 20 กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`, `Over 20 kg (+฿${Math.ceil(parcelWeightKg - 20) * 5})`)
-                            : tr('ฟรี ≤20 กก.', 'Free ≤20 kg')}
+                          {parcelWeightSurchargePreview > 0
+                            ? tr(
+                                `เกิน ${liveParcelCfg.freeWeightKg} กก. (+${parcelWeightSurchargePreview}฿)`,
+                                `Over ${liveParcelCfg.freeWeightKg} kg (+฿${parcelWeightSurchargePreview})`
+                              )
+                            : tr(`ฟรี ≤${liveParcelCfg.freeWeightKg} กก.`, `Free ≤${liveParcelCfg.freeWeightKg} kg`)}
                         </Text>
                       </View>
                     </View>
@@ -2427,14 +2461,20 @@ export default function CustomerRideScreen() {
                           title={tr('เลือกน้ำหนักพัสดุ', 'Select Parcel Weight')}
                           placeholder={`${parcelWeightKg} ${tr('กก.', 'kg')}`}
                           value={parcelWeightKg}
-                          options={[5, 10, 15, 20, 25, 30].map((w) => ({
-                            value: w,
-                            label: `${w} ${tr('กก.', 'kg')}${
-                              w > 20
-                                ? ` (${tr(`+${(w - 20) * 5}฿ แนะนำรถยนต์`, `+฿${(w - 20) * 5} Car`)})`
-                                : ` (${tr('ฟรีค่าน้ำหนัก', 'Free')})`
-                            }`,
-                          }))}
+                          options={[5, 10, 15, 20, 25, 30].map((w) => {
+                            const extra =
+                              w > liveParcelCfg.freeWeightKg
+                                ? Math.ceil(w - liveParcelCfg.freeWeightKg) * liveParcelCfg.overweightPerKg
+                                : 0;
+                            return {
+                              value: w,
+                              label: `${w} ${tr('กก.', 'kg')}${
+                                extra > 0
+                                  ? ` (${tr(`+${extra}฿${w > 20 ? ' แนะนำรถยนต์' : ''}`, `+฿${extra}${w > 20 ? ' Car' : ''}`)})`
+                                  : ` (${tr('ฟรีค่าน้ำหนัก', 'Free')})`
+                              }`,
+                            };
+                          })}
                           onSelect={(val) => {
                             const w = Number(val) || 0;
                             setParcelWeightKg(w);
@@ -2480,13 +2520,18 @@ export default function CustomerRideScreen() {
                   </View>
                 )}
 
-                {isParcel && parcelWeightKg > 20 && (
+                {isParcel && (parcelWeightKg > 20 || parcelWeightSurchargePreview > 0) && (
                   <View style={styles.recommendCarBanner}>
                     <Text style={styles.recommendCarText}>
-                      {tr(
-                        `พัสดุหนัก ${parcelWeightKg} กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿) แนะนำใช้รถยนต์เพื่อความปลอดภัย`,
-                        `${parcelWeightKg} kg (+฿${Math.ceil(parcelWeightKg - 20) * 5}) — Car delivery recommended`
-                      )}
+                      {parcelWeightKg > 20
+                        ? tr(
+                            `พัสดุหนัก ${parcelWeightKg} กก.${parcelWeightSurchargePreview > 0 ? ` (+${parcelWeightSurchargePreview}฿)` : ''} — ใช้รถยนต์ส่งของเพื่อความปลอดภัย`,
+                            `${parcelWeightKg} kg${parcelWeightSurchargePreview > 0 ? ` (+฿${parcelWeightSurchargePreview})` : ''} — Car Express required for safety`
+                          )
+                        : tr(
+                            `พัสดุหนัก ${parcelWeightKg} กก. เกินเกณฑ์ฟรี ${liveParcelCfg.freeWeightKg} กก. (+${parcelWeightSurchargePreview}฿)`,
+                            `${parcelWeightKg} kg exceeds ${liveParcelCfg.freeWeightKg} kg free limit (+฿${parcelWeightSurchargePreview})`
+                          )}
                     </Text>
                   </View>
                 )}
@@ -2496,8 +2541,22 @@ export default function CustomerRideScreen() {
                   style={[
                     styles.grabVehicleCard,
                     selectedVehicle === 'bike' && styles.grabVehicleCardSelected,
+                    isParcel && parcelWeightKg > 20 && { opacity: 0.48 },
                   ]}
-                  onPress={() => setSelectedVehicle('bike')}
+                  onPress={() => {
+                    if (isParcel && parcelWeightKg > 20) {
+                      showAlert(
+                        tr('พัสดุหนักเกิน 20 กก.', 'Parcel Exceeds 20 kg'),
+                        tr(
+                          'เพื่อความปลอดภัย พัสดุน้ำหนักเกิน 20 กก. ระบบกำหนดให้ใช้รถยนต์ส่งของครับ',
+                          'For safety, parcels heavier than 20 kg require Car Express delivery.'
+                        )
+                      );
+                      setSelectedVehicle('car');
+                      return;
+                    }
+                    setSelectedVehicle('bike');
+                  }}
                   activeOpacity={0.9}
                 >
                   <View style={styles.vehicleIllustrationWrap}>
@@ -2595,7 +2654,10 @@ export default function CustomerRideScreen() {
                     </Text>
                     {isParcel && Number(fare.weightFare || 0) > 0 && (
                       <Text style={styles.fareDetailLine}>
-                        {tr(`• ค่าน้ำหนักเกิน 20 กก. +฿${Number(fare.weightFare || 0)}`, `• Over-20 kg fee +฿${Number(fare.weightFare || 0)}`)}
+                        {tr(
+                          `• ค่าน้ำหนักเกิน ${liveParcelCfg.freeWeightKg} กก. +฿${Number(fare.weightFare || 0)}`,
+                          `• Over-${liveParcelCfg.freeWeightKg} kg fee +฿${Number(fare.weightFare || 0)}`
+                        )}
                       </Text>
                     )}
                     <Text style={styles.fareDetailLine}>

@@ -8,20 +8,28 @@ import {
   TextInput,
   StyleSheet,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import {
   PlatformSettingsService,
-  DEFAULT_PLATFORM_SETTINGS,
   type PlatformFinancialSettings,
 } from '../services/platformSettingsService';
+import {
+  computeFoodTierFeeWithConfig,
+  resolveFoodTierBoundaries,
+} from '../utils/pricing';
 import { showAlert } from '../utils/alert';
 import { makeFontStyle } from '../theme/typography';
 import type { AdminAccountRecord } from '../types/database.types';
+
+export type FeeSettingsModalTab = 'all' | 'delivery' | 'gp';
 
 interface SuperAdminFeeSettingsModalProps {
   visible: boolean;
   onClose: () => void;
   adminAccess: AdminAccountRecord | null | undefined;
+  initialTab?: FeeSettingsModalTab;
   onSaved?: (settings: PlatformFinancialSettings) => void;
 }
 
@@ -29,12 +37,14 @@ export function SuperAdminFeeSettingsModal({
   visible,
   onClose,
   adminAccess,
+  initialTab = 'all',
   onSaved,
 }: SuperAdminFeeSettingsModalProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState<FeeSettingsModalTab>(initialTab);
 
-  // Form State
+  // Form State — GP & Platform Fees
   const [gpPercent, setGpPercent] = useState('5');
   const [gpTier1MaxOrders, setGpTier1MaxOrders] = useState('500');
   const [gpTier1Percent, setGpTier1Percent] = useState('5');
@@ -46,8 +56,8 @@ export function SuperAdminFeeSettingsModal({
   const [customerFeeAmount, setCustomerFeeAmount] = useState('2');
 
   const [merchantFeeEnabled, setMerchantFeeEnabled] = useState(true);
-  const [merchantFeeType, setMerchantFeeType] = useState<'tiered' | 'flat' | 'none'>('tiered');
-  const [merchantFlatFee, setMerchantFlatFee] = useState('5');
+  const [merchantFeeType, setMerchantFeeType] = useState<'tiered' | 'flat' | 'none'>('flat');
+  const [merchantFlatFee, setMerchantFlatFee] = useState('2');
 
   const [tier1Max, setTier1Max] = useState('200');
   const [tier1Fee, setTier1Fee] = useState('2');
@@ -57,26 +67,49 @@ export function SuperAdminFeeSettingsModal({
 
   const [tier3Fee, setTier3Fee] = useState('7');
 
-  // Ride Fares (มอเตอร์ไซค์ & รถยนต์แยกกัน)
+  // Food Delivery 7-Tier Continuous Rates & Multi-Shop Hop Fees
+  const [foodBaseFare, setFoodBaseFare] = useState('15');
+  const [foodTier2Rate, setFoodTier2Rate] = useState('10');
+  const [foodTier3Rate, setFoodTier3Rate] = useState('5');
+  const [foodTier4Rate, setFoodTier4Rate] = useState('2');
+  const [foodTier5Rate, setFoodTier5Rate] = useState('5');
+  const [foodTier6Rate, setFoodTier6Rate] = useState('7');
+  const [foodTier7Rate, setFoodTier7Rate] = useState('10');
+  const [bundleHopBaseFee, setBundleHopBaseFee] = useState('5');
+  const [bundleHopPerKmRate, setBundleHopPerKmRate] = useState('5');
+
+  // Express Parcel Rates (Bike uses Food 7-tier + weight; Car has dedicated rate + weight)
+  const [parcelFreeWeightKg, setParcelFreeWeightKg] = useState('20');
+  const [parcelOverweightPerKg, setParcelOverweightPerKg] = useState('5');
+  const [parcelCarBaseFare, setParcelCarBaseFare] = useState('35');
+  const [parcelCarKmRate, setParcelCarKmRate] = useState('10');
+
+  // Ride & Mart Fares (มอเตอร์ไซค์ & รถยนต์แยกกัน)
   const [rideBikeBaseFare, setRideBikeBaseFare] = useState('20');
   const [rideBikeKmRate, setRideBikeKmRate] = useState('5');
   const [rideCarBaseFare, setRideCarBaseFare] = useState('35');
   const [rideCarKmRate, setRideCarKmRate] = useState('10');
   const [ridePlatformFee, setRidePlatformFee] = useState('2');
 
-  // Laundry Service Settings (ซัก-อบผ้า)
-  const [laundryWashDryFee, setLaundryWashDryFee] = useState('20');
-  const [laundryWashDryFoldFee, setLaundryWashDryFoldFee] = useState('30');
+  // Laundry Service Settings (ซัก-อบผ้า — default 25/35฿)
+  const [laundryWashDryFee, setLaundryWashDryFee] = useState('25');
+  const [laundryWashDryFoldFee, setLaundryWashDryFoldFee] = useState('35');
   const [laundryPlatformFee, setLaundryPlatformFee] = useState('2');
   const [laundryOverweightPerKg, setLaundryOverweightPerKg] = useState('5');
+
+  // Live Fare Simulator Inputs
+  const [simKm, setSimKm] = useState('3.2');
+  const [simKg, setSimKg] = useState('10');
+  const [simShopHopKm, setSimShopHopKm] = useState('0.8');
 
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
 
   useEffect(() => {
     if (visible) {
+      setActiveTab(initialTab || 'all');
       loadSettings();
     }
-  }, [visible]);
+  }, [visible, initialTab]);
 
   const loadSettings = async () => {
     try {
@@ -103,14 +136,29 @@ export function SuperAdminFeeSettingsModal({
 
       setTier3Fee(String(s.merchant_tier_3_fee));
 
+      setFoodBaseFare(String(s.food_base_fare ?? 15));
+      setFoodTier2Rate(String(s.food_tier2_per_km ?? 10));
+      setFoodTier3Rate(String(s.food_tier3_per_km ?? 5));
+      setFoodTier4Rate(String(s.food_tier4_per_km ?? 2));
+      setFoodTier5Rate(String(s.food_tier5_per_km ?? 5));
+      setFoodTier6Rate(String(s.food_tier6_per_km ?? 7));
+      setFoodTier7Rate(String(s.food_tier7_per_km ?? 10));
+      setBundleHopBaseFee(String(s.bundle_hop_base_fee ?? 5));
+      setBundleHopPerKmRate(String(s.bundle_hop_per_km_rate ?? 5));
+
+      setParcelFreeWeightKg(String(s.parcel_free_weight_kg ?? 20));
+      setParcelOverweightPerKg(String(s.parcel_overweight_per_kg ?? 5));
+      setParcelCarBaseFare(String(s.parcel_car_base_fare ?? s.ride_car_base_fare ?? 35));
+      setParcelCarKmRate(String(s.parcel_car_km_rate ?? s.ride_car_km_rate ?? 10));
+
       setRideBikeBaseFare(String(s.ride_bike_base_fare ?? 20));
       setRideBikeKmRate(String(s.ride_bike_km_rate ?? 5));
       setRideCarBaseFare(String(s.ride_car_base_fare ?? 35));
       setRideCarKmRate(String(s.ride_car_km_rate ?? 10));
       setRidePlatformFee(String(s.ride_platform_fee ?? 2));
 
-      setLaundryWashDryFee(String(s.laundry_wash_dry_fee ?? 20));
-      setLaundryWashDryFoldFee(String(s.laundry_wash_dry_fold_fee ?? 30));
+      setLaundryWashDryFee(String(s.laundry_wash_dry_fee ?? 25));
+      setLaundryWashDryFoldFee(String(s.laundry_wash_dry_fold_fee ?? 35));
       setLaundryPlatformFee(String(s.laundry_platform_fee ?? 2));
       setLaundryOverweightPerKg(String(s.laundry_overweight_per_kg ?? 5));
     } catch (err: any) {
@@ -168,14 +216,54 @@ export function SuperAdminFeeSettingsModal({
       }
     }
 
+    const fBase = parseFloat(foodBaseFare);
+    const fR2 = parseFloat(foodTier2Rate);
+    const fR3 = parseFloat(foodTier3Rate);
+    const fR4 = parseFloat(foodTier4Rate);
+    const fR5 = parseFloat(foodTier5Rate);
+    const fR6 = parseFloat(foodTier6Rate);
+    const fR7 = parseFloat(foodTier7Rate);
+    const hBase = parseFloat(bundleHopBaseFee);
+    const hRate = parseFloat(bundleHopPerKmRate);
+
+    if (
+      [fBase, fR2, fR3, fR4, fR5, fR6, fR7, hBase, hRate].some(
+        (n) => isNaN(n) || n < 0
+      )
+    ) {
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุตัวเลขค่าส่งอาหาร 7 ช่วงและค่าแวะร้านพ่วง (>= 0) ให้ครบทุกช่อง');
+      return;
+    }
+
+    const pFreeKg = parseFloat(parcelFreeWeightKg);
+    const pKgRate = parseFloat(parcelOverweightPerKg);
+    const pCarBase = parseFloat(parcelCarBaseFare);
+    const pCarRate = parseFloat(parcelCarKmRate);
+
+    if (
+      isNaN(pFreeKg) || pFreeKg < 0 || pFreeKg > 200 ||
+      isNaN(pKgRate) || pKgRate < 0 ||
+      isNaN(pCarBase) || pCarBase < 0 ||
+      isNaN(pCarRate) || pCarRate < 0
+    ) {
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุตัวเลขค่าส่งพัสดุและเกณฑ์น้ำหนัก (0–200 กก.) ให้ครบทุกช่อง');
+      return;
+    }
+
     const bBase = parseFloat(rideBikeBaseFare);
     const bRate = parseFloat(rideBikeKmRate);
     const cBase = parseFloat(rideCarBaseFare);
     const cRate = parseFloat(rideCarKmRate);
     const rFee = parseFloat(ridePlatformFee);
 
-    if (isNaN(bBase) || isNaN(bRate) || isNaN(cBase) || isNaN(cRate) || isNaN(rFee)) {
-      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุตัวเลขสำหรับค่าโดยสารรถยนต์และมอเตอร์ไซค์ให้ครบทุกช่อง');
+    if (
+      isNaN(bBase) || bBase < 0 ||
+      isNaN(bRate) || bRate < 0 ||
+      isNaN(cBase) || cBase < 0 ||
+      isNaN(cRate) || cRate < 0 ||
+      isNaN(rFee) || rFee < 0
+    ) {
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุตัวเลขสำหรับค่าโดยสารรถยนต์และมอเตอร์ไซค์ (>= 0) ให้ครบทุกช่อง');
       return;
     }
 
@@ -214,6 +302,19 @@ export function SuperAdminFeeSettingsModal({
         merchant_tier_2_max: t2Max,
         merchant_tier_2_fee: t2Fee,
         merchant_tier_3_fee: t3Fee,
+        food_base_fare: Math.round(fBase),
+        food_tier2_per_km: fR2,
+        food_tier3_per_km: fR3,
+        food_tier4_per_km: fR4,
+        food_tier5_per_km: fR5,
+        food_tier6_per_km: fR6,
+        food_tier7_per_km: fR7,
+        bundle_hop_base_fee: Math.round(hBase),
+        bundle_hop_per_km_rate: Math.round(hRate),
+        parcel_free_weight_kg: pFreeKg,
+        parcel_overweight_per_kg: Math.round(pKgRate),
+        parcel_car_base_fare: Math.round(pCarBase),
+        parcel_car_km_rate: Math.round(pCarRate),
         ride_bike_base_fare: bBase,
         ride_bike_km_rate: bRate,
         ride_car_base_fare: cBase,
@@ -227,15 +328,7 @@ export function SuperAdminFeeSettingsModal({
 
       showAlert(
         'บันทึกการตั้งค่าสำเร็จ 🎉',
-        `• อัตรา GP ขั้นบันได: ร้านใหม่ ${updated.gp_tier_1_percent}% (< ${updated.gp_tier_1_max_orders} บิล) | ทั่วไป ${updated.gp_tier_2_percent}% | ยอดนิยม ${updated.gp_tier_3_percent}%\n• ลูกค้าจ่าย: ${
-          updated.customer_fee_enabled ? `${updated.customer_fee_amount} ฿/ออเดอร์` : 'ฟรี (0฿)'
-        }\n• ร้านค้าจ่าย: ${
-          !updated.merchant_fee_enabled
-            ? 'ฟรี (ไม่เก็บ)'
-            : updated.merchant_fee_type === 'flat'
-            ? `${updated.merchant_flat_fee} ฿ คงที่`
-            : `ขั้นบันได (<${updated.merchant_tier_1_max}: ${updated.merchant_tier_1_fee}฿ | ${updated.merchant_tier_1_max}-${updated.merchant_tier_2_max}: ${updated.merchant_tier_2_fee}฿ | >=${updated.merchant_tier_2_max}: ${updated.merchant_tier_3_fee}฿)`
-        }\n• เรียกรถ Dumri Bike: เริ่มต้น ${updated.ride_bike_base_fare}฿ (+${updated.ride_bike_km_rate}฿/กม.)\n• เรียกรถ Dumri Car: เริ่มต้น ${updated.ride_car_base_fare}฿ (+${updated.ride_car_km_rate}฿/กม.)\n• ซัก-อบผ้า: ค่าบริการ ${updated.laundry_wash_dry_fee ?? 20}฿ / พับ ${updated.laundry_wash_dry_fold_fee ?? 30}฿ • ค่าระบบ ${updated.laundry_platform_fee ?? 2}฿/ฝั่ง • เกิน 20 กก. +${updated.laundry_overweight_per_kg ?? 5}฿/กก.\n\nระบบทุกหน้าจอจะคำนวณตามการตั้งค่าใหม่นี้ทันที!`
+        `• ส่งอาหาร 7 ช่วง: เริ่มต้น ${updated.food_base_fare ?? 15}฿ • พ่วงร้าน +${updated.bundle_hop_base_fee ?? 5}฿ (+${updated.bundle_hop_per_km_rate ?? 5}฿/กม.)\n• ส่งพัสดุ (Express): มอไซค์อิงเรตอาหาร 7 ช่วง • รถยนต์ ${updated.parcel_car_base_fare ?? 35}฿ (+${updated.parcel_car_km_rate ?? 10}฿/กม.) • ฟรี ≤${updated.parcel_free_weight_kg ?? 20} กก. เกิน +${updated.parcel_overweight_per_kg ?? 5}฿/กก.\n• เรียกรถ/มาร์ท: มอไซค์ ${updated.ride_bike_base_fare}฿ (+${updated.ride_bike_km_rate}฿/กม.) | รถยนต์ ${updated.ride_car_base_fare}฿ (+${updated.ride_car_km_rate}฿/กม.)\n• ซัก-อบผ้า: ค่าบริการ ${updated.laundry_wash_dry_fee ?? 25}฿ / พับ ${updated.laundry_wash_dry_fold_fee ?? 35}฿ • ค่าระบบ ${updated.laundry_platform_fee ?? 2}฿/ฝั่ง • เกิน 20 กก. +${updated.laundry_overweight_per_kg ?? 5}฿/กก./ขา\n\nซิงก์ลงฐานข้อมูลกลาง Supabase เรียบร้อยแล้ว!`
       );
       if (onSaved) onSaved(updated);
       onClose();
@@ -267,16 +360,32 @@ export function SuperAdminFeeSettingsModal({
       setTier2Max(String(reset.merchant_tier_2_max));
       setTier2Fee(String(reset.merchant_tier_2_fee));
       setTier3Fee(String(reset.merchant_tier_3_fee));
+      setFoodBaseFare('15');
+      setFoodTier2Rate('10');
+      setFoodTier3Rate('5');
+      setFoodTier4Rate('2');
+      setFoodTier5Rate('5');
+      setFoodTier6Rate('7');
+      setFoodTier7Rate('10');
+      setBundleHopBaseFee('5');
+      setBundleHopPerKmRate('5');
+      setParcelFreeWeightKg('20');
+      setParcelOverweightPerKg('5');
+      setParcelCarBaseFare('35');
+      setParcelCarKmRate('10');
       setRideBikeBaseFare('20');
       setRideBikeKmRate('5');
       setRideCarBaseFare('35');
       setRideCarKmRate('10');
       setRidePlatformFee('2');
-      setLaundryWashDryFee('20');
-      setLaundryWashDryFoldFee('30');
+      setLaundryWashDryFee('25');
+      setLaundryWashDryFoldFee('35');
       setLaundryPlatformFee('2');
       setLaundryOverweightPerKg('5');
-      showAlert('คืนค่าเริ่มต้นเรียบร้อย', 'ตั้งค่าเป็นมาตรฐาน Dumri: GP 5%, ลูกค้า 2 บ., ร้านค้า 2 บ. (คงที่), มอไซค์ 20+5/กม., รถยนต์ 35+10/กม., ซัก-อบ 20฿/พับ 30฿');
+      showAlert(
+        'คืนค่าเริ่มต้นเรียบร้อย',
+        'ตั้งค่าเป็นมาตรฐาน Dumri: GP 5%, ลูกค้า 2฿, ร้านค้า 2฿ (คงที่), อาหาร/พัสดุมอไซค์เริ่ม 15฿ (7 ช่วง), พัสดุฟรี ≤20 กก. เกิน +5฿/กก., พัสดุรถยนต์ 35+10/กม., เรียกรถมอไซค์ 20+5/กม. รถยนต์ 35+10/กม., ซัก-อบ 25฿/พับ 35฿'
+      );
       if (onSaved) onSaved(reset);
     } catch (err: any) {
       showAlert('ข้อผิดพลาด', err?.message);
@@ -285,19 +394,69 @@ export function SuperAdminFeeSettingsModal({
     }
   };
 
+  // Live preview calculations from unsaved form fields
+  const previewFoodCfg = {
+    food_base_fare: Math.max(0, parseFloat(foodBaseFare) || 0),
+    food_tier2_per_km: Math.max(0, parseFloat(foodTier2Rate) || 0),
+    food_tier3_per_km: Math.max(0, parseFloat(foodTier3Rate) || 0),
+    food_tier4_per_km: Math.max(0, parseFloat(foodTier4Rate) || 0),
+    food_tier5_per_km: Math.max(0, parseFloat(foodTier5Rate) || 0),
+    food_tier6_per_km: Math.max(0, parseFloat(foodTier6Rate) || 0),
+    food_tier7_per_km: Math.max(0, parseFloat(foodTier7Rate) || 0),
+  };
+  const liveFoodBounds = resolveFoodTierBoundaries(previewFoodCfg);
+  const safeSimKm = Math.max(0, Math.min(200, parseFloat(simKm) || 0));
+  const safeSimKg = Math.max(0, Math.min(200, parseFloat(simKg) || 0));
+  const safeSimHopKm = Math.max(0, Math.min(5, parseFloat(simShopHopKm) || 0));
+  const simFoodFee = computeFoodTierFeeWithConfig(safeSimKm, previewFoodCfg);
+  const simHopBase = Math.max(0, Math.round(parseFloat(bundleHopBaseFee) || 0));
+  const simHopRate = Math.max(0, Math.round(parseFloat(bundleHopPerKmRate) || 0));
+  const simHopFee =
+    safeSimHopKm <= 1.0 ? simHopBase : simHopBase + Math.max(1, Math.ceil(safeSimHopKm - 1.0)) * simHopRate;
+  const simParcelFreeKg = Math.max(0, Math.min(200, parseFloat(parcelFreeWeightKg) || 0));
+  const simParcelKgRate = Math.max(0, Math.round(parseFloat(parcelOverweightPerKg) || 0));
+  const simParcelWeightFee =
+    safeSimKg > simParcelFreeKg ? Math.ceil(safeSimKg - simParcelFreeKg) * simParcelKgRate : 0;
+  const simParcelBikeFee = simFoodFee + simParcelWeightFee;
+  const simParcelCarBase = Math.max(0, Math.round(parseFloat(parcelCarBaseFare) || 0));
+  const simParcelCarRate = Math.max(0, Math.round(parseFloat(parcelCarKmRate) || 0));
+  const simParcelCarFee =
+    simParcelCarBase + (safeSimKm > 1.0 ? Math.ceil(safeSimKm - 1.0) * simParcelCarRate : 0) + simParcelWeightFee;
+  const simRideBikeBase = Math.max(0, parseFloat(rideBikeBaseFare) || 0);
+  const simRideBikeRate = Math.max(0, parseFloat(rideBikeKmRate) || 0);
+  const simRideBikeFee = simRideBikeBase + (safeSimKm > 1.0 ? Math.ceil(safeSimKm - 1.0) * simRideBikeRate : 0);
+  const simRideCarBase = Math.max(0, parseFloat(rideCarBaseFare) || 0);
+  const simRideCarRate = Math.max(0, parseFloat(rideCarKmRate) || 0);
+  const simRideCarFee = simRideCarBase + (safeSimKm > 1.0 ? Math.ceil(safeSimKm - 1.0) * simRideCarRate : 0);
+  const simLaundryOverFee =
+    safeSimKg > 20 ? Math.ceil(safeSimKg - 20) * Math.max(0, parseFloat(laundryOverweightPerKg) || 0) : 0;
+  const simLaundry2LegFee = (simFoodFee + simLaundryOverFee) * 2;
+  const showGpSections = activeTab === 'all' || activeTab === 'gp';
+  const showDeliverySections = activeTab === 'all' || activeTab === 'delivery';
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ width: '100%', maxWidth: 580 }}
+        >
         <View style={styles.modalCard}>
           {/* Header */}
           <View style={styles.headerRow}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text style={styles.titleIcon}>⚙️</Text>
-                <Text style={styles.modalTitle}>ตั้งค่า GP และค่าธรรมเนียมระบบ</Text>
+                <Text style={styles.modalTitle}>
+                  {activeTab === 'delivery'
+                    ? 'ปรับแก้ค่าส่งทุกบริการ'
+                    : activeTab === 'gp'
+                    ? 'ตั้งค่า GP และค่าระบบ'
+                    : 'ตั้งค่า GP & ค่าส่งทุกบริการ'}
+                </Text>
               </View>
               <Text style={styles.modalSubtitle}>
-                Super Admin Exclusive • เลือกผู้รับผิดชอบและอัตราค่าธรรมเนียมได้แบบยืดหยุ่น
+                Super Admin Exclusive • แก้แล้วซิงก์ฐานข้อมูลกลาง Supabase ทันที
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -305,13 +464,43 @@ export function SuperAdminFeeSettingsModal({
             </TouchableOpacity>
           </View>
 
+          {/* 3-Tab Filter Switcher */}
+          <View style={styles.modalTabsRow}>
+            {(
+              [
+                { id: 'all', label: 'ทั้งหมด' },
+                { id: 'delivery', label: '🛵 ปรับแก้ค่าส่งทุกบริการ' },
+                { id: 'gp', label: '📊 GP & ค่าระบบ' },
+              ] as Array<{ id: FeeSettingsModalTab; label: string }>
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  style={[styles.modalTabBtn, active && styles.modalTabBtnActive]}
+                  onPress={() => setActiveTab(tab.id)}
+                  activeOpacity={0.85}
+                >
+                  <Text
+                    style={[styles.modalTabText, active && styles.modalTabTextActive]}
+                    numberOfLines={1}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
           {loading ? (
             <View style={{ padding: 40, alignItems: 'center' }}>
               <ActivityIndicator size="large" color="#FACC15" />
             </View>
           ) : (
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 520 }}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ maxHeight: 500 }}>
               {/* SECTION 1: MERCHANT GP RATE - TIERED STRUCTURE */}
+              {showGpSections && (
+              <>
               <View style={styles.sectionBlock}>
                 <View style={styles.sectionHeaderRow}>
                   <Text style={styles.sectionBadge}>1</Text>
@@ -680,16 +869,264 @@ export function SuperAdminFeeSettingsModal({
                   </View>
                 )}
               </View>
+              </>
+              )}
 
-              {/* SECTION 4: RIDE FARE STRUCTURE (BIKE & CAR SEPARATED) */}
-              <View style={styles.sectionBlock}>
-                <View style={styles.sectionHeaderRow}>
-                  <Text style={styles.sectionBadge}>4</Text>
-                  <Text style={styles.sectionTitle}>ค่าโดยสารเรียกรถรับ-ส่ง (Dumri Bike & Car)</Text>
-                </View>
-                <Text style={styles.sectionDesc}>
-                  กำหนดอัตราค่าโดยสารแยกประเภทระหว่าง มอเตอร์ไซค์ และ รถยนต์ ให้ปรับเปลี่ยนได้ยืดหยุ่นในอนาคต
-                </Text>
+              {/* DELIVERY RATES & LIVE FARE SIMULATOR */}
+              {showDeliverySections && (
+                <>
+                  {/* SECTION A: FOOD 7-TIER CONTINUOUS & MULTI-SHOP HOP */}
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.sectionHeaderRow}>
+                      <Text style={styles.sectionBadge}>4</Text>
+                      <Text style={styles.sectionTitle}>🍜 ค่าส่งอาหาร 7 ช่วงไหลลื่น & สั่งพ่วง 2–5 ร้าน</Text>
+                    </View>
+                    <Text style={styles.sectionDesc}>
+                      ปรับแล้วระบบซิงก์ลงตาราง pricing_tiers อัตโนมัติแบบไร้จุดกระโดด (ใช้ร่วมกับพัสดุมอเตอร์ไซค์และซัก-อบผ้า 2 ขา)
+                    </Text>
+
+                    <View style={styles.rideVehicleBox}>
+                      <View style={styles.rideInputsRow}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>เริ่มต้น (0–1.0 กม.):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodBaseFare}
+                              onChangeText={setFoodBaseFare}
+                              keyboardType="numeric"
+                              placeholder="15"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>1.01–1.5 กม. (1.5={liveFoodBounds.b3}฿):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodTier2Rate}
+                              onChangeText={setFoodTier2Rate}
+                              keyboardType="numeric"
+                              placeholder="10"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={[styles.rideInputsRow, { marginTop: 8 }]}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>1.51–2.5 กม. (2.5={liveFoodBounds.b4}฿):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodTier3Rate}
+                              onChangeText={setFoodTier3Rate}
+                              keyboardType="numeric"
+                              placeholder="5"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>2.51–5.0 กม. (5.0={liveFoodBounds.b5}฿):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodTier4Rate}
+                              onChangeText={setFoodTier4Rate}
+                              keyboardType="numeric"
+                              placeholder="2"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={[styles.rideInputsRow, { marginTop: 8 }]}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>5.01–10 กม. (10={liveFoodBounds.b6}฿):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodTier5Rate}
+                              onChangeText={setFoodTier5Rate}
+                              keyboardType="numeric"
+                              placeholder="5"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>10.01–15 กม. (15={liveFoodBounds.b7}฿):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodTier6Rate}
+                              onChangeText={setFoodTier6Rate}
+                              keyboardType="numeric"
+                              placeholder="7"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={[styles.rideInputsRow, { marginTop: 8 }]}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>เกิน 15.0 กม. ({liveFoodBounds.b7}฿+):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={foodTier7Rate}
+                              onChangeText={setFoodTier7Rate}
+                              keyboardType="numeric"
+                              placeholder="10"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol} />
+                      </View>
+                    </View>
+
+                    <View style={[styles.rideVehicleBox, { marginTop: 10, borderColor: '#FDE68A', backgroundColor: '#FFFBEB' }]}>
+                      <Text style={[styles.rideVehicleTitle, { color: '#92400E', marginBottom: 6 }]}>
+                        🛍️ ค่าแวะร้านพ่วง 2–5 ร้าน (Multi-Shop Hop Fee)
+                      </Text>
+                      <View style={styles.rideInputsRow}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>ห่าง ≤ 1.0 กม. คิดเพิ่ม:</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={bundleHopBaseFee}
+                              onChangeText={setBundleHopBaseFee}
+                              keyboardType="numeric"
+                              placeholder="5"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/ร้าน</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>เกิน 1.0 กม. บวกเพิ่ม:</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={bundleHopPerKmRate}
+                              onChangeText={setBundleHopPerKmRate}
+                              keyboardType="numeric"
+                              placeholder="5"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กม.</Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* SECTION B: EXPRESS PARCEL */}
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.sectionHeaderRow}>
+                      <Text style={[styles.sectionBadge, { backgroundColor: '#FEF08A', color: '#854D0E' }]}>5</Text>
+                      <Text style={styles.sectionTitle}>📦 ค่าส่งพัสดุ (Express Parcel)</Text>
+                    </View>
+                    <Text style={styles.sectionDesc}>
+                      มอเตอร์ไซค์ส่งของอิงเรตส่งอาหาร 7 ช่วง (เริ่ม {liveFoodBounds.b1}฿) + ค่าน้ำหนัก • รถยนต์ส่งของ (หรือพัสดุ &gt;20 กก.) แยกเรตได้เพื่อกันคนขับขาดทุน
+                    </Text>
+
+                    <View style={styles.rideVehicleBox}>
+                      <Text style={[styles.rideVehicleTitle, { color: '#854D0E', marginBottom: 6 }]}>
+                        ⚖️ เกณฑ์น้ำหนักพัสดุ (ใช้ทั้งมอเตอร์ไซค์ & รถยนต์)
+                      </Text>
+                      <View style={styles.rideInputsRow}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>น้ำหนักฟรีไม่คิดเพิ่ม:</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={parcelFreeWeightKg}
+                              onChangeText={setParcelFreeWeightKg}
+                              keyboardType="numeric"
+                              placeholder="20"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>กก.</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>ค่าน้ำหนักส่วนเกิน:</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={parcelOverweightPerKg}
+                              onChangeText={setParcelOverweightPerKg}
+                              keyboardType="numeric"
+                              placeholder="5"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>฿/กก.</Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={[styles.rideVehicleBox, { marginTop: 10 }]}>
+                      <Text style={[styles.rideVehicleTitle, { color: '#0F172A', marginBottom: 6 }]}>
+                        🚗 รถยนต์ส่งพัสดุ (Car Express • ของใหญ่ / &gt;20 กก.)
+                      </Text>
+                      <View style={styles.rideInputsRow}>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>ราคาเริ่มต้น (กม. แรก):</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={parcelCarBaseFare}
+                              onChangeText={setParcelCarBaseFare}
+                              keyboardType="numeric"
+                              placeholder="35"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>บาท</Text>
+                          </View>
+                        </View>
+                        <View style={styles.rideInputCol}>
+                          <Text style={styles.rideInputLabel}>ค่าบริการต่อ กม. ถัดไป:</Text>
+                          <View style={styles.rideInputWithSuffix}>
+                            <TextInput
+                              style={styles.numericInputSm}
+                              value={parcelCarKmRate}
+                              onChangeText={setParcelCarKmRate}
+                              keyboardType="numeric"
+                              placeholder="10"
+                              placeholderTextColor="#94A3B8"
+                            />
+                            <Text style={styles.suffixTextSm}>บ./กม.</Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* SECTION C: RIDE & MART FARE STRUCTURE */}
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.sectionHeaderRow}>
+                      <Text style={styles.sectionBadge}>6</Text>
+                      <Text style={styles.sectionTitle}>ค่าโดยสารเรียกรถ (Ride) & ฝากซื้อของ (Mart)</Text>
+                    </View>
+                    <Text style={styles.sectionDesc}>
+                      กำหนดอัตราแยกประเภทระหว่าง มอเตอร์ไซค์ และ รถยนต์ (คนขับรับ 100% ไม่หัก GP)
+                    </Text>
 
                 {/* 🛵 Dumri Bike */}
                 <View style={styles.rideVehicleBox}>
@@ -794,11 +1231,11 @@ export function SuperAdminFeeSettingsModal({
                 </View>
               </View>
 
-              {/* SECTION 5: DUMRI LAUNDRY SERVICE SETTINGS */}
+              {/* SECTION D: DUMRI LAUNDRY SERVICE SETTINGS */}
               <View style={styles.sectionBlock}>
                 <View style={styles.sectionHeaderRow}>
-                  <Text style={[styles.sectionBadge, { backgroundColor: '#E0F2FE', color: '#0369A1' }]}>5</Text>
-                  <Text style={styles.sectionTitle}>🧺 บริการรับซัก-อบผ้า (DUMRI Laundry)</Text>
+                  <Text style={[styles.sectionBadge, { backgroundColor: '#E0F2FE', color: '#0369A1' }]}>7</Text>
+                  <Text style={styles.sectionTitle}>🧺 บริการรับซัก-อบผ้า (DUMRI Laundry 2 ขา)</Text>
                 </View>
                 <Text style={styles.sectionDesc}>
                   กำหนดค่าบริการคนซัก, ค่าบริการระบบต่อฝั่ง และค่าน้ำหนักเกิน 20 กก. (GP 0% ค่าตู้/ซอง • ค่ารอบไรเดอร์อิงเรทส่งอาหาร 7 ช่วง × 2 ขา)
@@ -814,7 +1251,7 @@ export function SuperAdminFeeSettingsModal({
                           value={laundryWashDryFee}
                           onChangeText={setLaundryWashDryFee}
                           keyboardType="numeric"
-                          placeholder="20"
+                          placeholder="25"
                           placeholderTextColor="#94A3B8"
                         />
                         <Text style={styles.suffixTextSm}>บ./งาน</Text>
@@ -829,7 +1266,7 @@ export function SuperAdminFeeSettingsModal({
                           value={laundryWashDryFoldFee}
                           onChangeText={setLaundryWashDryFoldFee}
                           keyboardType="numeric"
-                          placeholder="30"
+                          placeholder="35"
                           placeholderTextColor="#94A3B8"
                         />
                         <Text style={styles.suffixTextSm}>บ./งาน</Text>
@@ -877,6 +1314,82 @@ export function SuperAdminFeeSettingsModal({
                 </View>
               </View>
 
+              {/* LIVE FARE SIMULATOR */}
+              <View style={styles.simCard}>
+                <Text style={styles.simTitle}>🧮 ตัวคำนวณตัวอย่างราคาสดก่อนกดบันทึก</Text>
+                <View style={styles.rideInputsRow}>
+                  <View style={styles.rideInputCol}>
+                    <Text style={styles.rideInputLabel}>ระยะทาง (กม.):</Text>
+                    <View style={styles.rideInputWithSuffix}>
+                      <TextInput
+                        style={styles.numericInputSm}
+                        value={simKm}
+                        onChangeText={setSimKm}
+                        keyboardType="numeric"
+                        placeholder="3.2"
+                        placeholderTextColor="#94A3B8"
+                      />
+                      <Text style={styles.suffixTextSm}>กม.</Text>
+                    </View>
+                  </View>
+                  <View style={styles.rideInputCol}>
+                    <Text style={styles.rideInputLabel}>น้ำหนักพัสดุ/ผ้า (กก.):</Text>
+                    <View style={styles.rideInputWithSuffix}>
+                      <TextInput
+                        style={styles.numericInputSm}
+                        value={simKg}
+                        onChangeText={setSimKg}
+                        keyboardType="numeric"
+                        placeholder="10"
+                        placeholderTextColor="#94A3B8"
+                      />
+                      <Text style={styles.suffixTextSm}>กก.</Text>
+                    </View>
+                  </View>
+                  <View style={styles.rideInputCol}>
+                    <Text style={styles.rideInputLabel}>ห่างร้านพ่วง:</Text>
+                    <View style={styles.rideInputWithSuffix}>
+                      <TextInput
+                        style={styles.numericInputSm}
+                        value={simShopHopKm}
+                        onChangeText={setSimShopHopKm}
+                        keyboardType="numeric"
+                        placeholder="0.8"
+                        placeholderTextColor="#94A3B8"
+                      />
+                      <Text style={styles.suffixTextSm}>กม.</Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.simResultBox}>
+                  <View style={styles.simRow}>
+                    <Text style={styles.simLabel}>🍜 ส่งอาหาร (1 ร้าน / +ร้านที่ 2):</Text>
+                    <Text style={styles.simVal}>฿{simFoodFee} / +฿{simHopFee}</Text>
+                  </View>
+                  <View style={styles.simRow}>
+                    <Text style={styles.simLabel}>📦 พัสดุ มอไซค์ (เรตอาหาร+นน.):</Text>
+                    <Text style={styles.simVal}>
+                      {safeSimKg > 20 ? 'ล็อกรถยนต์ (>20 กก.)' : `฿${simParcelBikeFee}`}
+                    </Text>
+                  </View>
+                  <View style={styles.simRow}>
+                    <Text style={styles.simLabel}>🚚 พัสดุ รถยนต์ (เรตแยก+นน.):</Text>
+                    <Text style={styles.simVal}>฿{simParcelCarFee}</Text>
+                  </View>
+                  <View style={styles.simRow}>
+                    <Text style={styles.simLabel}>🛵/🚗 เรียกรถ &amp; มาร์ท:</Text>
+                    <Text style={styles.simVal}>฿{simRideBikeFee} / ฿{simRideCarFee}</Text>
+                  </View>
+                  <View style={[styles.simRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+                    <Text style={styles.simLabel}>🧺 ค่าส่งซัก-อบผ้า (รวม 2 ขา):</Text>
+                    <Text style={styles.simVal}>฿{simLaundry2LegFee}</Text>
+                  </View>
+                </View>
+              </View>
+                </>
+              )}
+
               {/* SUMMARY PAYER RECAP */}
               <View style={styles.summaryRecapCard}>
                 <Text style={styles.summaryRecapTitle}>📋 สรุปใครต้องจ่ายค่าอะไรในระบบ (Live Matrix):</Text>
@@ -909,21 +1422,27 @@ export function SuperAdminFeeSettingsModal({
                   </Text>
                 </View>
                 <View style={styles.recapLine}>
-                  <Text style={styles.recapRole}>🍽️ ส่งอาหาร:</Text>
+                  <Text style={styles.recapRole}>🍜 ส่งอาหาร:</Text>
                   <Text style={styles.recapDesc}>
-                    เริ่ม 15฿ (0–1 กม.) • +1฿/100 ม. (ถึง 1.5 กม.) • +1฿/200 ม. (ถึง 2.5 กม.) • +1฿/500 ม. (ถึง 5 กม.=30฿) • +5/+7/+10฿/กม. (ไรเดอร์รับ 100%)
+                    เริ่ม {liveFoodBounds.b1}฿ (0–1 กม.) • 1.5={liveFoodBounds.b3}฿ • 2.5={liveFoodBounds.b4}฿ • 5={liveFoodBounds.b5}฿ • 10={liveFoodBounds.b6}฿ • 15={liveFoodBounds.b7}฿ • พ่วงร้าน +{bundleHopBaseFee || '5'}฿ (+{bundleHopPerKmRate || '5'}฿/กม.)
                   </Text>
                 </View>
                 <View style={styles.recapLine}>
-                  <Text style={styles.recapRole}>🚗 เรียกรถ/ซื้อของ/พัสดุ:</Text>
+                  <Text style={styles.recapRole}>📦 ส่งพัสดุ:</Text>
                   <Text style={styles.recapDesc}>
-                    🛵 มอเตอร์ไซค์ {rideBikeBaseFare}฿ (+{rideBikeKmRate}฿/กม.) | 🚗 รถยนต์ {rideCarBaseFare}฿ (+{rideCarKmRate}฿/กม.) • คนขับรับ 100%
+                    มอไซค์อิงส่งอาหาร 7 ช่วง • รถยนต์ {parcelCarBaseFare}฿ (+{parcelCarKmRate}฿/กม.) • ฟรี ≤{parcelFreeWeightKg} กก. เกิน +{parcelOverweightPerKg}฿/กก.
+                  </Text>
+                </View>
+                <View style={styles.recapLine}>
+                  <Text style={styles.recapRole}>🚗 เรียกรถ/มาร์ท:</Text>
+                  <Text style={styles.recapDesc}>
+                    🛵 มอไซค์ {rideBikeBaseFare}฿ (+{rideBikeKmRate}฿/กม.) | 🚗 รถยนต์ {rideCarBaseFare}฿ (+{rideCarKmRate}฿/กม.) • คนขับรับ 100%
                   </Text>
                 </View>
                 <View style={styles.recapLine}>
                   <Text style={styles.recapRole}>🧺 ซัก-อบผ้า:</Text>
                   <Text style={styles.recapDesc}>
-                    ซัก-อบ {laundryWashDryFee}฿ / พับ {laundryWashDryFoldFee}฿ • GP 0% ค่าตู้/น้ำยา • ค่าระบบ {laundryPlatformFee}฿/ฝั่ง • เกิน 20 กก. +{laundryOverweightPerKg}฿/กก.
+                    ซัก-อบ {laundryWashDryFee}฿ / พับ {laundryWashDryFoldFee}฿ • GP 0% ค่าตู้/น้ำยา • ค่าระบบ {laundryPlatformFee}฿/ฝั่ง • เกิน 20 กก. +{laundryOverweightPerKg}฿/กก./ขา
                   </Text>
                 </View>
               </View>
@@ -953,6 +1472,7 @@ export function SuperAdminFeeSettingsModal({
             </TouchableOpacity>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -1376,5 +1896,73 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     lineHeight: 16,
+  },
+  modalTabsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 12,
+  },
+  modalTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalTabBtnActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  modalTabText: {
+    fontSize: 11.5,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  modalTabTextActive: {
+    color: '#92400E',
+    ...makeFontStyle('800'),
+  },
+  simCard: {
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+  },
+  simTitle: {
+    fontSize: 13.5,
+    color: '#FACC15',
+    marginBottom: 10,
+    ...makeFontStyle('800'),
+  },
+  simResultBox: {
+    marginTop: 10,
+    backgroundColor: '#1E293B',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  simRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 5,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(148,163,184,0.2)',
+    gap: 8,
+  },
+  simLabel: {
+    fontSize: 12,
+    color: '#E2E8F0',
+    ...makeFontStyle('600'),
+    flex: 1,
+  },
+  simVal: {
+    fontSize: 13,
+    color: '#FDE047',
+    ...makeFontStyle('900'),
   },
 });

@@ -121,9 +121,9 @@ export const FOOD_DELIVERY_TIERS = [
 ] as const;
 
 /**
- * Calculates Food Delivery fee matching live Supabase `public.fn_delivery_fee(p_distance)` bit-for-bit (Plan A).
+ * Calculates default Plan A Food Delivery fee matching default `public.pricing_tiers` bit-for-bit.
  */
-export function calculateFoodDeliveryFee(distanceKm: number): number {
+export function calculateDefaultPlanAFoodDeliveryFee(distanceKm: number): number {
   const rawD = Number(distanceKm);
   const d = Number.isFinite(rawD) ? Math.min(5000, Math.max(0, rawD)) : 0;
 
@@ -155,12 +155,124 @@ export function calculateFoodDeliveryFee(distanceKm: number): number {
 }
 
 /**
+ * Computes cascading 7-tier continuous Food Delivery boundaries from live/preview settings.
+ * Zero jumps across every boundary (1.0, 1.5, 2.5, 5.0, 10.0, 15.0 km).
+ * Strictly mirrors SQL `fn_sync_gp_tiers_from_finance_json` + `fn_delivery_fee`.
+ */
+export function resolveFoodTierBoundaries(
+  cfg?: Partial<import('../services/platformSettingsService').PlatformFinancialSettings>
+) {
+  const num = (v: unknown, fb: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(1000, Math.max(0, n)) : fb;
+  };
+  const b1 = Math.round(num(cfg?.food_base_fare, 15));
+  const r2 = num(cfg?.food_tier2_per_km, 10);
+  const r3 = num(cfg?.food_tier3_per_km, 5);
+  const r4 = num(cfg?.food_tier4_per_km, 2);
+  const r5 = num(cfg?.food_tier5_per_km, 5);
+  const r6 = num(cfg?.food_tier6_per_km, 7);
+  const r7 = num(cfg?.food_tier7_per_km, 10);
+  const b2 = b1;
+  const b3 = b2 + Math.ceil(Number((0.5 * r2).toFixed(6)));
+  const b4 = b3 + Math.ceil(Number((1.0 * r3).toFixed(6)));
+  const b5 = b4 + Math.ceil(Number((2.5 * r4).toFixed(6)));
+  const b6 = b5 + Math.trunc(Number((5.0 * r5).toFixed(6)));
+  const b7 = b6 + Math.trunc(Number((5.0 * r6).toFixed(6)));
+  return { b1, b2, b3, b4, b5, b6, b7, r2, r3, r4, r5, r6, r7 };
+}
+
+/**
+ * Pure 7-tier Food Delivery calculator usable with live settings OR unsaved Admin preview values.
+ */
+export function computeFoodTierFeeWithConfig(
+  distanceKm: number,
+  cfg?: Partial<import('../services/platformSettingsService').PlatformFinancialSettings>
+): number {
+  const rawD = Number(distanceKm);
+  const d = Number.isFinite(rawD) ? Math.min(5000, Math.max(0, rawD)) : 0;
+  const t = resolveFoodTierBoundaries(cfg);
+  if (
+    t.b1 === 15 &&
+    t.r2 === 10 &&
+    t.r3 === 5 &&
+    t.r4 === 2 &&
+    t.r5 === 5 &&
+    t.r6 === 7 &&
+    t.r7 === 10
+  ) {
+    return calculateDefaultPlanAFoodDeliveryFee(d);
+  }
+  if (d <= 1.0) return t.b1;
+  if (d <= 1.5) return Math.max(0, Math.trunc(t.b2 + Math.ceil(Number(((d - 1.0) * t.r2).toFixed(6)))));
+  if (d <= 2.5) return Math.max(0, Math.trunc(t.b3 + Math.ceil(Number(((d - 1.5) * t.r3).toFixed(6)))));
+  if (d <= 5.0) return Math.max(0, Math.trunc(t.b4 + Math.ceil(Number(((d - 2.5) * t.r4).toFixed(6)))));
+  if (d <= 10.0) return Math.max(0, Math.trunc(Number((t.b5 + (d - 5.0) * t.r5).toFixed(6))));
+  if (d <= 15.0) return Math.max(0, Math.trunc(Number((t.b6 + (d - 10.0) * t.r6).toFixed(6))));
+  return Math.max(0, Math.trunc(Number((t.b7 + (d - 15.0) * t.r7).toFixed(6))));
+}
+
+/**
+ * Calculates live Food Delivery fee matching Supabase `public.fn_delivery_fee(p_distance)` bit-for-bit.
+ */
+export function calculateFoodDeliveryFee(distanceKm: number): number {
+  const settings = PlatformSettingsService.getSettingsSync();
+  return computeFoodTierFeeWithConfig(distanceKm, settings);
+}
+
+/**
+ * Returns live multi-shop add-on hop fee settings configured by Super Admin.
+ */
+export function getBundleHopPricingConfig(): { baseFee: number; perKmRate: number } {
+  const s = PlatformSettingsService.getSettingsSync();
+  const baseFee = Number.isFinite(Number(s.bundle_hop_base_fee))
+    ? Math.max(0, Math.round(Number(s.bundle_hop_base_fee)))
+    : 5;
+  const perKmRate = Number.isFinite(Number(s.bundle_hop_per_km_rate))
+    ? Math.max(0, Math.round(Number(s.bundle_hop_per_km_rate)))
+    : 5;
+  return { baseFee, perKmRate };
+}
+
+/**
+ * Returns live Express Parcel pricing settings configured by Super Admin.
+ */
+export function getParcelPricingConfig(): {
+  freeWeightKg: number;
+  overweightPerKg: number;
+  carBaseFare: number;
+  carKmRate: number;
+} {
+  const s = PlatformSettingsService.getSettingsSync();
+  return {
+    freeWeightKg: Number.isFinite(Number(s.parcel_free_weight_kg))
+      ? Math.max(0, Math.min(200, Number(s.parcel_free_weight_kg)))
+      : 20,
+    overweightPerKg: Number.isFinite(Number(s.parcel_overweight_per_kg))
+      ? Math.max(0, Math.round(Number(s.parcel_overweight_per_kg)))
+      : 5,
+    carBaseFare: Number.isFinite(Number(s.parcel_car_base_fare))
+      ? Math.max(0, Math.round(Number(s.parcel_car_base_fare)))
+      : Number.isFinite(Number(s.ride_car_base_fare))
+        ? Math.round(Number(s.ride_car_base_fare))
+        : 35,
+    carKmRate: Number.isFinite(Number(s.parcel_car_km_rate))
+      ? Math.max(0, Math.round(Number(s.parcel_car_km_rate)))
+      : Number.isFinite(Number(s.ride_car_km_rate))
+        ? Math.round(Number(s.ride_car_km_rate))
+        : 10,
+  };
+}
+
+/**
  * Calculates delivery fee based on service type, distance in km, vehicle, and optional parcel weight in kg.
- * - Food delivery (`serviceType = 'food'`, default): follows 8-tier DB formula starting at 15 THB (0 - 1.0 km).
- * - Ride / Mart / Parcel (`serviceType = 'ride' | 'mart' | 'parcel'` or `vehicleType = 'car'`):
+ * - Food delivery (`serviceType = 'food'`, default): 7-tier continuous schedule (default 15 THB base).
+ * - Express Parcel (`serviceType = 'parcel'` — Option 1 GrabExpress/Lalamove model):
+ *   - Motorcycle (`bike`, <= 20 kg): 7-tier Food schedule + configurable parcel weight surcharge.
+ *   - Car (`car` or > 20 kg safety lock): dedicated Car Express rate (default 35 + 10 THB/km) + weight surcharge.
+ * - Ride / Mart (`serviceType = 'ride' | 'mart'`):
  *   - Motorcycle: Base 20 THB (0 - 1.0 km) + 5 THB per extra km (adjustable by Super Admin)
- *   - Car / Large Parcel: Base 35 THB (0 - 1.0 km) + 10 THB per extra km (adjustable by Super Admin)
- *   - Overweight Surcharge (> 20 kg): +5 THB per extra kg (rounded up)
+ *   - Car: Base 35 THB (0 - 1.0 km) + 10 THB per extra km (adjustable by Super Admin)
  * - Rider payout: 100% of delivery fee
  */
 export function calculateDeliveryFee(
@@ -173,14 +285,27 @@ export function calculateDeliveryFee(
   const d = Number.isFinite(rawD) ? Math.min(5000, Math.max(0, rawD)) : 0;
   const rawW = Number(weightKg);
   const w = Number.isFinite(rawW) ? Math.min(500, Math.max(0, rawW)) : 0;
-  const weightSurcharge = w > 20 ? Math.ceil(w - 20) * 5 : 0;
 
   if (serviceType === 'food' && vehicleType === 'bike' && w <= 0) {
     return calculateFoodDeliveryFee(d);
   }
 
-  const settings = PlatformSettingsService.getSettingsSync();
+  const parcelCfg = getParcelPricingConfig();
   const baseKm = 1.0;
+
+  if (serviceType === 'parcel') {
+    const parcelWeightSurcharge =
+      w > parcelCfg.freeWeightKg ? Math.ceil(w - parcelCfg.freeWeightKg) * parcelCfg.overweightPerKg : 0;
+    const isCarParcel = vehicleType === 'car' || w > 20;
+    if (isCarParcel) {
+      const distanceFare = d > baseKm ? Math.ceil(d - baseKm) * parcelCfg.carKmRate : 0;
+      return parcelCfg.carBaseFare + distanceFare + parcelWeightSurcharge;
+    }
+    return calculateFoodDeliveryFee(d) + parcelWeightSurcharge;
+  }
+
+  const weightSurcharge = w > 20 ? Math.ceil(w - 20) * parcelCfg.overweightPerKg : 0;
+  const settings = PlatformSettingsService.getSettingsSync();
 
   if (vehicleType === 'car') {
     const baseFare = Number.isFinite(Number(settings.ride_car_base_fare)) ? Number(settings.ride_car_base_fare) : 35;
@@ -189,7 +314,7 @@ export function calculateDeliveryFee(
     return baseFare + distanceFare + weightSurcharge;
   }
 
-  // Ride / Mart / Parcel Motorcycle Rate: starts at 20 THB (0 - 1.0 km) + 5 THB/km
+  // Ride / Mart Motorcycle Rate: starts at 20 THB (0 - 1.0 km) + 5 THB/km
   const bikeBaseFare = Number.isFinite(Number(settings.ride_bike_base_fare)) ? Number(settings.ride_bike_base_fare) : 20;
   const bikeRatePerKm = Number.isFinite(Number(settings.ride_bike_km_rate)) ? Number(settings.ride_bike_km_rate) : 5;
   const bikeDistanceFare = d > baseKm ? Math.ceil(d - baseKm) * bikeRatePerKm : 0;
@@ -210,20 +335,42 @@ export function getDeliveryFeeBreakdown(
   const d = Number.isFinite(rawD) ? Math.min(500, Math.max(0, rawD)) : 0;
   const rawW = Number(weightKg);
   const w = Number.isFinite(rawW) ? Math.min(500, Math.max(0, rawW)) : 0;
-  const weightSuffix =
-    w > 20 ? ` + ค่าน้ำหนักส่วนเกิน ${Math.ceil(w - 20)} กก. × 5฿` : '';
+  const parcelCfg = getParcelPricingConfig();
+  const settings = PlatformSettingsService.getSettingsSync();
+  const t = resolveFoodTierBoundaries(settings);
+
+  const foodBreakdown = () => {
+    if (d <= 1.0) return `ค่าส่ง 7 ช่วงเริ่มต้น ${t.b1} บาท (0 - 1.0 กม.)`;
+    if (d <= 1.5) return `ช่วง 1.01-1.5 กม. (${t.b2}฿ + ${t.r2}฿/กม.)`;
+    if (d <= 2.5) return `ช่วง 1.51-2.5 กม. (${t.b3}฿ + ${t.r3}฿/กม.)`;
+    if (d <= 5.0) return `ช่วง 2.51-5.0 กม. (${t.b4}฿ + ${t.r4}฿/กม.)`;
+    if (d <= 10.0) return `ช่วง 5.01-10.0 กม. (${t.b5}฿ + ${t.r5}฿/กม.)`;
+    if (d <= 15.0) return `ช่วง 10.01-15.0 กม. (${t.b6}฿ + ${t.r6}฿/กม.)`;
+    return `ช่วงเกิน 15.0 กม. (${t.b7}฿ + ${t.r7}฿/กม.)`;
+  };
 
   if (serviceType === 'food' && vehicleType === 'bike' && w <= 0) {
-    if (d <= 1.0) return 'ส่งอาหารเริ่มต้น 15 บาท (0 - 1.0 กม.)';
-    if (d <= 1.5) return `ส่งอาหาร 15฿ + ${Math.ceil(Math.round((d - 1.0) * 1000) / 100)}฿ (+1฿ ทุก 100 ม.)`;
-    if (d <= 2.5) return `ส่งอาหาร 20฿ + ${Math.ceil(Math.round((d - 1.5) * 1000) / 200)}฿ (+1฿ ทุก 200 ม.)`;
-    if (d <= 5.0) return `ส่งอาหาร 25฿ + ${Math.ceil(Math.round((d - 2.5) * 1000) / 500)}฿ (+1฿ ทุก 500 ม.)`;
-    if (d <= 10.0) return 'ส่งอาหาร 30฿ + 5฿/กม. (ช่วง 5.01 - 10.0 กม.)';
-    if (d <= 15.0) return 'ส่งอาหาร 55฿ + 7฿/กม. (ช่วง 10.01 - 15.0 กม.)';
-    return 'ส่งอาหาร 90฿ + 10฿/กม. (เกิน 15.0 กม.)';
+    return foodBreakdown();
   }
 
-  const settings = PlatformSettingsService.getSettingsSync();
+  if (serviceType === 'parcel') {
+    const parcelWeightSuffix =
+      w > parcelCfg.freeWeightKg
+        ? ` + ค่าน้ำหนักเกิน ${parcelCfg.freeWeightKg} กก. (${Math.ceil(w - parcelCfg.freeWeightKg)} กก. × ${parcelCfg.overweightPerKg}฿)`
+        : '';
+    if (vehicleType === 'car' || w > 20) {
+      const carText =
+        d <= 1.0
+          ? `รถยนต์ส่งพัสดุเริ่มต้น ${parcelCfg.carBaseFare} บาท (1 กม. แรก)`
+          : `รถยนต์ส่งพัสดุ ${parcelCfg.carBaseFare} บาท + ${Math.ceil(d - 1.0)} กม. × ${parcelCfg.carKmRate} บาท/กม.`;
+      return `${carText}${parcelWeightSuffix}`;
+    }
+    return `มอเตอร์ไซค์ส่งพัสดุ (${foodBreakdown()})${parcelWeightSuffix}`;
+  }
+
+  const weightSuffix =
+    w > 20 ? ` + ค่าน้ำหนักส่วนเกิน ${Math.ceil(w - 20)} กก. × ${parcelCfg.overweightPerKg}฿` : '';
+
   if (vehicleType === 'car') {
     const baseFare = Number.isFinite(Number(settings.ride_car_base_fare)) ? Number(settings.ride_car_base_fare) : 35;
     const rate = Number.isFinite(Number(settings.ride_car_km_rate)) ? Number(settings.ride_car_km_rate) : 10;

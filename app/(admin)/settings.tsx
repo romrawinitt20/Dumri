@@ -37,6 +37,7 @@ export default function AdminSettingsScreen() {
   const { adminAccess, signOut } = useAuth();
   const [zoneUnlockVisible, setZoneUnlockVisible] = useState(false);
   const [feeModalVisible, setFeeModalVisible] = useState(false);
+  const [feeModalTab, setFeeModalTab] = useState<'all' | 'delivery' | 'gp'>('all');
   const [featureFlagsVisible, setFeatureFlagsVisible] = useState(false);
   const [policyVisible, setPolicyVisible] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('terms');
@@ -80,7 +81,21 @@ export default function AdminSettingsScreen() {
             icon: 'percent' as TabIconName,
             iconColor: MERCHANT_COLORS.red,
             tileBg: MERCHANT_COLORS.redBg,
-            onPress: () => setFeeModalVisible(true),
+            onPress: () => {
+              setFeeModalTab('all');
+              setFeeModalVisible(true);
+            },
+          },
+          {
+            id: 'delivery_rates',
+            label: 'ปรับแก้ค่าส่งทุกบริการ',
+            icon: 'scooter' as TabIconName,
+            iconColor: '#B45309',
+            tileBg: '#FEF9C3',
+            onPress: () => {
+              setFeeModalTab('delivery');
+              setFeeModalVisible(true);
+            },
           },
         ]
       : []),
@@ -295,6 +310,7 @@ export default function AdminSettingsScreen() {
 
       <SuperAdminFeeSettingsModal
         visible={feeModalVisible}
+        initialTab={feeModalTab}
         onClose={() => setFeeModalVisible(false)}
         adminAccess={adminAccess}
       />

@@ -9,6 +9,7 @@
  */
 
 import { PlatformSettingsService } from '../services/platformSettingsService';
+import { calculateFoodDeliveryFee, getParcelPricingConfig } from './pricing';
 
 export interface RideVehicleOption {
   id: 'bike' | 'car';
@@ -43,6 +44,41 @@ export function getRideVehicleOptions(): RideVehicleOption[] {
       baseFare: s.ride_car_base_fare ?? 35,
       baseKm: 1.0,
       ratePerKm: s.ride_car_km_rate ?? 10,
+    },
+  ];
+}
+
+/**
+ * Returns vehicle pricing cards tailored to service type:
+ * - Parcel (`parcel`): Bike uses 7-tier Food base (default 15 THB), Car uses Car Express rate (default 35 THB).
+ * - Passenger Ride (`ride`): Bike (default 20 THB) & Car (default 35 THB).
+ */
+export function getServiceVehicleOptions(serviceType: 'ride' | 'parcel' = 'ride'): RideVehicleOption[] {
+  if (serviceType !== 'parcel') {
+    return getRideVehicleOptions();
+  }
+  const s = PlatformSettingsService.getSettingsSync();
+  const parcelCfg = getParcelPricingConfig();
+  return [
+    {
+      id: 'bike',
+      name: 'มอเตอร์ไซค์ส่งพัสดุ',
+      icon: '🛵',
+      description: 'อิงเรตส่งอาหาร 7 ช่วง + ค่าน้ำหนัก (ไม่เกิน 20 กก.)',
+      capacity: 'ไม่เกิน 20 กก.',
+      baseFare: Number.isFinite(Number(s.food_base_fare)) ? Math.round(Number(s.food_base_fare)) : 15,
+      baseKm: 1.0,
+      ratePerKm: Number.isFinite(Number(s.food_tier5_per_km)) ? Number(s.food_tier5_per_km) : 5,
+    },
+    {
+      id: 'car',
+      name: 'รถยนต์ส่งพัสดุ',
+      icon: '🚗',
+      description: 'เหมาะกับกล่องใหญ่ ของเยอะ หรือพัสดุหนักเกิน 20 กก.',
+      capacity: 'ของใหญ่ / >20 กก.',
+      baseFare: parcelCfg.carBaseFare,
+      baseKm: 1.0,
+      ratePerKm: parcelCfg.carKmRate,
     },
   ];
 }
@@ -96,45 +132,70 @@ export interface RideFareEstimate {
 
 /**
  * Calculates ride & parcel fare strictly matching business rules:
- * - Base fare for first km
- * - +5 THB per km thereafter (or vehicle's ratePerKm)
- * - Overweight: if parcel weight > 20 kg, +5 THB per kg over 20 kg
- * - Recommends car service when weight > 20 kg
+ * - Passenger Ride / Mart (`ride` / `mart`): Bike base 20 + 5/km, Car base 35 + 10/km (adjustable by Super Admin).
+ * - Express Parcel (`parcel` — Option 1 GrabExpress/Lalamove model):
+ *   - Bike card (`vehicleType = 'bike'`): 7-tier smooth Food Delivery table (default 15 THB) + configurable parcel weight surcharge.
+ *   - Car card (`vehicleType = 'car'`): dedicated Car Express rate (default 35 + 10/km) + configurable parcel weight surcharge.
+ * - Recommends & enforces car service when parcel weight > 20 kg.
  * - Zero traffic surge
- * - +2 THB customer platform fee
+ * - +2 THB customer platform fee (adjustable by Super Admin)
  * - Driver payout: 100% of rideFare (including weight surcharge)
  */
 export function calculateRideFare(
   distanceKm: number,
   vehicleType: 'bike' | 'car' = 'bike',
-  weightKg: number = 0
+  weightKg: number = 0,
+  serviceType: 'ride' | 'parcel' | 'mart' = 'ride'
 ): RideFareEstimate {
   const rawD = Number(distanceKm);
   const d = Number.isFinite(rawD) ? Math.min(500, Math.max(0.3, rawD)) : 1.0;
   const settings = PlatformSettingsService.getSettingsSync();
-
+  const parcelCfg = getParcelPricingConfig();
   const isBike = vehicleType === 'bike';
-  const baseFare = isBike
-    ? (settings.ride_bike_base_fare ?? 20)
-    : (settings.ride_car_base_fare ?? 35);
-  const ratePerKm = isBike
-    ? (settings.ride_bike_km_rate ?? 5)
-    : (settings.ride_car_km_rate ?? 10);
   const baseKm = 1.0;
 
-  let distanceFare = 0;
-  if (d > baseKm) {
-    const extraKm = Math.ceil(d - baseKm);
-    distanceFare = extraKm * ratePerKm;
-  }
-
-  // Overweight fee calculation: If weight > 20 kg, +5 THB per extra kg (clamped finite [0, 500])
   const rawW = Number(weightKg);
   const w = Number.isFinite(rawW) ? Math.min(500, Math.max(0, rawW)) : 0;
-  let weightFare = 0;
-  if (w > 20) {
-    const extraWeightKg = Math.ceil(w - 20);
-    weightFare = extraWeightKg * 5;
+
+  const freeWeightKg = serviceType === 'parcel' ? parcelCfg.freeWeightKg : 20;
+  const overweightPerKg = parcelCfg.overweightPerKg;
+  const weightFare = w > freeWeightKg ? Math.ceil(w - freeWeightKg) * overweightPerKg : 0;
+
+  let baseFare: number;
+  let distanceFare: number;
+  let breakdownBaseText: string;
+
+  if (serviceType === 'parcel' && isBike) {
+    const foodBase = Number.isFinite(Number(settings.food_base_fare))
+      ? Math.round(Number(settings.food_base_fare))
+      : 15;
+    const foodTotal = calculateFoodDeliveryFee(d);
+    baseFare = foodBase;
+    distanceFare = Math.max(0, foodTotal - foodBase);
+    breakdownBaseText =
+      d <= baseKm
+        ? `ส่งพัสดุ (เรตอาหาร 7 ช่วง) เริ่มต้น ${foodBase} บาท`
+        : `ส่งพัสดุ (เรตอาหาร 7 ช่วง) ${foodBase} บาท + ระยะทาง ${Number(d.toFixed(1))} กม. (+${distanceFare} บาท)`;
+  } else if (serviceType === 'parcel' && !isBike) {
+    baseFare = parcelCfg.carBaseFare;
+    const ratePerKm = parcelCfg.carKmRate;
+    distanceFare = d > baseKm ? Math.ceil(d - baseKm) * ratePerKm : 0;
+    breakdownBaseText =
+      d <= baseKm
+        ? `รถยนต์ส่งพัสดุเริ่มต้น ${baseFare} บาท (ไม่เกิน ${baseKm} กม.)`
+        : `รถยนต์ส่งพัสดุเริ่มต้น ${baseFare} บาท + ${Math.ceil(d - baseKm)} กม. × ${ratePerKm} บาท/กม. (+${distanceFare} บาท)`;
+  } else {
+    baseFare = isBike
+      ? (settings.ride_bike_base_fare ?? 20)
+      : (settings.ride_car_base_fare ?? 35);
+    const ratePerKm = isBike
+      ? (settings.ride_bike_km_rate ?? 5)
+      : (settings.ride_car_km_rate ?? 10);
+    distanceFare = d > baseKm ? Math.ceil(d - baseKm) * ratePerKm : 0;
+    breakdownBaseText =
+      d <= baseKm
+        ? `ค่าเริ่มต้น ${baseFare} บาท (ไม่เกิน ${baseKm} กม.)`
+        : `ค่าเริ่มต้น ${baseFare} บาท + ${Math.ceil(d - baseKm)} กม. × ${ratePerKm} บาท/กม. (+${distanceFare} บาท)`;
   }
 
   const trafficSurcharge = 0; // Strictly zero per user requirement
@@ -148,14 +209,10 @@ export function calculateRideFare(
   // Estimated travel time (average 35 km/h in district town)
   const durationMinutes = Math.max(3, Math.round((d / 35) * 60) + 2);
 
-  let breakdownText =
-    d <= baseKm
-      ? `ค่าเริ่มต้น ${baseFare} บาท (ไม่เกิน ${baseKm} กม.)`
-      : `ค่าเริ่มต้น ${baseFare} บาท + ${Math.ceil(d - baseKm)} กม. × ${ratePerKm} บาท/กม. (+${distanceFare} บาท)`;
-
+  let breakdownText = breakdownBaseText;
   if (weightFare > 0) {
-    const extraWeightKg = Math.ceil(w - 20);
-    breakdownText += ` + ค่าน้ำหนักส่วนเกิน ${extraWeightKg} กก. × 5฿ (+${weightFare} บาท)`;
+    const extraWeightKg = Math.ceil(w - freeWeightKg);
+    breakdownText += ` + ค่าน้ำหนักส่วนเกิน ${extraWeightKg} กก. × ${overweightPerKg}฿ (+${weightFare} บาท)`;
   }
 
   return {

@@ -1,4 +1,5 @@
-import { calculateDistanceKm, calculateFoodDeliveryFee } from './pricing';
+import * as PricingMod from './pricing';
+const { calculateDistanceKm, calculateFoodDeliveryFee } = PricingMod;
 
 export const MAX_BUNDLE_SHOPS = 5;
 export const MAX_INTER_SHOP_RADIUS_KM = 5.0;
@@ -41,12 +42,16 @@ export interface MultiShopBundleQuote {
  * - > 1.0 km between consecutive shops  -> 5 THB + 5 THB per extra km (rounded up)
  */
 export function calculateBundleHopFee(hopDistanceKm: number): number {
+  const hopCfg =
+    typeof PricingMod.getBundleHopPricingConfig === 'function'
+      ? PricingMod.getBundleHopPricingConfig()
+      : { baseFee: 5, perKmRate: 5 };
   const safeKm = Number.isFinite(hopDistanceKm) ? Math.max(0, Number(hopDistanceKm.toFixed(3))) : 0;
   if (safeKm <= 1.0) {
-    return 5;
+    return hopCfg.baseFee;
   }
   const extraKm = Math.max(1, Math.ceil(Number((safeKm - 1.0).toFixed(3))));
-  return 5 + extraKm * 5;
+  return hopCfg.baseFee + extraKm * hopCfg.perKmRate;
 }
 
 /**
