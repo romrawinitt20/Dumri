@@ -25,6 +25,7 @@ import {
   type LaundryServiceMode,
 } from '../src/utils/laundryPricing';
 import { CompactSelectDropdown, type SelectOption } from '../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { BankLogo } from '../src/components/BankLogo';
 import { TabIcon } from '../src/components/TabIcon';
@@ -362,8 +363,11 @@ export default function LaundryOrderCreateScreen() {
             </Text>
           </View>
         </View>
-        <View style={styles.skyPill}>
-          <Text style={styles.skyPillText}>{tr('GP 0% ค่าตู้', '0% Machine GP')}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="customer" topic="customer_laundry" variantStyle="light" compact />
+          <View style={styles.skyPill}>
+            <Text style={styles.skyPillText}>{tr('GP 0% ค่าตู้', '0% Machine GP')}</Text>
+          </View>
         </View>
       </View>
 

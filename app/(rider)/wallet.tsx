@@ -38,6 +38,7 @@ import {
 import { PromptPayQRCodeCard } from '../../src/components/PromptPayQRCodeCard';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
 import { RollingCurrencyText } from '../../src/components/DumriNumberMotions';
@@ -759,7 +760,8 @@ export default function RiderWalletScreen() {
           pageSubtitle={`${profile?.full_name || 'ไรเดอร์ DUMRI'} (ไรเดอร์)`}
         />
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="rider" topic="rider_wallets" compact />
           <TouchableOpacity
             style={styles.refreshBtn}
             onPress={() => router.push('/(rider)')}

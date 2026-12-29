@@ -31,6 +31,7 @@ import {
 } from '../../src/services/platformSettingsService';
 import { DEFAULT_MERCHANT_VAT_CONFIG, type MerchantVatConfig } from '../../src/utils/vat';
 import { TabIcon } from '../../src/components/TabIcon';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -908,41 +909,44 @@ export default function MerchantReportsScreen() {
           </Text>
         </View>
 
-        {/* Clean 2-Mode Switcher (Wallet option strictly Owner-Only) */}
-        {isOwner && (
-          <View style={styles.modeSwitchPill}>
-            <TouchableOpacity
-              style={[styles.modePillBtn, effectiveMode === 'wallet' && styles.modePillBtnActive]}
-              onPress={() => {
-                setMode('wallet');
-                try {
-                  router.setParams({ mode: 'wallet' } as any);
-                } catch {}
-              }}
-            >
-              <Text
-                style={[styles.modePillText, effectiveMode === 'wallet' && styles.modePillTextActive]}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="merchant" topic="merchant_wallet_insights" compact />
+          {/* Clean 2-Mode Switcher (Wallet option strictly Owner-Only) */}
+          {isOwner && (
+            <View style={styles.modeSwitchPill}>
+              <TouchableOpacity
+                style={[styles.modePillBtn, effectiveMode === 'wallet' && styles.modePillBtnActive]}
+                onPress={() => {
+                  setMode('wallet');
+                  try {
+                    router.setParams({ mode: 'wallet' } as any);
+                  } catch {}
+                }}
               >
-                กระเป๋าเงิน
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.modePillBtn, effectiveMode === 'insights' && styles.modePillBtnActive]}
-              onPress={() => {
-                setMode('insights');
-                try {
-                  router.setParams({ mode: 'insights' } as any);
-                } catch {}
-              }}
-            >
-              <Text
-                style={[styles.modePillText, effectiveMode === 'insights' && styles.modePillTextActive]}
+                <Text
+                  style={[styles.modePillText, effectiveMode === 'wallet' && styles.modePillTextActive]}
+                >
+                  กระเป๋าเงิน
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modePillBtn, effectiveMode === 'insights' && styles.modePillBtnActive]}
+                onPress={() => {
+                  setMode('insights');
+                  try {
+                    router.setParams({ mode: 'insights' } as any);
+                  } catch {}
+                }}
               >
-                เชิงลึก
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
+                <Text
+                  style={[styles.modePillText, effectiveMode === 'insights' && styles.modePillTextActive]}
+                >
+                  เชิงลึก
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
       </View>
 
       {/* ============================================================

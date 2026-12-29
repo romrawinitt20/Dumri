@@ -33,6 +33,7 @@ import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import {
   launchGoogleMapsGpsNavigation,
   parseValidCoord,
@@ -1780,6 +1781,17 @@ export default function RiderActiveJobScreen() {
         />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton
+            app="rider"
+            topic={
+              activeOrder?.status === 'picked_up' || activeOrder?.status === 'delivering'
+                ? 'rider_dropoff_chat'
+                : 'rider_pickup'
+            }
+            compact
+            labelTh="? ภาพสอน"
+            labelEn="? Visual"
+          />
           <TouchableOpacity
             style={{
               flexDirection: 'row',

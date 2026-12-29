@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -19,6 +19,7 @@ import { CompactSelectDropdown, type SelectOption } from '../../src/components/C
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { TabIcon } from '../../src/components/TabIcon';
+import { VisualUserGuideView } from '../../src/components/VisualUserGuideView';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
 
@@ -32,12 +33,28 @@ const QUICK_CHIPS = [
 export default function RiderGuideScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const params = useLocalSearchParams<{ q?: string }>();
+  const params = useLocalSearchParams<{ q?: string; topic?: string; from?: string }>();
   const safeBottom = useSafeSheetPadding(24);
   const riderId = Number(profile?.id || 0);
 
   const initialQuery = typeof params.q === 'string' ? params.q : '';
+  const initialTab: 'visual' | 'rules' =
+    typeof params.topic === 'string' && params.topic.trim().length > 0
+      ? 'visual'
+      : initialQuery.trim().length > 0
+      ? 'rules'
+      : 'visual';
+  const [activeTab, setActiveTab] = useState<'visual' | 'rules'>(initialTab);
   const [query, setQuery] = useState<string>(initialQuery);
+
+  useEffect(() => {
+    if (typeof params.topic === 'string' && params.topic.trim().length > 0) {
+      setActiveTab('visual');
+    } else if (typeof params.q === 'string' && params.q.trim().length > 0) {
+      setQuery(params.q);
+      setActiveTab('rules');
+    }
+  }, [params.topic, params.q]);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [expandAllMode, setExpandAllMode] = useState(false);
@@ -95,11 +112,54 @@ export default function RiderGuideScreen() {
         </TouchableOpacity>
         <DumriHeaderLogo
           pageTitle="คู่มือไรเดอร์ & กฎการเงิน"
-          pageSubtitle="วิธีแก้ปัญหาหน้างาน • กฎรับงานเงินสด • เกณฑ์การเคลม"
+          pageSubtitle="คู่มือภาพครบ 7 หน้า • กฎรับงานเงินสด • เกณฑ์เคลม"
           style={{ flex: 1 }}
         />
       </View>
 
+      {/* 2-Tab Switcher: Visual Step-by-Step Guide + Financial/Claims Rules */}
+      <View style={styles.tabSwitchRow}>
+        <TouchableOpacity
+          style={[styles.tabSwitchBtn, activeTab === 'visual' && styles.tabSwitchBtnActive]}
+          onPress={() => setActiveTab('visual')}
+          activeOpacity={0.85}
+        >
+          <Text
+            style={[
+              styles.tabSwitchText,
+              activeTab === 'visual' && styles.tabSwitchTextActive,
+            ]}
+            numberOfLines={1}
+          >
+            📱 วิธีใช้ทีละหน้า (ภาพประกอบ)
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabSwitchBtn, activeTab === 'rules' && styles.tabSwitchBtnActive]}
+          onPress={() => setActiveTab('rules')}
+          activeOpacity={0.85}
+        >
+          <Text
+            style={[
+              styles.tabSwitchText,
+              activeTab === 'rules' && styles.tabSwitchTextActive,
+            ]}
+            numberOfLines={1}
+          >
+            ⚖️ กฎการเงิน &amp; เคลม
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {activeTab === 'visual' ? (
+        <VisualUserGuideView
+          app="rider"
+          initialTopic={typeof params.topic === 'string' ? params.topic : undefined}
+          inlineReturn={params.from === 'inline'}
+          embedded
+          onBack={handleBack}
+        />
+      ) : (
       <ScrollView
         contentContainerStyle={[styles.scrollContent, { paddingBottom: safeBottom + 28 }]}
         keyboardShouldPersistTaps="handled"
@@ -303,6 +363,7 @@ export default function RiderGuideScreen() {
           <Text style={styles.reportCtaText}>⚠️ แจ้งปัญหา / ติดต่อแอดมินประจำโซน</Text>
         </TouchableOpacity>
       </ScrollView>
+      )}
 
       <ReportIssueModal
         visible={reportModalVisible}
@@ -340,6 +401,39 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   backArrow: { color: '#0F172A', fontSize: 13, ...makeFontStyle('800') },
+  tabSwitchRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  tabSwitchBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabSwitchBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  tabSwitchText: {
+    fontSize: 12,
+    color: '#334155',
+    ...makeFontStyle('700'),
+  },
+  tabSwitchTextActive: {
+    color: '#FACC15',
+    ...makeFontStyle('800'),
+  },
   scrollContent: {
     padding: 16,
     gap: 12,

@@ -19,6 +19,7 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { MerchantStaffService } from '../../src/services/merchantStaffService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { TabIcon } from '../../src/components/TabIcon';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import {
   MERCHANT_PERMISSION_CATALOG,
   MERCHANT_ROLE_LABELS,
@@ -297,14 +298,17 @@ export default function MerchantStaffScreen() {
               <Text style={styles.backArrow}>←</Text>
             </TouchableOpacity>
             <Text style={styles.headerTitle}>รายชื่อพนักงาน</Text>
-            <TouchableOpacity
-              style={styles.filterIconBtn}
-              onPress={() => setFilterSheetVisible(true)}
-            >
-              <Text style={styles.filterIconText}>
-                {roleFilter === 'all' ? '▽' : '▼'}
-              </Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <ScreenGuideHelpButton app="merchant" topic="merchant_staff_rbac" compact />
+              <TouchableOpacity
+                style={styles.filterIconBtn}
+                onPress={() => setFilterSheetVisible(true)}
+              >
+                <Text style={styles.filterIconText}>
+                  {roleFilter === 'all' ? '▽' : '▼'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Clean Search Bar (Screenshot 2) */}

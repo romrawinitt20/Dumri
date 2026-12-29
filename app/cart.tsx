@@ -22,6 +22,7 @@ import {
 } from '../src/utils/pricing';
 import { useUserLocation, isLocatingPlaceholder } from '../src/utils/userLocation';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { makeFontStyle } from '../src/theme/typography';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
@@ -383,13 +384,16 @@ export default function CustomerCartScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity
-          onPress={clearCart}
-          style={styles.headerIconBtn}
-          activeOpacity={0.75}
-        >
-          <CleanLineIcon name="trash" size={20} color="#EF4444" />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="customer" topic="customer_cart_multishop" compact />
+          <TouchableOpacity
+            onPress={clearCart}
+            style={styles.headerIconBtn}
+            activeOpacity={0.75}
+          >
+            <CleanLineIcon name="trash" size={20} color="#EF4444" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView

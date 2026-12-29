@@ -43,6 +43,7 @@ import { AccountDeletionService } from '../../src/services/accountDeletionServic
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { formatThaiPhoneDisplay, isValidThaiPhone, normalizeThaiPhone } from '../../src/utils/phoneUtils';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
@@ -589,6 +590,20 @@ export default function CustomerProfileScreen() {
               <CleanLineIcon name="card" size={20} color="#111827" />
             </View>
             <Text style={styles.menuLabel}>{tr('ช่องทางการชำระเงิน', 'Payment Methods')}</Text>
+            <CleanLineIcon name="chevron-right" size={18} color="#374151" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => router.push('/user-guide?app=customer' as any)}
+            activeOpacity={0.75}
+          >
+            <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
+              <Text style={{ fontSize: 16 }}>📖</Text>
+            </View>
+            <Text style={styles.menuLabel}>
+              {tr('คู่มือการใช้งานแอป (ภาพประกอบ)', 'App Visual User Guide')}
+            </Text>
             <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
 

@@ -33,6 +33,7 @@ import { StorageUploadService } from '../../src/services/storageUploadService';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
@@ -1113,6 +1114,31 @@ export default function CustomerSupportScreen() {
                 </Text>
               </View>
             </View>
+
+            <TouchableOpacity
+              style={{
+                backgroundColor: '#FEF9C3',
+                borderWidth: 1.2,
+                borderColor: '#FACC15',
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+              onPress={() => router.push('/user-guide?app=customer' as any)}
+              activeOpacity={0.85}
+            >
+              <Text style={{ fontSize: 12.5, color: '#854D0E', ...makeFontStyle('800'), flex: 1 }}>
+                {tr(
+                  '📖 เปิดคู่มือภาพสอนใช้งานแอป Dumri ทุกหน้า',
+                  '📖 Open Visual User Guide (All 8 Screens)'
+                )}
+              </Text>
+              <Text style={{ fontSize: 14, color: '#854D0E', ...makeFontStyle('900') }}>→</Text>
+            </TouchableOpacity>
 
             {/* List of Tickets / Issues */}
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>

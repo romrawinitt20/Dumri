@@ -41,6 +41,7 @@ import {
   type MerchantDaySchedule,
 } from '../../src/services/merchantHoursService';
 import { TabIcon } from '../../src/components/TabIcon';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { CountdownRingBadge } from '../../src/components/DumriNumberMotions';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
@@ -787,6 +788,7 @@ export default function MerchantOrdersScreen() {
         </View>
 
         <View style={styles.topHeaderRight}>
+          <ScreenGuideHelpButton app="merchant" topic="merchant_orders" compact />
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={() => {

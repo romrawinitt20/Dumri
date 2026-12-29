@@ -41,6 +41,7 @@ import { WhiteHomeIcon } from '../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../src/components/TabIcon';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import {
   AnimatedHeartLikeButton,
   AnimatedStarRatingRow,
@@ -992,7 +993,8 @@ export default function OrderTrackingScreen() {
         <Text style={styles.headerTitle}>
           {tr(`ออเดอร์ #${String(orderNo || '').replace(/^DMR-/, '')}`, `Order #${String(orderNo || '').replace(/^DMR-/, '')}`)}
         </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="customer" topic="customer_order_tracking" compact />
           <TouchableOpacity
             onPress={() => router.push('/(customer)')}
             style={styles.refreshBtn}

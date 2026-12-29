@@ -26,6 +26,7 @@ import {
   flattenSelectedGroupOptions,
 } from '../src/utils/menuOptionGroups';
 import { useUserLocation } from '../src/utils/userLocation';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import {
   LAUNCH_HUB_COORDINATES,
   resolveFoodDeliveryDistanceAndFee,
@@ -924,6 +925,11 @@ export default function ShopDetailScreen() {
             </TouchableOpacity>
 
             <View style={styles.heroTopRightGroup}>
+              <ScreenGuideHelpButton
+                app="customer"
+                topic="customer_shop"
+                variantStyle="floatingCircle"
+              />
               <AnimatedHeartLikeButton
                 active={isFavorite}
                 size={20}

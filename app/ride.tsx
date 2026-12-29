@@ -43,6 +43,7 @@ import {
   CleanLineIcon,
 } from '../src/components/CustomerGrabIcons';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import {
   DumriCoinService,
   MAX_COINS_PER_ORDER,
@@ -1878,14 +1879,17 @@ export default function CustomerRideScreen() {
                 </View>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.hubMapPillBtn}
-                onPress={() => openMapPicker(hubEditTarget)}
-                activeOpacity={0.85}
-              >
-                <FoldedMapSvg size={15} color="#111827" />
-                <Text style={styles.hubMapPillText}>{tr('แผนที่', 'Map')}</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <ScreenGuideHelpButton app="customer" topic="customer_ride_parcel" variantStyle="light" compact />
+                <TouchableOpacity
+                  style={styles.hubMapPillBtn}
+                  onPress={() => openMapPicker(hubEditTarget)}
+                  activeOpacity={0.85}
+                >
+                  <FoldedMapSvg size={15} color="#111827" />
+                  <Text style={styles.hubMapPillText}>{tr('แผนที่', 'Map')}</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Big Elevated Search Input Pill */}

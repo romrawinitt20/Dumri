@@ -27,6 +27,7 @@ import {
   isPromotionWithinWindow,
 } from '../../src/services/promotionService';
 import { TabIcon } from '../../src/components/TabIcon';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { SafeRemoteImage } from '../../src/components/SafeRemoteImage';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
@@ -971,16 +972,19 @@ export default function MerchantMenuScreen() {
           <Text style={styles.headerTitle}>เมนู</Text>
         </View>
 
-        <TouchableOpacity
-          style={styles.searchBtn}
-          onPress={() => {
-            setSearchOpen((v) => !v);
-            if (searchOpen) setSearchQuery('');
-          }}
-          accessibilityLabel="ค้นหาเมนู"
-        >
-          <TabIcon name="search" size={20} color={MERCHANT_COLORS.goldDark} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="merchant" topic="merchant_menu_stock" compact />
+          <TouchableOpacity
+            style={styles.searchBtn}
+            onPress={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) setSearchQuery('');
+            }}
+            accessibilityLabel="ค้นหาเมนู"
+          >
+            <TabIcon name="search" size={20} color={MERCHANT_COLORS.goldDark} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {searchOpen && (

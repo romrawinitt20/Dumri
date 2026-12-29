@@ -15,6 +15,7 @@ import { showAlert } from '../src/utils/alert';
 import { useCart } from '../src/context/CartContext';
 import { useAuth } from '../src/context/AuthContext';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import {
   getUserAddresses,
   saveAddress,
@@ -874,7 +875,7 @@ export default function CustomerCheckoutScreen() {
           <CleanLineIcon name="arrow-left" size={22} color="#111827" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{tr('ยืนยันคำสั่งซื้อ', 'Checkout')}</Text>
-        <View style={styles.headerIconBtn} />
+        <ScreenGuideHelpButton app="customer" topic="customer_checkout" compact />
       </View>
 
       <ScrollView

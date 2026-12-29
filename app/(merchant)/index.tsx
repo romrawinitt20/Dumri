@@ -22,6 +22,7 @@ import { LaundryService } from '../../src/services/laundryService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getMerchantGpTier, calculateMerchantPlatformFee } from '../../src/utils/pricing';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { AnimatedBellBadge } from '../../src/components/DumriNumberMotions';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
@@ -730,11 +731,11 @@ export default function MerchantHomeScreen() {
     },
     {
       id: 'guide',
-      label: 'คู่มือร้านใหม่',
+      label: 'คู่มือใช้งานแอป',
       icon: 'book',
       iconColor: '#B45309',
       tileBg: '#FEF3C7',
-      onPress: () => setGuideModalVisible(true),
+      onPress: () => router.push('/user-guide?app=merchant' as any),
     },
     {
       id: 'problem-guide',
@@ -824,7 +825,8 @@ export default function MerchantHomeScreen() {
           </TouchableOpacity>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="merchant" topic="merchant_hub" compact />
           <TouchableOpacity
             style={styles.headerGearBtn}
             onPress={() => router.push('/(merchant)/orders' as any)}
@@ -1083,6 +1085,20 @@ export default function MerchantHomeScreen() {
                 </View>
               ))}
             </ScrollView>
+            <TouchableOpacity
+              style={[
+                styles.modalPrimaryBtn,
+                { backgroundColor: '#FEF9C3', borderWidth: 1, borderColor: '#FACC15', marginBottom: 8 },
+              ]}
+              onPress={() => {
+                setGuideModalVisible(false);
+                router.push('/user-guide?app=merchant' as any);
+              }}
+            >
+              <Text style={[styles.modalPrimaryBtnText, { color: '#854D0E' }]}>
+                เปิดศูนย์คู่มือภาพครบทุกหน้า →
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.modalPrimaryBtn}
               onPress={() => setGuideModalVisible(false)}

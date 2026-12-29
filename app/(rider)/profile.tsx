@@ -27,6 +27,7 @@ import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { BankLogo } from '../../src/components/BankLogo';
 import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
@@ -628,14 +629,17 @@ export default function RiderProfileScreen() {
           />
         </View>
 
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={loadData}
-          activeOpacity={0.8}
-          accessibilityLabel="รีเฟรชข้อมูล"
-        >
-          <WhiteRefreshIcon size={18} color="#0F172A" />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="rider" topic="rider_profile_kyc" compact />
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={loadData}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
+          >
+            <WhiteRefreshIcon size={18} color="#0F172A" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>

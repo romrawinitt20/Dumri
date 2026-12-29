@@ -31,6 +31,7 @@ import {
   type LaundryProviderMode,
 } from '../../src/utils/laundryPricing';
 import { CompactSelectDropdown, type SelectOption } from '../../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { CountdownRingBadge } from '../../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -453,12 +454,15 @@ export default function MerchantLaundryControlScreen() {
             </Text>
           </View>
         </View>
-        <TouchableOpacity
-          style={styles.reportPillBtn}
-          onPress={() => router.push('/(merchant)/reports?mode=wallet' as any)}
-        >
-          <Text style={styles.reportPillText}>กระเป๋าเงิน</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="merchant" topic="merchant_laundry" variantStyle="light" compact />
+          <TouchableOpacity
+            style={styles.reportPillBtn}
+            onPress={() => router.push('/(merchant)/reports?mode=wallet' as any)}
+          >
+            <Text style={styles.reportPillText}>กระเป๋าเงิน</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Top Mode Switcher */}

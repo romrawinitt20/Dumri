@@ -124,6 +124,7 @@ export default function RootLayout() {
             <Stack.Screen name="sos" options={{ headerShown: false }} />
             <Stack.Screen name="cart" options={{ headerShown: false }} />
             <Stack.Screen name="checkout" options={{ headerShown: false }} />
+            <Stack.Screen name="user-guide" options={{ headerShown: false }} />
             <Stack.Screen name="(merchant)" options={{ headerShown: false }} />
             <Stack.Screen name="(rider)" options={{ headerShown: false }} />
             <Stack.Screen name="(admin)" options={{ headerShown: false }} />

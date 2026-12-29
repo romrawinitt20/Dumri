@@ -420,6 +420,12 @@ export default function MerchantSettingsScreen() {
       onPress: () => setReportModalVisible(true),
     },
     {
+      id: 'visual-user-guide',
+      label: 'คู่มือการใช้งานแอปร้านค้า (ภาพประกอบ)',
+      icon: 'book',
+      onPress: () => router.push('/user-guide?app=merchant' as any),
+    },
+    {
       id: 'problem-guide',
       label: 'คู่มือแก้ปัญหา & กฎเคลม',
       icon: 'book',

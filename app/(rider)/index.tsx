@@ -32,6 +32,7 @@ import { AnimatedBellBadge, RiderUrgentCountdownRing } from '../../src/component
 import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { useRiderLocation, syncRiderLocationOnWakeup } from '../../src/utils/riderLocation';
 import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
@@ -1274,6 +1275,7 @@ export default function RiderHomeScreen() {
             </Text>
           </TouchableOpacity>
 
+          <ScreenGuideHelpButton app="rider" topic="rider_job_board" compact />
           <TouchableOpacity
             style={[styles.refreshBtn, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}
             onPress={() => {
@@ -1538,7 +1540,7 @@ export default function RiderHomeScreen() {
               คู่มือไรเดอร์ & กฎรับงานเงินสด
             </Text>
             <Text style={{ fontSize: 11.5, color: '#0369A1', marginTop: 1 }} numberOfLines={2}>
-              ค้นหาวิธีแก้ปัญหาหน้างาน • เติมเงินรับงานสด • เกณฑ์เคลม
+              ภาพประกอบสอนใช้ครบ 7 หน้า • เติมเงินรับงานสด • กฎข้อ 26 &amp; เคลม
             </Text>
           </View>
           <View

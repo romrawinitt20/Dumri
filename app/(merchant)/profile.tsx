@@ -19,6 +19,7 @@ import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useAuth } from '../../src/context/AuthContext';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { TabIcon } from '../../src/components/TabIcon';
+import { ScreenGuideHelpButton } from '../../src/components/ScreenGuideHelpButton';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
@@ -638,7 +639,7 @@ export default function MerchantProfileScreen() {
           <Text style={styles.backArrow}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{headerTitle}</Text>
-        <View style={{ width: 34 }} />
+        <ScreenGuideHelpButton app="merchant" topic="merchant_profile_pos" compact />
       </View>
 
       {/* ============================================================
@@ -711,6 +712,15 @@ export default function MerchantProfileScreen() {
                 </Text>
                 <Text style={styles.rowChevron}>›</Text>
               </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.listRow}
+              onPress={() => router.push('/user-guide?app=merchant' as any)}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>คู่มือการใช้งานแอปร้านค้า (ภาพประกอบ)</Text>
+              <Text style={styles.rowChevron}>›</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

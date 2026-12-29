@@ -27,6 +27,7 @@ import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
 import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { CountdownRingBadge } from '../src/components/DumriNumberMotions';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../src/utils/alert';
 import { callPhoneNumber } from '../src/utils/phoneCall';
@@ -280,8 +281,11 @@ export default function LaundryOrderTrackingScreen() {
             {tr('ออเดอร์', 'Order')} #{order.order_no} • {order.shop_name}
           </Text>
         </View>
-        <View style={[styles.statusBadge, { backgroundColor: meta.badgeBg }]}>
-          <Text style={[styles.statusBadgeText, { color: meta.badgeText }]}>{statusLabel}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="customer" topic="customer_laundry" variantStyle="light" compact />
+          <View style={[styles.statusBadge, { backgroundColor: meta.badgeBg }]}>
+            <Text style={[styles.statusBadgeText, { color: meta.badgeText }]}>{statusLabel}</Text>
+          </View>
         </View>
       </View>
 
