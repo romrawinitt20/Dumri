@@ -2,6 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Linking, Platform } from 'react-native';
 import { GOOGLE_FONTS_STYLESHEET_URL, WEB_FONT_STACK } from '../theme/fontTokens';
 import { supabase } from '../lib/supabase';
+import {
+  resolveAdminMapShopVisual,
+  type AdminMapShopVisualKind,
+} from '../constants/storeCategories';
 
 // Neutral launch-area center fallback (อ.ศรีธาตุ, จ.อุดรธานี) used only when map receives no finite center coords
 const DEFAULT_LAUNCH_CENTER_LAT = 17.1856;
@@ -34,6 +38,9 @@ export interface FleetShop {
   is_open: boolean;
   active_orders: number;
   rating: number;
+  business_type?: string;
+  description?: string;
+  shop_kind?: AdminMapShopVisualKind;
 }
 
 export interface DispatchMessage {
@@ -361,13 +368,27 @@ export const FleetService = {
 
       const mergedRows: any[] = [];
       const seenIds = new Set<number>();
+      const laundryProviderIds = new Set<number>();
+
+      if (!laundryRes.error && Array.isArray(laundryRes.data)) {
+        for (const row of laundryRes.data as any[]) {
+          const id = Number(row.user_id ?? row.merchant_id ?? row.id);
+          if (Number.isFinite(id) && id > 0) {
+            laundryProviderIds.add(id);
+          }
+        }
+      }
 
       if (!foodRes.error && Array.isArray(foodRes.data)) {
         for (const row of foodRes.data as any[]) {
           const id = Number(row.user_id ?? row.merchant_id ?? row.id);
           if (Number.isFinite(id) && id > 0 && !seenIds.has(id)) {
             seenIds.add(id);
-            mergedRows.push(row);
+            mergedRows.push(
+              laundryProviderIds.has(id)
+                ? { ...row, business_type: 'laundry', category: row.category || 'ร้านซักอบรีด' }
+                : row
+            );
           }
         }
       }
@@ -379,6 +400,7 @@ export const FleetService = {
             mergedRows.push({
               ...row,
               user_id: id,
+              business_type: 'laundry',
               category: row.category || 'ร้านซักอบรีด',
             });
           }
@@ -439,10 +461,24 @@ export const FleetService = {
           ? rawLng
           : 0;
 
+        const isLaundry =
+          laundryProviderIds.has(id) ||
+          String(row.business_type || '').trim().toLowerCase() === 'laundry';
+        const businessType = isLaundry ? 'laundry' : String(row.business_type || 'food');
+        const name = String(row.shop_name || `ร้านค้า #${id}`);
+        const category = String(row.category || (isLaundry ? 'ร้านซักอบรีด' : 'ร้านอาหาร'));
+        const description = String(row.description || '');
+        const visual = resolveAdminMapShopVisual({
+          category,
+          businessType,
+          description,
+          name,
+        });
+
         return {
           id,
-          name: String(row.shop_name || `ร้านค้า #${id}`),
-          category: String(row.category || 'ร้านอาหาร'),
+          name,
+          category,
           phone: String(row.phone || ''),
           address: custom?.address || String(row.address_text || ''),
           lat,
@@ -450,6 +486,9 @@ export const FleetService = {
           is_open: Boolean(row.is_open),
           active_orders: activeCounts.get(id) || 0,
           rating: Number.isFinite(Number(row.rating_avg)) ? Number(row.rating_avg) : 0,
+          business_type: businessType,
+          description,
+          shop_kind: visual.kind,
         };
       });
     } catch {
@@ -759,7 +798,27 @@ export const FleetService = {
       opacity: 0.85;
     }
     .pin-shop {
-      background: #2563EB;
+      background: #E11D48;
+      border-color: #FFFFFF;
+    }
+    .pin-shop-food {
+      background: #E11D48;
+      border-color: #FFFFFF;
+    }
+    .pin-shop-drink {
+      background: #9333EA;
+      border-color: #FFFFFF;
+    }
+    .pin-shop-laundry {
+      background: #0284C7;
+      border-color: #FFFFFF;
+    }
+    .pin-shop-grocery {
+      background: #0D9488;
+      border-color: #FFFFFF;
+    }
+    .pin-shop-hardware {
+      background: #4F46E5;
       border-color: #FFFFFF;
     }
     .pin-shop-closed {
@@ -1073,6 +1132,38 @@ export const FleetService = {
     var shopLayerGroup = L.featureGroup();
     var currentTab = initialTab || 'riders';
 
+    var SHOP_VISUAL_MAP = {
+      food: { kind: 'food', icon: '🍽️', labelTh: 'ร้านอาหาร' },
+      drink: { kind: 'drink', icon: '🧋', labelTh: 'เครื่องดื่ม/คาเฟ่' },
+      laundry: { kind: 'laundry', icon: '🧺', labelTh: 'ร้านซัก-อบผ้า' },
+      grocery: { kind: 'grocery', icon: '🛒', labelTh: 'ร้านของชำ/ของสด' },
+      hardware: { kind: 'hardware', icon: '🛠️', labelTh: 'ร้านวัสดุ/อุปกรณ์' }
+    };
+    var SHOP_GENERIC_CATS = { '': 1, 'อื่นๆ': 1, 'อื่น ๆ': 1, 'other': 1, 'ร้านค้า': 1, 'ร้านอาหาร': 1 };
+    function matchShopVisualKind(text, allowFood) {
+      if (!text) return null;
+      if (/ซัก|อบผ้า|ซักอบรีด|ร้านซัก|ตู้ซัก|รีดผ้า|laundry|wash/i.test(text)) return 'laundry';
+      if (/วัสดุก่อสร้าง|อุปกรณ์ช่าง|ฮาร์ดแวร์|เครื่องมือ|อุปกรณ์ไฟฟ้า|อุปกรณ์ประปา|อุปกรณ์เกษตร|ร้านอุปกรณ์|ร้านวัสดุ|อุปกรณ์|ท่อ|ปูน|สีทาบ้าน|น็อต|สกรู|ประปา|ไฟฟ้า|hardware|tool|construction|equipment/i.test(text)) return 'hardware';
+      if (/ของชำ|มินิมาร์ท|โชห่วย|ของสด|ผักสด|ผักผลไม้|ผลไม้|เนื้อสัตว์|หมูสด|ไก่สด|อาหารทะเล|ปลาสด|ไข่สด|ตลาดสด|ของใช้ในครัวเรือน|เครื่องเขียน|เบ็ดเตล็ด|ซุปเปอร์|ซูเปอร์|grocery|minimart|convenience|fresh|produce|meat|seafood|stationery/i.test(text)) return 'grocery';
+      if (/เครื่องดื่ม|ชา-กาแฟ|ชานม|ชาไข่มุก|กาแฟ|คาเฟ่|น้ำปั่น|สมูทตี้|น้ำผลไม้|เบเกอรี่|ของหวาน|เค้ก|ไอศกรีม|ขนมหวาน|drink|beverage|cafe|coffee|tea|boba|bakery|dessert/i.test(text)) return 'drink';
+      if (allowFood && /อาหาร|ข้าวมันไก่|ก๋วยเตี๋ยว|บะหมี่|ส้มตำ|ยำ|อีสาน|ทานเล่น|ตามสั่ง|พิซซ่า|ซูชิ|ราเมน|สเต็ก|เบอร์เกอร์|ไก่ทอด|หมูกระทะ|ชาบู|food|restaurant|noodle/i.test(text)) return 'food';
+      return null;
+    }
+    function resolveShopVisual(s) {
+      if (s && s.shop_kind && SHOP_VISUAL_MAP[s.shop_kind]) return SHOP_VISUAL_MAP[s.shop_kind];
+      var bType = String((s && s.business_type) || '').trim().toLowerCase();
+      if (bType === 'laundry') return SHOP_VISUAL_MAP.laundry;
+      var cat = String((s && s.category) || '').trim().toLowerCase();
+      if (cat && !SHOP_GENERIC_CATS[cat]) {
+        var catKind = matchShopVisualKind(cat, true);
+        if (catKind) return SHOP_VISUAL_MAP[catKind];
+      }
+      var fallback = (String((s && s.name) || '') + ' ' + String((s && s.description) || '')).toLowerCase();
+      var fbKind = matchShopVisualKind(fallback, false);
+      if (fbKind) return SHOP_VISUAL_MAP[fbKind];
+      return SHOP_VISUAL_MAP.food;
+    }
+
     function rebuildMarkers(nextRiders, nextShops) {
       riders = Array.isArray(nextRiders) ? nextRiders : [];
       shops = Array.isArray(nextShops) ? nextShops : [];
@@ -1165,10 +1256,12 @@ export const FleetService = {
         var safeShopPhoneText = escapeHtml(s.phone || '-');
         var telHref = safeTel(s.phone);
         var isShopOpen = s.is_open !== false;
+        var shopVis = resolveShopVisual(s);
+        var shopPinCls = isShopOpen ? ('pin-shop pin-shop-' + shopVis.kind) : 'pin-shop-closed';
 
         var iconHtml =
           '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + sId + '">' +
-            '<div class="pin-circle ' + (isShopOpen ? 'pin-shop' : 'pin-shop-closed') + '">🏪</div>' +
+            '<div class="pin-circle ' + shopPinCls + '">' + shopVis.icon + '</div>' +
             '<div class="pin-label-pill">' +
               '<span class="' + (isShopOpen ? 'online-indicator' : 'offline-indicator') + '"></span>' +
               '<span>' + safeShopShort + (isShopOpen ? '' : ' (ปิดร้าน)') + '</span>' +
@@ -1187,12 +1280,12 @@ export const FleetService = {
         var popupHtml =
           '<div class="popup-container">' +
             '<div class="popup-header">' +
-              '<span class="popup-title">🏪 ' + safeShopName + '</span>' +
+              '<span class="popup-title">' + shopVis.icon + ' ' + safeShopName + '</span>' +
               '<span class="popup-badge ' + (isShopOpen ? 'badge-green' : 'badge-red') + '">' +
                 (isShopOpen ? '🟢 เปิดร้านค้า' : '🔴 ปิดร้าน') +
               '</span>' +
             '</div>' +
-            '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + safeCategory + ' | <span style="color: #FACC15;">★</span> ' + safeRating + '</div>' +
+            '<div class="popup-row">' + shopVis.icon + ' <b>หมวดหมู่:</b> ' + safeCategory + ' | <span style="color: #FACC15;">★</span> ' + safeRating + '</div>' +
             '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + safeAddress + '</div>' +
             '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + sLat.toFixed(5) + ', ' + sLng.toFixed(5) + '</div>' +
             (isShopOpen

@@ -98,6 +98,7 @@ import {
   type CloudWatchdogSuspendedAccount,
 } from '../../src/services/cloudWatchdogService';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { resolveAdminMapShopVisual } from '../../src/constants/storeCategories';
 import { getMerchantGpTier } from '../../src/utils/pricing';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
@@ -2493,6 +2494,16 @@ export default function AdminDashboardScreen() {
                     ) : (
                       fleetSearchSuggestions.map((item) => {
                         const isRider = item.kind === 'rider';
+                        const isShopOpen = item.kind === 'shop' && item.shop.is_open;
+                        const shopVis =
+                          item.kind === 'shop'
+                            ? resolveAdminMapShopVisual({
+                                category: item.shop.category,
+                                businessType: item.shop.business_type,
+                                description: item.shop.description,
+                                name: item.shop.name,
+                              })
+                            : null;
                         const title = isRider ? item.rider.name : item.shop.name;
                         const sub = isRider
                           ? `${item.rider.plate || '-'} • ${item.rider.status_text} • ${item.rider.location_name || '-'}`
@@ -2510,8 +2521,20 @@ export default function AdminDashboardScreen() {
                             }
                             activeOpacity={0.75}
                           >
-                            <View style={styles.fleetSearchResultIcon}>
-                              <Text style={{ fontSize: 15 }}>{isRider ? '🛵' : '🏪'}</Text>
+                            <View
+                              style={[
+                                styles.fleetSearchResultIcon,
+                                shopVis && isShopOpen
+                                  ? {
+                                      backgroundColor: shopVis.badgeBgColor,
+                                      borderColor: shopVis.badgeBorderColor,
+                                    }
+                                  : null,
+                              ]}
+                            >
+                              <Text style={{ fontSize: 15 }}>
+                                {isRider ? '🛵' : shopVis?.icon || '🍽️'}
+                              </Text>
                             </View>
                             <View style={{ flex: 1, minWidth: 0 }}>
                               <Text style={styles.fleetSearchResultTitle} numberOfLines={1}>
@@ -2978,6 +3001,12 @@ export default function AdminDashboardScreen() {
                   const isSelected = selectedShop?.id === s.id;
                   const isFocused = focusTarget?.type === 'shop' && focusTarget.id === s.id;
                   const isClosed = !s.is_open;
+                  const shopVis = resolveAdminMapShopVisual({
+                    category: s.category,
+                    businessType: s.business_type,
+                    description: s.description,
+                    name: s.name,
+                  });
                   return (
                     <View
                       key={`shop-${s.id}`}
@@ -2989,8 +3018,19 @@ export default function AdminDashboardScreen() {
                     >
                       <View style={styles.itemHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                          <View style={[styles.shopAvatarBadge, isClosed && { backgroundColor: '#F1F5F9' }]}>
-                            <Text style={styles.riderAvatarText}>🏪</Text>
+                          <View
+                            style={[
+                              styles.shopAvatarBadge,
+                              !isClosed
+                                ? {
+                                    backgroundColor: shopVis.badgeBgColor,
+                                    borderWidth: 1,
+                                    borderColor: shopVis.badgeBorderColor,
+                                  }
+                                : { backgroundColor: '#F1F5F9' },
+                            ]}
+                          >
+                            <Text style={styles.riderAvatarText}>{shopVis.icon}</Text>
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={[styles.itemTitle, isClosed && { color: '#475569' }]}>{s.name}</Text>

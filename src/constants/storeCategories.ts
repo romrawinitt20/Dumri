@@ -73,3 +73,98 @@ export function buildStoreCategoryDropdownOptions(currentCategory?: string): Sel
   }
   return base;
 }
+
+export type AdminMapShopVisualKind = 'food' | 'drink' | 'laundry' | 'grocery' | 'hardware';
+
+export interface AdminMapShopVisualMeta {
+  kind: AdminMapShopVisualKind;
+  icon: string;
+  labelTh: string;
+  pinBgColor: string;
+  badgeBgColor: string;
+  badgeBorderColor: string;
+}
+
+export const ADMIN_MAP_SHOP_VISUALS: Record<AdminMapShopVisualKind, AdminMapShopVisualMeta> = {
+  food: {
+    kind: 'food',
+    icon: '🍽️',
+    labelTh: 'ร้านอาหาร',
+    pinBgColor: '#E11D48',
+    badgeBgColor: '#FFE4E6',
+    badgeBorderColor: '#FDA4AF',
+  },
+  drink: {
+    kind: 'drink',
+    icon: '🧋',
+    labelTh: 'เครื่องดื่ม/คาเฟ่',
+    pinBgColor: '#9333EA',
+    badgeBgColor: '#F3E8FF',
+    badgeBorderColor: '#D8B4FE',
+  },
+  laundry: {
+    kind: 'laundry',
+    icon: '🧺',
+    labelTh: 'ร้านซัก-อบผ้า',
+    pinBgColor: '#0284C7',
+    badgeBgColor: '#E0F2FE',
+    badgeBorderColor: '#7DD3FC',
+  },
+  grocery: {
+    kind: 'grocery',
+    icon: '🛒',
+    labelTh: 'ร้านของชำ/ของสด',
+    pinBgColor: '#0D9488',
+    badgeBgColor: '#CCFBF1',
+    badgeBorderColor: '#5EEAD4',
+  },
+  hardware: {
+    kind: 'hardware',
+    icon: '🛠️',
+    labelTh: 'ร้านวัสดุ/อุปกรณ์',
+    pinBgColor: '#4F46E5',
+    badgeBgColor: '#EEF2FF',
+    badgeBorderColor: '#A5B4FC',
+  },
+};
+
+const LAUNDRY_VISUAL_RE = /ซัก|อบผ้า|ซักอบรีด|ร้านซัก|ตู้ซัก|รีดผ้า|laundry|wash/i;
+const HARDWARE_VISUAL_RE =
+  /วัสดุก่อสร้าง|อุปกรณ์ช่าง|ฮาร์ดแวร์|เครื่องมือ|อุปกรณ์ไฟฟ้า|อุปกรณ์ประปา|อุปกรณ์เกษตร|ร้านอุปกรณ์|ร้านวัสดุ|อุปกรณ์|ท่อ|ปูน|สีทาบ้าน|น็อต|สกรู|ประปา|ไฟฟ้า|hardware|tool|construction|equipment/i;
+const GROCERY_VISUAL_RE =
+  /ของชำ|มินิมาร์ท|โชห่วย|ของสด|ผักสด|ผักผลไม้|ผลไม้|เนื้อสัตว์|หมูสด|ไก่สด|อาหารทะเล|ปลาสด|ไข่สด|ตลาดสด|ของใช้ในครัวเรือน|เครื่องเขียน|เบ็ดเตล็ด|ซุปเปอร์|ซูเปอร์|grocery|minimart|convenience|fresh|produce|meat|seafood|stationery/i;
+const DRINK_VISUAL_RE =
+  /เครื่องดื่ม|ชา-กาแฟ|ชานม|ชาไข่มุก|กาแฟ|คาเฟ่|น้ำปั่น|สมูทตี้|น้ำผลไม้|เบเกอรี่|ของหวาน|เค้ก|ไอศกรีม|ขนมหวาน|drink|beverage|cafe|coffee|tea|boba|bakery|dessert/i;
+const FOOD_VISUAL_RE =
+  /อาหาร|ข้าวมันไก่|ก๋วยเตี๋ยว|บะหมี่|ส้มตำ|ยำ|อีสาน|ทานเล่น|ตามสั่ง|พิซซ่า|ซูชิ|ราเมน|สเต็ก|เบอร์เกอร์|ไก่ทอด|หมูกระทะ|ชาบู|food|restaurant|noodle/i;
+const GENERIC_CATEGORY_SET = new Set(['', 'อื่นๆ', 'อื่น ๆ', 'other', 'ร้านค้า', 'ร้านอาหาร']);
+
+function matchVisualKind(text: string, allowFoodMatch: boolean): AdminMapShopVisualKind | null {
+  if (!text) return null;
+  if (LAUNDRY_VISUAL_RE.test(text)) return 'laundry';
+  if (HARDWARE_VISUAL_RE.test(text)) return 'hardware';
+  if (GROCERY_VISUAL_RE.test(text)) return 'grocery';
+  if (DRINK_VISUAL_RE.test(text)) return 'drink';
+  if (allowFoodMatch && FOOD_VISUAL_RE.test(text)) return 'food';
+  return null;
+}
+
+export function resolveAdminMapShopVisual(input: {
+  category?: string | null;
+  businessType?: string | null;
+  description?: string | null;
+  name?: string | null;
+}): AdminMapShopVisualMeta {
+  if (String(input.businessType || '').trim().toLowerCase() === 'laundry') {
+    return ADMIN_MAP_SHOP_VISUALS.laundry;
+  }
+  const cat = String(input.category || '').trim().toLowerCase();
+  if (cat && !GENERIC_CATEGORY_SET.has(cat)) {
+    const matchedCat = matchVisualKind(cat, true);
+    if (matchedCat) return ADMIN_MAP_SHOP_VISUALS[matchedCat];
+  }
+  const fallbackText = `${input.name || ''} ${input.description || ''}`.toLowerCase();
+  const matchedFallback = matchVisualKind(fallbackText, false);
+  if (matchedFallback) return ADMIN_MAP_SHOP_VISUALS[matchedFallback];
+  return ADMIN_MAP_SHOP_VISUALS.food;
+}
