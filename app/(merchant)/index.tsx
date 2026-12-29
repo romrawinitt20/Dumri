@@ -100,7 +100,7 @@ function isConfirmedMerchantSale(o: any): boolean {
 export default function MerchantHomeScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const { session, isOwner, isStaff, can } = useMerchantStaffSession();
+  const { session, isOwner, isStaff, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
 
@@ -906,7 +906,7 @@ export default function MerchantHomeScreen() {
           >
             <View style={{ flex: 1 }}>
               <Text style={styles.heroMetricLabel}>ยอดขายทั้งหมดวันนี้ (฿)</Text>
-              {loading ? (
+              {loading || !sessionLoaded ? (
                 <ActivityIndicator size="small" color={MERCHANT_COLORS.gold} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
               ) : can('can_view_insights') ? (
                 <Text style={styles.heroSalesAmount}>
@@ -919,7 +919,9 @@ export default function MerchantHomeScreen() {
                 <Text style={styles.heroSalesAmount}>••••••</Text>
               )}
               <Text style={styles.heroNetSub}>
-                {can('can_view_insights')
+                {loading || !sessionLoaded
+                  ? 'กำลังโหลดข้อมูลยอดขาย...'
+                  : can('can_view_insights')
                   ? `ยอดรับสุทธิร้านค้า ฿${todayNet.toLocaleString('th-TH', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,

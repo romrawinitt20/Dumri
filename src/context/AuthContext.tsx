@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
 import type { UserProfile, AppRole, AdminAccountRecord } from '../types/database.types';
 import { AdminManagementService } from '../services/adminManagementService';
+import { MerchantStaffService } from '../services/merchantStaffService';
 import { AppUsageService } from '../services/appUsageService';
 import {
   registerForPushNotificationsAsync,
@@ -1984,6 +1985,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn('SignOut error:', err);
     } finally {
       AdminManagementService.clearResolvedAdminCache();
+      MerchantStaffService.clearSessionMemoryCache();
       adminAccessResolvedForRef.current = null;
       setSession(null);
       setUser(null);

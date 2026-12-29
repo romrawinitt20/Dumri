@@ -32,6 +32,9 @@ const KEY_OWNER_PIN = (mId: number) => `dumri_merchant_owner_pin_v1_${mId}`;
 type SessionListener = (session: MerchantActiveSession) => void;
 const sessionListeners = new Set<SessionListener>();
 const inFlightBranches = new Map<number, Promise<MerchantBranch[]>>();
+const activeSessionMemoryCache = new Map<number, MerchantActiveSession>();
+const inFlightActiveSession = new Map<number, Promise<MerchantActiveSession>>();
+const shopNameMemoryCache = new Map<number, string>();
 const webOwnerPinMemoryCache = new Map<number, string>();
 
 async function writeOwnerPinHashSecurely(safeId: number, pinHash: string): Promise<void> {
@@ -92,6 +95,40 @@ function requireMerchantId(ownerMerchantId: number): number {
 }
 
 export const MerchantStaffService = {
+  getCachedActiveSessionSync(ownerMerchantId: number): MerchantActiveSession | null {
+    const safeId = Number(ownerMerchantId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return null;
+    return activeSessionMemoryCache.get(safeId) || null;
+  },
+
+  getCachedShopNameSync(ownerMerchantId: number): string | null {
+    const safeId = Number(ownerMerchantId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return null;
+    return shopNameMemoryCache.get(safeId) || null;
+  },
+
+  setCachedShopNameSync(ownerMerchantId: number, shopName: string): void {
+    const safeId = Number(ownerMerchantId);
+    const trimmed = String(shopName || '').trim();
+    if (!Number.isFinite(safeId) || safeId <= 0 || !trimmed) return;
+    shopNameMemoryCache.set(safeId, trimmed);
+  },
+
+  clearSessionMemoryCache(ownerMerchantId?: number): void {
+    if (ownerMerchantId !== undefined) {
+      const safeId = Number(ownerMerchantId);
+      if (Number.isFinite(safeId) && safeId > 0) {
+        activeSessionMemoryCache.delete(safeId);
+        inFlightActiveSession.delete(safeId);
+        shopNameMemoryCache.delete(safeId);
+      }
+      return;
+    }
+    activeSessionMemoryCache.clear();
+    inFlightActiveSession.clear();
+    shopNameMemoryCache.clear();
+  },
+
   subscribeSession(listener: SessionListener) {
     sessionListeners.add(listener);
     return () => {
@@ -100,6 +137,9 @@ export const MerchantStaffService = {
   },
 
   notifySession(session: MerchantActiveSession) {
+    if (session && Number.isFinite(session.ownerMerchantId) && session.ownerMerchantId > 0) {
+      activeSessionMemoryCache.set(session.ownerMerchantId, session);
+    }
     sessionListeners.forEach((fn) => {
       try {
         fn(session);
@@ -535,6 +575,12 @@ export const MerchantStaffService = {
         .eq('id', staffId)
         .eq('owner_merchant_id', safeId);
     } catch {}
+    if (!active) {
+      const cached = activeSessionMemoryCache.get(safeId);
+      if (cached && cached.mode === 'staff' && cached.staffId === staffId) {
+        activeSessionMemoryCache.delete(safeId);
+      }
+    }
     return updated;
   },
 
@@ -550,6 +596,10 @@ export const MerchantStaffService = {
         .eq('id', staffId)
         .eq('owner_merchant_id', safeId);
     } catch {}
+    const cached = activeSessionMemoryCache.get(safeId);
+    if (cached && cached.mode === 'staff' && cached.staffId === staffId) {
+      activeSessionMemoryCache.delete(safeId);
+    }
   },
 
   // ------------------------------------------------------------------
@@ -593,70 +643,90 @@ export const MerchantStaffService = {
     defaultBranchName = 'สาขาหลัก'
   ): Promise<MerchantActiveSession> {
     const safeId = requireMerchantId(ownerMerchantId);
-    const branches = await this.getBranches(safeId, defaultBranchName);
-    const primary = branches.find((b) => b.is_primary) || branches[0];
+    const inflight = inFlightActiveSession.get(safeId);
+    if (inflight) return inflight;
 
-    try {
-      const raw = await AsyncStorage.getItem(KEY_SESSION(safeId));
-      if (raw) {
-        const parsed = JSON.parse(raw) as MerchantActiveSession;
-        if (parsed && parsed.ownerMerchantId === safeId) {
-          // Always re-hydrate live staff permissions so owner revocations apply immediately!
-          if (parsed.mode === 'staff' && parsed.staffId) {
-            const staffList = await this.getStaffList(safeId);
-            const liveStaff = staffList.find((s) => s.id === parsed.staffId);
-            if (!liveStaff || liveStaff.status !== 'active') {
-              // Fail closed: NEVER escalate a revoked/suspended staff session into an owner session!
+    const loader = (async (): Promise<MerchantActiveSession> => {
+      const branches = await this.getBranches(safeId, defaultBranchName);
+      const primary = branches.find((b) => b.is_primary) || branches[0];
+
+      try {
+        const raw = await AsyncStorage.getItem(KEY_SESSION(safeId));
+        if (raw) {
+          const parsed = JSON.parse(raw) as MerchantActiveSession;
+          if (parsed && parsed.ownerMerchantId === safeId) {
+            // Always re-hydrate live staff permissions so owner revocations apply immediately!
+            if (parsed.mode === 'staff' && parsed.staffId) {
+              const staffList = await this.getStaffList(safeId);
+              const liveStaff = staffList.find((s) => s.id === parsed.staffId);
+              if (!liveStaff || liveStaff.status !== 'active') {
+                // Fail closed: NEVER escalate a revoked/suspended staff session into an owner session!
+                const locked = createLockedStaffSession(
+                  safeId,
+                  'บัญชีพนักงานถูกระงับสิทธิ์ (กรุณาให้เจ้าของร้านปลดล็อกด้วย PIN)',
+                  primary?.id ?? null,
+                  primary?.branch_name || defaultBranchName
+                );
+                await AsyncStorage.setItem(KEY_SESSION(safeId), JSON.stringify(locked)).catch(() => {});
+                activeSessionMemoryCache.set(safeId, locked);
+                return locked;
+              }
+              const activeBranch =
+                branches.find((b) => b.id === parsed.activeBranchId) ||
+                branches.find((b) =>
+                  liveStaff.branch_scope === 'all' || liveStaff.allowed_branch_ids.includes(b.id)
+                ) ||
+                primary;
+              const staffSession = createStaffSession(
+                liveStaff,
+                activeBranch?.id ?? null,
+                activeBranch?.branch_name || defaultBranchName
+              );
+              activeSessionMemoryCache.set(safeId, staffSession);
+              return staffSession;
+            }
+
+            if (parsed.mode === 'staff' && !parsed.staffId) {
               const locked = createLockedStaffSession(
                 safeId,
-                'บัญชีพนักงานถูกระงับสิทธิ์ (กรุณาให้เจ้าของร้านปลดล็อกด้วย PIN)',
+                parsed.actorName || 'เซสชันพนักงานถูกล็อก',
                 primary?.id ?? null,
                 primary?.branch_name || defaultBranchName
               );
-              await AsyncStorage.setItem(KEY_SESSION(safeId), JSON.stringify(locked)).catch(() => {});
+              activeSessionMemoryCache.set(safeId, locked);
               return locked;
             }
-            const activeBranch =
-              branches.find((b) => b.id === parsed.activeBranchId) ||
-              branches.find((b) =>
-                liveStaff.branch_scope === 'all' || liveStaff.allowed_branch_ids.includes(b.id)
-              ) ||
-              primary;
-            return createStaffSession(
-              liveStaff,
+
+            const activeBranch = branches.find((b) => b.id === parsed.activeBranchId) || primary;
+            const ownerSession = createOwnerSession(
+              safeId,
+              ownerName,
               activeBranch?.id ?? null,
               activeBranch?.branch_name || defaultBranchName
             );
+            activeSessionMemoryCache.set(safeId, ownerSession);
+            return ownerSession;
           }
-
-          if (parsed.mode === 'staff' && !parsed.staffId) {
-            return createLockedStaffSession(
-              safeId,
-              parsed.actorName || 'เซสชันพนักงานถูกล็อก',
-              primary?.id ?? null,
-              primary?.branch_name || defaultBranchName
-            );
-          }
-
-          const activeBranch = branches.find((b) => b.id === parsed.activeBranchId) || primary;
-          return createOwnerSession(
-            safeId,
-            ownerName,
-            activeBranch?.id ?? null,
-            activeBranch?.branch_name || defaultBranchName
-          );
         }
-      }
-    } catch {}
+      } catch {}
 
-    const initial = createOwnerSession(
-      safeId,
-      ownerName,
-      primary?.id ?? null,
-      primary?.branch_name || defaultBranchName
-    );
-    await AsyncStorage.setItem(KEY_SESSION(safeId), JSON.stringify(initial)).catch(() => {});
-    return initial;
+      const initial = createOwnerSession(
+        safeId,
+        ownerName,
+        primary?.id ?? null,
+        primary?.branch_name || defaultBranchName
+      );
+      await AsyncStorage.setItem(KEY_SESSION(safeId), JSON.stringify(initial)).catch(() => {});
+      activeSessionMemoryCache.set(safeId, initial);
+      return initial;
+    })();
+
+    inFlightActiveSession.set(safeId, loader);
+    try {
+      return await loader;
+    } finally {
+      inFlightActiveSession.delete(safeId);
+    }
   },
 
   async switchToStaffByPin(

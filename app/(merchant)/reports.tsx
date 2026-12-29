@@ -312,7 +312,7 @@ export default function MerchantReportsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const { profile } = useAuth();
-  const { isOwner, isStaff, can } = useMerchantStaffSession();
+  const { isOwner, isStaff, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
   const shopName = profile?.full_name || 'ร้านค้า DUMRI';
@@ -359,13 +359,13 @@ export default function MerchantReportsScreen() {
   });
 
   useEffect(() => {
+    if (!sessionLoaded) return;
     if (isStaff) {
       setMode('insights');
       return;
     }
-    if (params.mode === 'insights') setMode('insights');
-    else if (params.mode === 'wallet') setMode('wallet');
-  }, [params.mode, isStaff]);
+    setMode(params.mode === 'insights' ? 'insights' : 'wallet');
+  }, [params.mode, isStaff, sessionLoaded]);
 
   const loadData = useCallback(async () => {
     if (!merchantId) {
@@ -864,8 +864,31 @@ export default function MerchantReportsScreen() {
     new Date().toISOString()
   )}`;
 
-  // Hard RBAC Screen Guard for Staff without Insights permission
-  if (isStaff && !can('can_view_insights')) {
+  if (!sessionLoaded) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <View style={styles.topHeaderLeft}>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => router.push('/(merchant)' as any)}
+            >
+              <Text style={styles.backArrow}>←</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>
+              {params.mode === 'insights' ? 'ข้อมูลเชิงลึก' : 'กระเป๋าเงิน'}
+            </Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Hard RBAC Screen Guard for non-owners without Insights permission
+  if (!isOwner && !can('can_view_insights')) {
     return (
       <SafeAreaView style={styles.safeContainer}>
         <View style={styles.topHeader}>

@@ -52,7 +52,7 @@ function formatReviewDate(iso?: string): string {
 export default function MerchantReviewsScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const { can } = useMerchantStaffSession();
+  const { can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
   const shopName = profile?.full_name || 'ร้านค้า DUMRI';
@@ -310,6 +310,26 @@ export default function MerchantReviewsScreen() {
       : replyFilter === 'pending'
       ? 'รอตอบกลับ'
       : 'ตอบกลับแล้ว';
+
+  if (!sessionLoaded) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.push('/(merchant)' as any)}
+          >
+            <Text style={styles.backArrow}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>คะแนนร้านค้าและรีวิว</Text>
+          <View style={{ width: 34 }} />
+        </View>
+        <View style={styles.emptyBox}>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!can('can_view_reply_reviews')) {
     return (

@@ -44,7 +44,7 @@ const ASSIGNABLE_ROLES: MerchantStaffRolePreset[] = ['manager', 'supervisor', 's
 export default function MerchantStaffScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const { session, isOwner, can } = useMerchantStaffSession();
+  const { session, isOwner, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
   const shopName = profile?.full_name || 'ร้านค้า DUMRI';
@@ -252,6 +252,26 @@ export default function MerchantStaffScreen() {
       ]
     );
   };
+
+  if (!sessionLoaded) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.push('/(merchant)/settings' as any)}
+          >
+            <Text style={styles.backArrow}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>รายชื่อพนักงาน</Text>
+          <View style={{ width: 34 }} />
+        </View>
+        <View style={styles.emptyWrap}>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   // Hard Guard if someone without permission navigates directly to /(merchant)/staff
   if (!can('can_manage_staff')) {

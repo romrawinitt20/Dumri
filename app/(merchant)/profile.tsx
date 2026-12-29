@@ -70,7 +70,7 @@ export default function MerchantProfileScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ section?: string }>();
   const { profile: authProfile, signOut, updateProfile } = useAuth();
-  const { isOwner, can } = useMerchantStaffSession();
+  const { isOwner, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(authProfile?.id || 0);
 
@@ -621,7 +621,7 @@ export default function MerchantProfileScreen() {
       ? 'รูปภาพประจำร้านและรูปหน้าปก'
       : 'เวลาเปิด-ปิดร้านค้า';
 
-  if (loading) {
+  if (loading || !sessionLoaded) {
     return (
       <SafeAreaView style={styles.safeContainer}>
         <View style={styles.centerBox}>

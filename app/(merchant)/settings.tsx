@@ -65,7 +65,7 @@ type GridItem = {
 export default function MerchantSettingsScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
-  const { session, isOwner, isStaff, can, refresh: refreshSession } = useMerchantStaffSession();
+  const { session, isOwner, isStaff, can, loaded: sessionLoaded, refresh: refreshSession } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(() => {
     const syncS = PlatformSettingsService.getSettingsSync();
@@ -447,7 +447,7 @@ export default function MerchantSettingsScreen() {
         <View style={{ width: 34 }} />
       </View>
 
-      {loading ? (
+      {loading || !sessionLoaded ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
         </View>
