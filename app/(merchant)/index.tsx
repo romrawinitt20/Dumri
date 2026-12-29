@@ -44,6 +44,7 @@ import {
 } from '../../src/services/merchantHoursService';
 import { MenuService } from '../../src/services/menuService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import { HomePreloadService } from '../../src/services/homePreloadService';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -141,7 +142,11 @@ export default function MerchantHomeScreen() {
   const { session, isOwner, isStaff, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
-  const initialSnap = merchantId ? merchantHomeSnapshotCache.get(merchantId) : undefined;
+  const initialSnap = merchantId
+    ? merchantHomeSnapshotCache.get(merchantId) ||
+      HomePreloadService.getCachedMerchantHomeSnapshotSync(merchantId) ||
+      undefined
+    : undefined;
   const mountedMerchantRef = useRef<number>(merchantId);
   mountedMerchantRef.current = merchantId;
   const lastHydratedMerchantRef = useRef<number>(merchantId);
@@ -231,7 +236,36 @@ export default function MerchantHomeScreen() {
         setRefreshing(false);
         return;
       }
-      const hasSnap = merchantHomeSnapshotCache.has(merchantId);
+      if (!silent) {
+        const pendingPre = HomePreloadService.getInFlightMerchantPreload(merchantId);
+        if (pendingPre) {
+          await pendingPre.catch(() => null);
+        }
+        if (mountedMerchantRef.current !== merchantId) return;
+        if (HomePreloadService.isMerchantHomeSnapshotFresh(merchantId, 8000)) {
+          const freshPre = HomePreloadService.getCachedMerchantHomeSnapshotSync(merchantId);
+          if (freshPre) {
+            merchantHomeSnapshotCache.set(merchantId, freshPre);
+            applyHomeSnapshot(freshPre);
+            setLoading(false);
+            setRefreshing(false);
+            // Still probe printer non-blocking in background
+            const cachedPrinter = MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId);
+            if (cachedPrinter) setPrinterStatus(cachedPrinter);
+            void MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId)
+              .then((detected) => {
+                if (mountedMerchantRef.current === merchantId && detected?.status) {
+                  setPrinterStatus(detected.status);
+                }
+              })
+              .catch(() => {});
+            return;
+          }
+        }
+      }
+      const hasSnap =
+        merchantHomeSnapshotCache.has(merchantId) ||
+        Boolean(HomePreloadService.getCachedMerchantHomeSnapshotSync(merchantId));
       if (!silent && !hasSnap) setLoading(true);
 
       // Seed printer status immediately and refresh non-blocking in background
@@ -483,7 +517,7 @@ export default function MerchantHomeScreen() {
         });
         setQualityScore(score);
 
-        merchantHomeSnapshotCache.set(merchantId, {
+        const nextSnap: MerchantHomeSnapshot = {
           shopName: nextShopName,
           businessType: resolvedBizType,
           isOpen: evalStatus.isOpen,
@@ -503,7 +537,9 @@ export default function MerchantHomeScreen() {
           lowStockCount: nextLowStock,
           outOfStockCount: nextOutStock,
           effectiveTier: resolvedTier,
-        });
+        };
+        merchantHomeSnapshotCache.set(merchantId, nextSnap);
+        HomePreloadService.setCachedMerchantHomeSnapshotSync(merchantId, nextSnap);
       } catch (e) {
         console.warn('MerchantHomeScreen load warning:', e);
       } finally {
@@ -515,10 +551,15 @@ export default function MerchantHomeScreen() {
   );
 
   useEffect(() => {
-    const snap = merchantId ? merchantHomeSnapshotCache.get(merchantId) : undefined;
+    const snap = merchantId
+      ? merchantHomeSnapshotCache.get(merchantId) ||
+        HomePreloadService.getCachedMerchantHomeSnapshotSync(merchantId) ||
+        undefined
+      : undefined;
     if (lastHydratedMerchantRef.current !== merchantId) {
       lastHydratedMerchantRef.current = merchantId;
       if (snap) {
+        merchantHomeSnapshotCache.set(merchantId, snap);
         applyHomeSnapshot(snap);
         setLoading(false);
       }
@@ -830,6 +871,26 @@ export default function MerchantHomeScreen() {
     session.activeBranchName && session.activeBranchName !== profile?.full_name
       ? session.activeBranchName
       : shopName;
+
+  if ((loading && !initialSnap) || !sessionLoaded) {
+    return (
+      <SafeAreaView
+        style={[styles.safeContainer, { justifyContent: 'center', alignItems: 'center' }]}
+      >
+        <ActivityIndicator size="large" color={MERCHANT_COLORS.gold} />
+        <Text
+          style={{
+            marginTop: 12,
+            fontSize: 13.5,
+            color: MERCHANT_COLORS.textMuted,
+            ...makeFontStyle('700'),
+          }}
+        >
+          กำลังเตรียมข้อมูลหน้าร้าน...
+        </Text>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeContainer}>

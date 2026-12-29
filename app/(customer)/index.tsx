@@ -11,6 +11,7 @@ import {
   RefreshControl,
   Platform,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -23,6 +24,7 @@ import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../..
 import { PlatformSettingsService } from '../../src/services/platformSettingsService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
 import { PromotionService } from '../../src/services/promotionService';
+import { HomePreloadService } from '../../src/services/homePreloadService';
 import {
   compareRankedShops,
   computeShopRankingScore,
@@ -149,35 +151,47 @@ export default function CustomerHomeScreen() {
   const currentCustomerId = Number(profile?.id || 0);
   const latestCustomerIdRef = React.useRef<number>(currentCustomerId);
   latestCustomerIdRef.current = currentCustomerId;
+  const initialPreloadedFavs = cachedFavoriteShopIds || HomePreloadService.getCachedFavoriteShopIdsSync();
+  const initialPreloadedRestaurants =
+    cachedHomeRestaurants ?? HomePreloadService.getCachedCustomerRestaurantsSync();
+  const initialPreloadedActiveOrder =
+    currentCustomerId > 0
+      ? cachedHomeActiveOrderByCustomer?.customerId === currentCustomerId
+        ? { found: true, order: cachedHomeActiveOrderByCustomer.order }
+        : HomePreloadService.getCachedCustomerActiveOrderSync(currentCustomerId)
+      : { found: false, order: null };
   const favShopIdsLoadedForRef = React.useRef<string | null>(
-    cachedFavoriteShopIds ? `loaded_${currentCustomerId}` : null
+    initialPreloadedFavs ? `loaded_${currentCustomerId}` : null
   );
 
   const [viewMode, setViewMode] = useState<'home' | 'food'>('home');
   const [selectedCuisine, setSelectedCuisine] = useState<StoreCategoryFilterId>('All');
   const [activeFilterChip, setActiveFilterChip] = useState<'all' | 'open' | 'fast' | 'near' | 'rating' | 'favorites'>('all');
   const [favoriteShopIds, setFavoriteShopIds] = useState<Set<string>>(
-    () => (cachedFavoriteShopIds ? new Set(cachedFavoriteShopIds) : new Set())
+    () => (initialPreloadedFavs ? new Set(initialPreloadedFavs) : new Set())
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [activeOngoingOrder, setActiveOngoingOrder] = useState<any>(() =>
-    currentCustomerId > 0 && cachedHomeActiveOrderByCustomer?.customerId === currentCustomerId
-      ? cachedHomeActiveOrderByCustomer.order
-      : null
+    initialPreloadedActiveOrder.found ? initialPreloadedActiveOrder.order : null
   );
   const [restaurants, setRestaurants] = useState<RestaurantCardItem[]>(
-    () => cachedHomeRestaurants ?? SHOWCASE_RESTAURANTS
+    () => initialPreloadedRestaurants ?? SHOWCASE_RESTAURANTS
+  );
+  const [merchantsLoading, setMerchantsLoading] = useState<boolean>(
+    () => initialPreloadedRestaurants === null
   );
 
   // Sync active order cache cleanly if user switches accounts or signs out
   useEffect(() => {
-    if (
-      currentCustomerId > 0 &&
-      cachedHomeActiveOrderByCustomer?.customerId === currentCustomerId
-    ) {
-      setActiveOngoingOrder(cachedHomeActiveOrderByCustomer.order);
+    if (currentCustomerId > 0) {
+      if (cachedHomeActiveOrderByCustomer?.customerId === currentCustomerId) {
+        setActiveOngoingOrder(cachedHomeActiveOrderByCustomer.order);
+      } else {
+        const pre = HomePreloadService.getCachedCustomerActiveOrderSync(currentCustomerId);
+        setActiveOngoingOrder(pre.found ? pre.order : null);
+      }
     } else {
       setActiveOngoingOrder(null);
     }
@@ -190,8 +204,10 @@ export default function CustomerHomeScreen() {
 
   const loadFavoriteShopIds = React.useCallback(async (force = false) => {
     const loadKey = `loaded_${latestCustomerIdRef.current}`;
-    if (!force && favShopIdsLoadedForRef.current === loadKey && cachedFavoriteShopIds) {
-      setFavoriteShopIds(new Set(cachedFavoriteShopIds));
+    const preloadedFavs = cachedFavoriteShopIds || HomePreloadService.getCachedFavoriteShopIdsSync();
+    if (!force && favShopIdsLoadedForRef.current === loadKey && preloadedFavs) {
+      cachedFavoriteShopIds = new Set(preloadedFavs);
+      setFavoriteShopIds(new Set(preloadedFavs));
       return;
     }
     try {
@@ -207,6 +223,7 @@ export default function CustomerHomeScreen() {
         }
       }
       cachedFavoriteShopIds = favSet;
+      HomePreloadService.setCachedFavoriteShopIdsSync(favSet);
       favShopIdsLoadedForRef.current = loadKey;
       setFavoriteShopIds(new Set(favSet));
     } catch {}
@@ -360,7 +377,7 @@ export default function CustomerHomeScreen() {
     setNotifications([]);
   };
 
-  const loadLiveMerchantsAndOrders = async () => {
+  const loadLiveMerchantsAndOrders = async (force = false) => {
     const activeStatuses = [
       'placed',
       'pending_payment',
@@ -372,6 +389,33 @@ export default function CustomerHomeScreen() {
       'delivering',
     ];
     const requestedCustomerId = Number(profile?.id || 0);
+
+    if (!force) {
+      const pendingPreload = HomePreloadService.getInFlightCustomerPreload();
+      if (pendingPreload) {
+        await pendingPreload.catch(() => {});
+      }
+      const freshPreloaded = HomePreloadService.getCachedCustomerRestaurantsSync();
+      if (freshPreloaded !== null && HomePreloadService.isCustomerCatalogFresh(8000)) {
+        cachedHomeRestaurants = freshPreloaded;
+        setRestaurants(freshPreloaded);
+        const preFavs = HomePreloadService.getCachedFavoriteShopIdsSync();
+        if (preFavs) {
+          cachedFavoriteShopIds = new Set(preFavs);
+          setFavoriteShopIds(new Set(preFavs));
+        }
+        const preOrder = HomePreloadService.getCachedCustomerActiveOrderSync(requestedCustomerId);
+        if (preOrder.found && latestCustomerIdRef.current === requestedCustomerId) {
+          cachedHomeActiveOrderByCustomer = {
+            customerId: requestedCustomerId,
+            order: preOrder.order,
+          };
+          setActiveOngoingOrder(preOrder.order);
+        }
+        setMerchantsLoading(false);
+        return;
+      }
+    }
 
     // Run active-order lookup, public merchants RPC, and promotions map in parallel
     const activeOrderPromise = (async (): Promise<any | null> => {
@@ -423,6 +467,10 @@ export default function CustomerHomeScreen() {
           customerId: requestedCustomerId,
           order: resolvedActiveOrder,
         };
+        HomePreloadService.setCachedCustomerActiveOrderSync(
+          requestedCustomerId,
+          resolvedActiveOrder
+        );
       }
       setActiveOngoingOrder(resolvedActiveOrder);
     }
@@ -500,21 +548,23 @@ export default function CustomerHomeScreen() {
 
     if (merchantsFetchSucceeded) {
       cachedHomeRestaurants = liveMerchants;
+      HomePreloadService.setCachedCustomerRestaurantsSync(liveMerchants);
       setRestaurants(liveMerchants);
     }
+    setMerchantsLoading(false);
   };
 
   useEffect(() => {
-    loadLiveMerchantsAndOrders();
+    void loadLiveMerchantsAndOrders(false);
     const unsub = DemoStore.subscribeOrders(() => {
-      loadLiveMerchantsAndOrders();
+      void loadLiveMerchantsAndOrders(true);
     });
     const unsubSettings = PlatformSettingsService.subscribe(() => {
       setSettingsVersion((v) => v + 1);
     });
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        void loadLiveMerchantsAndOrders();
+        void loadLiveMerchantsAndOrders(true);
       }
     });
     return () => {
@@ -526,7 +576,7 @@ export default function CustomerHomeScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    Promise.all([refreshLocation(), loadLiveMerchantsAndOrders(), loadFavoriteShopIds(true)]).finally(() =>
+    Promise.all([refreshLocation(), loadLiveMerchantsAndOrders(true), loadFavoriteShopIds(true)]).finally(() =>
       setRefreshing(false)
     );
   };
@@ -734,7 +784,17 @@ export default function CustomerHomeScreen() {
           </View>
 
           {/* Restaurant List or Clean Empty State */}
-          {filteredRestaurants.length === 0 ? (
+          {merchantsLoading && filteredRestaurants.length === 0 ? (
+            <View style={styles.cleanEmptyStoreCard}>
+              <ActivityIndicator size="small" color="#EAB308" style={{ marginBottom: 10 }} />
+              <Text style={styles.cleanEmptyStoreTitle}>
+                {tr('กำลังโหลดร้านค้าใกล้คุณ...', 'Loading nearby stores...')}
+              </Text>
+              <Text style={styles.cleanEmptyStoreSub}>
+                {tr('รอสักครู่ ระบบกำลังดึงร้านที่เปิดให้บริการล่าสุด', 'Fetching the latest open restaurants near you.')}
+              </Text>
+            </View>
+          ) : filteredRestaurants.length === 0 ? (
             <View style={styles.cleanEmptyStoreCard}>
               <View style={styles.cleanEmptyStoreIconBox}>
                 <Text style={{ fontSize: 36 }}>🍽️</Text>
@@ -1365,7 +1425,7 @@ export default function CustomerHomeScreen() {
         {/* Popular Near You Section */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>
-            {filteredRestaurants.length > 0
+            {filteredRestaurants.length > 0 || merchantsLoading
               ? tr('ร้านยอดนิยมใกล้คุณ', 'Popular Near You')
               : tr('ร้านอาหารในพื้นที่', 'Local Restaurants')}
           </Text>
@@ -1376,7 +1436,17 @@ export default function CustomerHomeScreen() {
           )}
         </View>
 
-        {filteredRestaurants.length === 0 ? (
+        {merchantsLoading && filteredRestaurants.length === 0 ? (
+          <View style={styles.cleanEmptyStoreCard}>
+            <ActivityIndicator size="small" color="#EAB308" style={{ marginBottom: 10 }} />
+            <Text style={styles.cleanEmptyStoreTitle}>
+              {tr('กำลังโหลดร้านค้าใกล้คุณ...', 'Loading nearby stores...')}
+            </Text>
+            <Text style={styles.cleanEmptyStoreSub}>
+              {tr('รอสักครู่ ระบบกำลังดึงร้านที่เปิดให้บริการล่าสุด', 'Fetching the latest open restaurants near you.')}
+            </Text>
+          </View>
+        ) : filteredRestaurants.length === 0 ? (
           <View style={styles.cleanEmptyStoreCard}>
             <View style={styles.cleanEmptyStoreIconBox}>
               <Text style={{ fontSize: 36 }}>🏪</Text>

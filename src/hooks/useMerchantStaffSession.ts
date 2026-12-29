@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../lib/supabase';
 import { MerchantStaffService } from '../services/merchantStaffService';
 import {
   createLockedStaffSession,
@@ -32,27 +31,7 @@ export function useMerchantStaffSession() {
       return;
     }
     try {
-      // Resolve real shop_name from memory cache or merchant_profiles (never substitute owner's personal full_name!)
-      let realShopName = MerchantStaffService.getCachedShopNameSync(ownerMerchantId) || 'ร้านค้า DUMRI';
-      if (!MerchantStaffService.getCachedShopNameSync(ownerMerchantId)) {
-        try {
-          const { data: mp } = await supabase
-            .from('merchant_profiles')
-            .select('shop_name')
-            .eq('user_id', ownerMerchantId)
-            .maybeSingle();
-          if (mp?.shop_name && String(mp.shop_name).trim()) {
-            realShopName = String(mp.shop_name).trim();
-            MerchantStaffService.setCachedShopNameSync(ownerMerchantId, realShopName);
-          }
-        } catch {}
-      }
-
-      const s = await MerchantStaffService.getActiveSession(
-        ownerMerchantId,
-        ownerName,
-        realShopName
-      );
+      const s = await MerchantStaffService.preloadActiveSession(ownerMerchantId, ownerName);
       setSession(s);
     } catch {
       setSession(createLockedStaffSession(ownerMerchantId, 'ไม่สามารถตรวจสอบสิทธิ์ได้', null, ''));

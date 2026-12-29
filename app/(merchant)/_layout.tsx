@@ -29,6 +29,7 @@ import {
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import { MerchantStaffService } from '../../src/services/merchantStaffService';
+import { HomePreloadService } from '../../src/services/homePreloadService';
 import { isScheduledOrderReadyForMerchantAlert } from '../../src/utils/scheduledOrder';
 import {
   clearDeviceNotificationsAndBadge,
@@ -54,7 +55,7 @@ const merchantBizTypeCache = new Map<number, 'food' | 'laundry'>();
 
 export default function MerchantTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
-  const { isOwner, can } = useMerchantStaffSession();
+  const { isOwner, can, loaded: staffSessionLoaded } = useMerchantStaffSession();
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
@@ -62,7 +63,11 @@ export default function MerchantTabsLayout() {
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [businessType, setBusinessType] = useState<'food' | 'laundry'>(() => {
     const mid = Number(profile?.id || 0);
-    return mid > 0 ? merchantBizTypeCache.get(mid) || 'food' : 'food';
+    return mid > 0
+      ? MerchantStaffService.getCachedBusinessTypeSync(mid) ||
+          merchantBizTypeCache.get(mid) ||
+          'food'
+      : 'food';
   });
   const [globalOrderBanner, setGlobalOrderBanner] = useState<{
     id: number;
@@ -155,7 +160,9 @@ export default function MerchantTabsLayout() {
 
     const currentMerchantId = profile.id;
     let active = true;
-    const cachedBizType = merchantBizTypeCache.get(currentMerchantId);
+    const cachedBizType =
+      MerchantStaffService.getCachedBusinessTypeSync(currentMerchantId) ||
+      merchantBizTypeCache.get(currentMerchantId);
     let currentBizType: 'food' | 'laundry' = cachedBizType || 'food';
     let currentShopName = MerchantStaffService.getCachedShopNameSync(currentMerchantId) || 'ร้านค้า';
     setBusinessType(currentBizType);
@@ -395,19 +402,42 @@ export default function MerchantTabsLayout() {
 
     const bootstrapProfileAndPoll = async () => {
       try {
-        const { data: mp } = await supabase
-          .from('merchant_profiles')
-          .select('business_type, is_open, shop_name')
-          .eq('user_id', currentMerchantId)
-          .maybeSingle();
-        if (!active) return;
-        currentBizType = mp?.business_type === 'laundry' ? 'laundry' : 'food';
-        merchantBizTypeCache.set(currentMerchantId, currentBizType);
-        if (mp?.shop_name) currentShopName = String(mp.shop_name);
-        if (typeof mp?.is_open === 'boolean') {
-          void OrderVoiceAlertService.setMerchantOpen(mp.is_open);
+        const hasCachedBiz = Boolean(
+          MerchantStaffService.getCachedBusinessTypeSync(currentMerchantId)
+        );
+        const hasCachedShop = Boolean(
+          MerchantStaffService.getCachedShopNameSync(currentMerchantId)
+        );
+        if (hasCachedBiz && hasCachedShop) {
+          currentBizType =
+            MerchantStaffService.getCachedBusinessTypeSync(currentMerchantId) || 'food';
+          merchantBizTypeCache.set(currentMerchantId, currentBizType);
+          currentShopName =
+            MerchantStaffService.getCachedShopNameSync(currentMerchantId) || 'ร้านค้า';
+          const preSnap = HomePreloadService.getCachedMerchantHomeSnapshotSync(currentMerchantId);
+          if (typeof preSnap?.isOpen === 'boolean') {
+            void OrderVoiceAlertService.setMerchantOpen(preSnap.isOpen);
+          }
+          setBusinessType(currentBizType);
+        } else {
+          const { data: mp } = await supabase
+            .from('merchant_profiles')
+            .select('business_type, is_open, shop_name')
+            .eq('user_id', currentMerchantId)
+            .maybeSingle();
+          if (!active) return;
+          currentBizType = mp?.business_type === 'laundry' ? 'laundry' : 'food';
+          merchantBizTypeCache.set(currentMerchantId, currentBizType);
+          MerchantStaffService.setCachedBusinessTypeSync(currentMerchantId, currentBizType);
+          if (mp?.shop_name) {
+            currentShopName = String(mp.shop_name);
+            MerchantStaffService.setCachedShopNameSync(currentMerchantId, currentShopName);
+          }
+          if (typeof mp?.is_open === 'boolean') {
+            void OrderVoiceAlertService.setMerchantOpen(mp.is_open);
+          }
+          setBusinessType(currentBizType);
         }
-        setBusinessType(currentBizType);
         if (currentBizType === 'laundry' && !laundryChannel) {
           laundryChannel = supabase
             .channel(`merchant_global_laundry_rt_${currentMerchantId}_${Date.now()}`)
@@ -719,6 +749,7 @@ export default function MerchantTabsLayout() {
 
   if (
     loading ||
+    !staffSessionLoaded ||
     !isRoleAllowedInCurrentApp('merchant') ||
     !session ||
     !profile ||

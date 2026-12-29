@@ -22,6 +22,7 @@ import { FleetService } from '../services/fleetService';
 import { PlatformSettingsService } from '../services/platformSettingsService';
 import { MerchantPrinterPosService } from '../services/merchantPrinterPosService';
 import { PromotionService } from '../services/promotionService';
+import { HomePreloadService } from '../services/homePreloadService';
 import { clearOrderSummaryCache } from '../services/orderService';
 import { AppUsageService } from '../services/appUsageService';
 import {
@@ -2104,6 +2105,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         PlatformSettingsService.clearMemoryCache();
         MerchantPrinterPosService.clearMemoryCache();
         PromotionService.clearMemoryCache();
+        HomePreloadService.clearMemoryCache();
         clearOrderSummaryCache();
       } catch {}
       adminAccessResolvedForRef.current = null;

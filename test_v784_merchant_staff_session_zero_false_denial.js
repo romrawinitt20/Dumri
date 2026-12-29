@@ -64,8 +64,11 @@ check('useMerchantStaffSession hydrates synchronously and gates isStaff/isOwner/
     'can() must remain fail-closed until isCurrentMerchantLoaded'
   );
   assert.ok(
-    hookSrc.includes('MerchantStaffService.getCachedShopNameSync(ownerMerchantId)'),
-    'Hook should reuse cached shop_name to avoid redundant DB lookups'
+    hookSrc.includes('MerchantStaffService.getCachedShopNameSync(ownerMerchantId)') ||
+      (hookSrc.includes('MerchantStaffService.preloadActiveSession(') &&
+        staffSvcSrc.includes('shopNameMemoryCache.has(safeId)') &&
+        staffSvcSrc.includes('setCachedShopNameSync(safeId')),
+    'Hook (or MerchantStaffService.preloadActiveSession) should reuse cached shop_name to avoid redundant DB lookups'
   );
 });
 

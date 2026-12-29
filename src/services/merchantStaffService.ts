@@ -34,7 +34,9 @@ const sessionListeners = new Set<SessionListener>();
 const inFlightBranches = new Map<number, Promise<MerchantBranch[]>>();
 const activeSessionMemoryCache = new Map<number, MerchantActiveSession>();
 const inFlightActiveSession = new Map<number, Promise<MerchantActiveSession>>();
+const inFlightPreloadSession = new Map<number, Promise<MerchantActiveSession>>();
 const shopNameMemoryCache = new Map<number, string>();
+const businessTypeMemoryCache = new Map<number, 'food' | 'laundry'>();
 const webOwnerPinMemoryCache = new Map<number, string>();
 
 async function writeOwnerPinHashSecurely(safeId: number, pinHash: string): Promise<void> {
@@ -114,19 +116,35 @@ export const MerchantStaffService = {
     shopNameMemoryCache.set(safeId, trimmed);
   },
 
+  getCachedBusinessTypeSync(ownerMerchantId: number): 'food' | 'laundry' | null {
+    const safeId = Number(ownerMerchantId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return null;
+    return businessTypeMemoryCache.get(safeId) || null;
+  },
+
+  setCachedBusinessTypeSync(ownerMerchantId: number, bizType: 'food' | 'laundry'): void {
+    const safeId = Number(ownerMerchantId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return;
+    businessTypeMemoryCache.set(safeId, bizType === 'laundry' ? 'laundry' : 'food');
+  },
+
   clearSessionMemoryCache(ownerMerchantId?: number): void {
     if (ownerMerchantId !== undefined) {
       const safeId = Number(ownerMerchantId);
       if (Number.isFinite(safeId) && safeId > 0) {
         activeSessionMemoryCache.delete(safeId);
         inFlightActiveSession.delete(safeId);
+        inFlightPreloadSession.delete(safeId);
         shopNameMemoryCache.delete(safeId);
+        businessTypeMemoryCache.delete(safeId);
       }
       return;
     }
     activeSessionMemoryCache.clear();
     inFlightActiveSession.clear();
+    inFlightPreloadSession.clear();
     shopNameMemoryCache.clear();
+    businessTypeMemoryCache.clear();
   },
 
   subscribeSession(listener: SessionListener) {
@@ -637,17 +655,73 @@ export const MerchantStaffService = {
     } catch {}
   },
 
+  async preloadActiveSession(
+    ownerMerchantId: number,
+    ownerName = 'เจ้าของร้าน'
+  ): Promise<MerchantActiveSession> {
+    const safeId = requireMerchantId(ownerMerchantId);
+    const inflight = inFlightPreloadSession.get(safeId);
+    if (inflight) return inflight;
+
+    const loader = (async (): Promise<MerchantActiveSession> => {
+      const needProfile =
+        !shopNameMemoryCache.has(safeId) || !businessTypeMemoryCache.has(safeId);
+
+      const [mpRes, branches] = await Promise.all([
+        needProfile
+          ? (async () => {
+              try {
+                const { data } = await supabase
+                  .from('merchant_profiles')
+                  .select('shop_name, business_type')
+                  .eq('user_id', safeId)
+                  .maybeSingle();
+                return data || null;
+              } catch {
+                return null;
+              }
+            })()
+          : Promise.resolve(null),
+        this.getBranches(safeId, shopNameMemoryCache.get(safeId) || 'ร้านค้า DUMRI'),
+      ]);
+
+      if (mpRes?.shop_name && String(mpRes.shop_name).trim()) {
+        this.setCachedShopNameSync(safeId, String(mpRes.shop_name).trim());
+      }
+      if (mpRes?.business_type) {
+        this.setCachedBusinessTypeSync(
+          safeId,
+          mpRes.business_type === 'laundry' ? 'laundry' : 'food'
+        );
+      }
+
+      const realShopName = shopNameMemoryCache.get(safeId) || 'ร้านค้า DUMRI';
+      return this.getActiveSession(safeId, ownerName, realShopName, branches);
+    })();
+
+    inFlightPreloadSession.set(safeId, loader);
+    try {
+      return await loader;
+    } finally {
+      inFlightPreloadSession.delete(safeId);
+    }
+  },
+
   async getActiveSession(
     ownerMerchantId: number,
     ownerName = 'เจ้าของร้าน',
-    defaultBranchName = 'สาขาหลัก'
+    defaultBranchName = 'สาขาหลัก',
+    prefetchedBranches?: MerchantBranch[]
   ): Promise<MerchantActiveSession> {
     const safeId = requireMerchantId(ownerMerchantId);
     const inflight = inFlightActiveSession.get(safeId);
     if (inflight) return inflight;
 
     const loader = (async (): Promise<MerchantActiveSession> => {
-      const branches = await this.getBranches(safeId, defaultBranchName);
+      const branches =
+        Array.isArray(prefetchedBranches) && prefetchedBranches.length > 0
+          ? prefetchedBranches
+          : await this.getBranches(safeId, defaultBranchName);
       const primary = branches.find((b) => b.is_primary) || branches[0];
 
       try {

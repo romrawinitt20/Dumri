@@ -19,6 +19,8 @@ import {
 import { APP_VARIANT, APP_VARIANT_META, isRoleAllowedInCurrentApp } from '../src/config/appVariant';
 import { getDefaultAdminRoute } from '../src/utils/adminRoleGuard';
 import { checkPartnerProfileSubmitted } from '../src/utils/partnerOnboardingHelper';
+import { HomePreloadService } from '../src/services/homePreloadService';
+import { RiderProfileService } from '../src/services/riderProfileService';
 
 const DUMRI_BRAND_YELLOW = '#FACC15';
 
@@ -37,6 +39,11 @@ export default function IndexScreen() {
   const glowSize = Math.round(logoWidth * 1.45);
 
   useEffect(() => {
+    // Kick off public restaurant catalog preload immediately on Splash frame 0 for customer app
+    if (APP_VARIANT === 'customer') {
+      void HomePreloadService.preloadCustomerPublicCatalog();
+    }
+
     // 0.00s – 1.15s: Letters orbit into "Dumri" + 24K gold dot lands over 'i'
     // 1.15s – 2.32s: Holds crisply for 1.17s while Auth & SWR caches finish in parallel
     // 2.32s – 2.50s: Smooth 180ms fade into Home / Login (total = 2.50 seconds exact)
@@ -73,6 +80,18 @@ export default function IndexScreen() {
     }
   }, [session, profile, adminAccess]);
 
+  useEffect(() => {
+    if (authPending) return;
+    const dest = resolveDestination();
+    if (dest === '/(customer)') {
+      void HomePreloadService.preloadCustomerHome(profile?.id);
+    } else if (dest === '/(merchant)' && profile?.id) {
+      void HomePreloadService.preloadMerchantHome(profile.id, profile.full_name);
+    } else if (dest === '/(rider)' && profile?.id) {
+      void RiderProfileService.getRiderProfile(profile.id).catch(() => null);
+    }
+  }, [authPending, resolveDestination, profile?.id, profile?.full_name]);
+
   const navigateAway = useCallback(async () => {
     if (hasNavigatedRef.current || authPending) return;
     hasNavigatedRef.current = true;
@@ -91,6 +110,10 @@ export default function IndexScreen() {
             ? '/(auth)/merchant-register'
             : '/(auth)/rider-register';
       }
+    }
+
+    if (destination === '/(customer)' || destination === '/(merchant)') {
+      await HomePreloadService.waitForDestinationPreload(destination, 650, profile?.id);
     }
 
     Animated.timing(containerOpacity, {
