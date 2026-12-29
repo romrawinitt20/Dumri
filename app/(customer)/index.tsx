@@ -1382,46 +1382,6 @@ export default function CustomerHomeScreen() {
           )}
         </View>
 
-        {/* Visual User Guide Hub Entry Card */}
-        <TouchableOpacity
-          style={{
-            backgroundColor: '#FFFBEB',
-            borderWidth: 1.2,
-            borderColor: '#FDE047',
-            borderRadius: 14,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            marginBottom: 14,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-          }}
-          onPress={() => router.push('/user-guide?app=customer' as any)}
-          activeOpacity={0.85}
-        >
-          <View
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 10,
-              backgroundColor: '#FEF08A',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ fontSize: 16 }}>📖</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }} numberOfLines={1}>
-              {tr('คู่มือการใช้งานแอป Dumri (ภาพประกอบครบทุกหน้า)', 'Dumri Visual Guide (All 8 Screens)')}
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#854D0E', marginTop: 1 }} numberOfLines={1}>
-              {tr('สอนสั่งอาหาร • พ่วง 5 ร้าน • เรียกรถ/พัสดุ • ซัก-อบผ้า', 'Food • 5-Store Bundle • Ride/Parcel • Laundry')}
-            </Text>
-          </View>
-          <Text style={{ fontSize: 14, color: '#854D0E', ...makeFontStyle('900') }}>→</Text>
-        </TouchableOpacity>
-
         {/* Popular Near You Section */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>

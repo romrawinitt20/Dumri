@@ -205,7 +205,7 @@ check('Rule #53 dropdown compliance, SafeAreaView source, route registration, an
 check('Hub & contextual ? คู่มือ wiring across all 3 apps + test_v724 invariants preserved', () => {
   const wiredFiles = [
     ['app/(customer)/index.tsx', 'ScreenGuideHelpButton'],
-    ['app/(customer)/index.tsx', '/user-guide?app=customer'],
+    ['app/(customer)/index.tsx', 'mode="hub"'],
     ['app/(customer)/profile.tsx', '/user-guide?app=customer'],
     ['app/(customer)/support.tsx', '/user-guide?app=customer'],
     ['app/shop.tsx', 'customer_shop'],
