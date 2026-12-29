@@ -219,6 +219,125 @@ export function buildScheduledTimeSlots(params: {
   return results;
 }
 
+export interface EarliestScheduledSlotResult {
+  dayOffset: 0 | 1;
+  slotIso: string | null;
+  slots: ScheduledTimeSlotOption[];
+  hasAnySlot: boolean;
+}
+
+/**
+ * Picks the earliest valid scheduled receive slot (today if available, else tomorrow),
+ * keeping `preferredIso` if it is still valid for either day.
+ */
+export function pickEarliestScheduledSlot(params: {
+  schedules?: MerchantDaySchedule[] | null;
+  now?: Date;
+  stepMin?: number;
+  lang?: AppLanguage;
+  preferredIso?: string | null;
+}): EarliestScheduledSlotResult {
+  const todaySlots = buildScheduledTimeSlots({
+    dayOffset: 0,
+    now: params.now,
+    schedules: params.schedules,
+    stepMin: params.stepMin,
+    lang: params.lang,
+  });
+  const tomorrowSlots = buildScheduledTimeSlots({
+    dayOffset: 1,
+    now: params.now,
+    schedules: params.schedules,
+    stepMin: params.stepMin,
+    lang: params.lang,
+  });
+
+  if (params.preferredIso && todaySlots.some((s) => s.value === params.preferredIso)) {
+    return {
+      dayOffset: 0,
+      slotIso: params.preferredIso,
+      slots: todaySlots,
+      hasAnySlot: true,
+    };
+  }
+  if (params.preferredIso && tomorrowSlots.some((s) => s.value === params.preferredIso)) {
+    return {
+      dayOffset: 1,
+      slotIso: params.preferredIso,
+      slots: tomorrowSlots,
+      hasAnySlot: true,
+    };
+  }
+  if (todaySlots.length > 0) {
+    return {
+      dayOffset: 0,
+      slotIso: todaySlots[0].value,
+      slots: todaySlots,
+      hasAnySlot: true,
+    };
+  }
+  if (tomorrowSlots.length > 0) {
+    return {
+      dayOffset: 1,
+      slotIso: tomorrowSlots[0].value,
+      slots: tomorrowSlots,
+      hasAnySlot: true,
+    };
+  }
+  return {
+    dayOffset: 1,
+    slotIso: null,
+    slots: [],
+    hasAnySlot: false,
+  };
+}
+
+export type ClosedShopScheduleDecision =
+  | { action: 'keep_for_multi_shop' }
+  | { action: 'auto_scheduled'; dayOffset: 0 | 1; slotIso: string | null; hasAnySlot: boolean }
+  | { action: 'reset_to_now' }
+  | { action: 'noop' };
+
+/**
+ * Decides whether entering a store should auto-switch into scheduled pre-order mode,
+ * protect an existing multi-shop open-store cart, or clear stale scheduled mode.
+ */
+export function resolveClosedShopScheduleAction(params: {
+  merchantId: number;
+  isMerchantOpen: boolean;
+  shopBuckets: ReadonlyArray<{ merchantId: number }>;
+  currentMode: 'now' | 'scheduled';
+  preferredIso?: string | null;
+  schedules?: MerchantDaySchedule[] | null;
+  now?: Date;
+  lang?: AppLanguage;
+}): ClosedShopScheduleDecision {
+  const hasOtherShopInCart = params.shopBuckets.some(
+    (b) => Number(b.merchantId) !== Number(params.merchantId)
+  );
+  if (!params.isMerchantOpen && hasOtherShopInCart) {
+    return { action: 'keep_for_multi_shop' };
+  }
+  if (!params.isMerchantOpen && !hasOtherShopInCart) {
+    const earliest = pickEarliestScheduledSlot({
+      schedules: params.schedules,
+      now: params.now,
+      lang: params.lang,
+      preferredIso: params.preferredIso,
+    });
+    return {
+      action: 'auto_scheduled',
+      dayOffset: earliest.dayOffset,
+      slotIso: earliest.slotIso,
+      hasAnySlot: earliest.hasAnySlot,
+    };
+  }
+  if (params.isMerchantOpen && params.shopBuckets.length === 0 && params.currentMode === 'scheduled') {
+    return { action: 'reset_to_now' };
+  }
+  return { action: 'noop' };
+}
+
 /**
  * True once a scheduled order reaches `merchant_alert_at` (`T - 55m` = 15m before rider dispatch)
  * or is already accepted/notified. Always true for normal immediate orders.

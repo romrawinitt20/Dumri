@@ -75,6 +75,8 @@ import {
   computeScheduledOrderTimestamps,
   formatClockHHMM,
   formatScheduledTimeThai,
+  pickEarliestScheduledSlot,
+  resolveClosedShopScheduleAction,
 } from '../src/utils/scheduledOrder';
 import { useLanguage } from '../src/context/LanguageContext';
 import type { AppLanguage } from '../src/i18n/customerTranslations';
@@ -135,6 +137,8 @@ export default function ShopDetailScreen() {
   const loadedShopIdRef = useRef<number | null>(null);
   const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
   const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
+  const [hoursLoadedShopId, setHoursLoadedShopId] = useState<number | null>(null);
+  const autoScheduleAppliedKeyRef = useRef<string>('');
   const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(0);
   const sheetBottomPad = useSafeSheetPadding(16);
 
@@ -155,6 +159,7 @@ export default function ShopDetailScreen() {
     let mounted = true;
     if (!hasValidShopId) {
       setLiveMerchant(null);
+      setHoursLoadedShopId(null);
       setLoadingShop(false);
       loadedShopIdRef.current = null;
       return;
@@ -167,7 +172,10 @@ export default function ShopDetailScreen() {
       try {
         const hrs = await MerchantHoursService.getHours(numericShopId);
         if (mounted) setMerchantHours(hrs);
-      } catch {}
+      } catch {
+      } finally {
+        if (mounted) setHoursLoadedShopId(numericShopId);
+      }
 
       try {
         const { data, error } = await supabase.rpc('fn_get_public_merchant', {
@@ -335,25 +343,65 @@ export default function ShopDetailScreen() {
     lang: language,
   });
   const selectedScheduleMeta = scheduledForIso ? computeScheduledOrderTimestamps(scheduledForIso) : null;
+  const hasOtherShopInCart = Boolean(
+    liveMerchant && shopBuckets.some((b) => b.merchantId !== liveMerchant.id)
+  );
+
+  // Auto-switch closed stores into scheduled pre-order mode once hours + open state load
+  useEffect(() => {
+    if (!liveMerchant || hoursLoadedShopId !== liveMerchant.id) return;
+    const stateKey = `${liveMerchant.id}:${liveMerchant.isOpen ? 'open' : 'closed'}:${hasOtherShopInCart ? 'other' : 'solo'}`;
+    if (autoScheduleAppliedKeyRef.current === stateKey) return;
+    const decision = resolveClosedShopScheduleAction({
+      merchantId: liveMerchant.id,
+      isMerchantOpen: liveMerchant.isOpen,
+      shopBuckets,
+      currentMode: orderScheduleMode,
+      preferredIso: scheduledForIso,
+      schedules: merchantHours,
+      lang: language,
+    });
+    autoScheduleAppliedKeyRef.current = stateKey;
+    if (decision.action === 'auto_scheduled') {
+      setScheduleDayOffset(decision.dayOffset);
+      setOrderSchedule('scheduled', decision.slotIso);
+    } else if (decision.action === 'reset_to_now') {
+      setOrderSchedule('now', null);
+    }
+  }, [
+    liveMerchant?.id,
+    liveMerchant?.isOpen,
+    hoursLoadedShopId,
+    hasOtherShopInCart,
+    shopBuckets.length,
+    merchantHours,
+    orderScheduleMode,
+    scheduledForIso,
+    language,
+  ]);
 
   const handleToggleOrderTiming = (nextMode: 'now' | 'scheduled') => {
     if (nextMode === 'now') {
+      if (liveMerchant && !liveMerchant.isOpen) {
+        showAlert(
+          tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed'),
+          tr(
+            'ร้านค้านี้ปิดอยู่ ไม่สามารถสั่งทันทีได้ กรุณาเลือกเวลานัดรับในโหมด "สั่งล่วงหน้า" ด้านล่างครับ',
+            'This store is currently closed for immediate orders. Please pick a receive time in "Pre-order" mode below.'
+          )
+        );
+        return;
+      }
       setOrderSchedule('now', null);
       return;
     }
-    const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours, lang: language });
-    if (todaySlots.length > 0) {
-      setScheduleDayOffset(0);
-      const keep =
-        scheduledForIso && todaySlots.some((s) => s.value === scheduledForIso)
-          ? scheduledForIso
-          : todaySlots[0].value;
-      setOrderSchedule('scheduled', keep);
-      return;
-    }
-    const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours, lang: language });
-    setScheduleDayOffset(1);
-    setOrderSchedule('scheduled', tomorrowSlots[0]?.value || null);
+    const picked = pickEarliestScheduledSlot({
+      schedules: merchantHours,
+      lang: language,
+      preferredIso: scheduledForIso,
+    });
+    setScheduleDayOffset(picked.dayOffset);
+    setOrderSchedule('scheduled', picked.slotIso);
   };
 
   const handleChangeScheduleDay = (nextDay: 0 | 1) => {
@@ -951,10 +999,20 @@ export default function ShopDetailScreen() {
                 {tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed')}
               </Text>
               <Text style={{ fontSize: 12, color: '#991B1B', lineHeight: 17, marginTop: 2 }}>
-                {tr(
-                  'ไม่สามารถสั่งทันทีได้ในขณะนี้ แต่สามารถเลือก "สั่งล่วงหน้า" เพื่อจองเวลาตอนร้านเปิดได้',
-                  'Immediate ordering is unavailable right now. You can switch to "Pre-order" to schedule for when the store opens.'
-                )}
+                {hasOtherShopInCart
+                  ? tr(
+                      'ไม่สามารถสั่งพ่วงกับร้านที่เปิดอยู่ในตะกร้าได้ หากต้องการสั่งล่วงหน้าร้านนี้ กรุณาเคลียร์ตะกร้าก่อน',
+                      'Cannot bundle a closed store with open stores in your cart. Clear your cart first to pre-order from this store.'
+                    )
+                  : orderScheduleMode === 'scheduled'
+                  ? tr(
+                      'ระบบสลับเป็นโหมด "สั่งล่วงหน้า" ให้อัตโนมัติแล้ว เลือกเวลานัดรับตอนร้านเปิดด้านล่างและกดเพิ่มเมนูได้เลย',
+                      'Automatically switched to "Pre-order" mode. Pick an open-hours receive time below and add items right away.'
+                    )
+                  : tr(
+                      'ไม่สามารถสั่งทันทีได้ในขณะนี้ แต่สามารถเลือก "สั่งล่วงหน้า" เพื่อจองเวลาตอนร้านเปิดได้',
+                      'Immediate ordering is unavailable right now. You can switch to "Pre-order" to schedule for when the store opens.'
+                    )}
               </Text>
             </View>
           )}
@@ -1067,6 +1125,7 @@ export default function ShopDetailScreen() {
                 style={[
                   styles.scheduleModeBtn,
                   orderScheduleMode === 'now' && styles.scheduleModeBtnActive,
+                  !shop.isOpen && { opacity: 0.45 },
                 ]}
                 onPress={() => handleToggleOrderTiming('now')}
                 activeOpacity={0.85}

@@ -83,6 +83,7 @@ import {
   computeScheduledOrderTimestamps,
   formatClockHHMM,
   formatScheduledTimeThai,
+  pickEarliestScheduledSlot,
   validateScheduledOrderTime,
 } from '../src/utils/scheduledOrder';
 import { makeFontStyle } from '../src/theme/typography';
@@ -160,6 +161,8 @@ export default function CustomerCheckoutScreen() {
   const [appliedPromoCode, setAppliedPromoCode] = useState('');
   const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
   const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
+  const [merchantIsOpen, setMerchantIsOpen] = useState<boolean | null>(null);
+  const [merchantHoursLoadedId, setMerchantHoursLoadedId] = useState<number | null>(null);
   const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(() => {
     if (!scheduledForIso) return 0;
     const d = new Date(scheduledForIso);
@@ -179,7 +182,11 @@ export default function CustomerCheckoutScreen() {
   );
 
   useEffect(() => {
-    if (!merchantId || merchantId <= 0) return;
+    if (!merchantId || merchantId <= 0) {
+      setMerchantIsOpen(null);
+      setMerchantHoursLoadedId(null);
+      return;
+    }
     let active = true;
     MerchantProfileService.getMerchantVatConfig(merchantId)
       .then((cfg) => {
@@ -191,15 +198,51 @@ export default function CustomerCheckoutScreen() {
         if (active) setShopCoords(c);
       })
       .catch(() => {});
-    MerchantHoursService.getHours(merchantId)
-      .then((hrs) => {
-        if (active) setMerchantHours(hrs);
-      })
-      .catch(() => {});
+    Promise.all([
+      MerchantHoursService.getHours(merchantId).catch(() => [] as MerchantDaySchedule[]),
+      PlatformSecurityGuard.isMerchantOpen(merchantId).catch(() => true),
+    ]).then(([hrs, isOpen]) => {
+      if (!active) return;
+      setMerchantHours(hrs);
+      setMerchantIsOpen(Boolean(isOpen));
+      setMerchantHoursLoadedId(merchantId);
+    });
     return () => {
       active = false;
     };
   }, [merchantId]);
+
+  // Auto-switch closed single-store checkout to scheduled pre-order mode with earliest open slot
+  useEffect(() => {
+    if (isMultiShop || !merchantId || merchantHoursLoadedId !== merchantId) return;
+    if (merchantIsOpen === false && orderScheduleMode === 'now') {
+      const picked = pickEarliestScheduledSlot({
+        schedules: merchantHours,
+        lang: language,
+        preferredIso: scheduledForIso,
+      });
+      setScheduleDayOffset(picked.dayOffset);
+      setOrderSchedule('scheduled', picked.slotIso);
+    } else if (orderScheduleMode === 'scheduled' && !scheduledForIso) {
+      const picked = pickEarliestScheduledSlot({
+        schedules: merchantHours,
+        lang: language,
+      });
+      if (picked.slotIso) {
+        setScheduleDayOffset(picked.dayOffset);
+        setOrderSchedule('scheduled', picked.slotIso);
+      }
+    }
+  }, [
+    merchantId,
+    merchantIsOpen,
+    merchantHoursLoadedId,
+    isMultiShop,
+    orderScheduleMode,
+    scheduledForIso,
+    merchantHours,
+    language,
+  ]);
 
   // Rule #26 (Unban Probation): Check if phone number is restricted to PromptPay QR only (new customers can pay cash up to ฿500)
   useEffect(() => {
@@ -884,32 +927,56 @@ export default function CustomerCheckoutScreen() {
           const schedMeta = scheduledForIso ? computeScheduledOrderTimestamps(scheduledForIso) : null;
           const toggleMode = (nextMode: 'now' | 'scheduled') => {
             if (nextMode === 'now') {
+              if (!isMultiShop && merchantIsOpen === false) {
+                showAlert(
+                  tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed'),
+                  tr(
+                    'ร้านค้านี้ปิดอยู่ ไม่สามารถสั่งทันทีได้ กรุณาเลือกเวลานัดรับในโหมด "สั่งล่วงหน้า" ด้านล่างครับ',
+                    'This store is currently closed for immediate orders. Please pick a receive time in "Pre-order" mode below.'
+                  )
+                );
+                return;
+              }
               setOrderSchedule('now', null);
               return;
             }
-            const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours, lang: language });
-            if (todaySlots.length > 0) {
-              setScheduleDayOffset(0);
-              const keep =
-                scheduledForIso && todaySlots.some((s) => s.value === scheduledForIso)
-                  ? scheduledForIso
-                  : todaySlots[0].value;
-              setOrderSchedule('scheduled', keep);
-            } else {
-              const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours, lang: language });
-              setScheduleDayOffset(1);
-              setOrderSchedule('scheduled', tomorrowSlots[0]?.value || null);
-            }
+            const picked = pickEarliestScheduledSlot({
+              schedules: merchantHours,
+              lang: language,
+              preferredIso: scheduledForIso,
+            });
+            setScheduleDayOffset(picked.dayOffset);
+            setOrderSchedule('scheduled', picked.slotIso);
           };
 
           return (
             <View style={styles.scheduleCard}>
               <Text style={styles.scheduleCardTitle}>{tr('⏰ เวลารับอาหาร', '⏰ Receive Time')}</Text>
+              {!isMultiShop && merchantIsOpen === false && (
+                <View
+                  style={{
+                    backgroundColor: '#FEF2F2',
+                    borderWidth: 1,
+                    borderColor: '#FCA5A5',
+                    borderRadius: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, color: '#DC2626', ...makeFontStyle('800') }}>
+                    {tr(
+                      '🔴 ร้านปิดให้บริการขณะนี้ • ระบบสลับเป็น "สั่งล่วงหน้า" ให้อัตโนมัติ',
+                      '🔴 Store is currently closed • Switched to "Pre-order" automatically'
+                    )}
+                  </Text>
+                </View>
+              )}
               <View style={styles.scheduleModeRow}>
                 <TouchableOpacity
                   style={[
                     styles.scheduleModeBtn,
                     orderScheduleMode === 'now' && styles.scheduleModeBtnActive,
+                    !isMultiShop && merchantIsOpen === false && { opacity: 0.45 },
                   ]}
                   onPress={() => toggleMode('now')}
                   activeOpacity={0.85}

@@ -58,6 +58,7 @@ import {
   MAX_INTER_SHOP_RADIUS_KM,
   type BundleShopCoordinateInput,
 } from '../src/utils/multiShopBundle';
+import { formatScheduledTimeThai } from '../src/utils/scheduledOrder';
 import type { StorePromotion } from '../src/types/database.types';
 
 export default function CustomerCartScreen() {
@@ -104,6 +105,8 @@ export default function CustomerCartScreen() {
     setOrderNote,
     requestCutlery,
     setRequestCutlery,
+    orderScheduleMode,
+    scheduledForIso,
   } = useCart();
   const { locationName, coords } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(16);
@@ -430,7 +433,7 @@ export default function CustomerCartScreen() {
         </View>
 
         {/* Multi-Shop Add-On Banner (Order up to 5 open shops within <= 5 km) */}
-        {!isPickup && (
+        {!isPickup && orderScheduleMode === 'now' && (
           <MultiShopAddOnBanner
             onPressAddShop={() => setShowMultiShopModal(true)}
             onPressSelectExistingShop={(mid) => router.push(`/shop?id=${mid}` as any)}
@@ -524,6 +527,44 @@ export default function CustomerCartScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+
+        {!isMultiShop && orderScheduleMode === 'scheduled' && (
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              backgroundColor: '#FEFCE8',
+              borderWidth: 1,
+              borderColor: '#FDE047',
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              marginBottom: 12,
+            }}
+            onPress={() => router.push('/checkout')}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={{ flex: 1, fontSize: 12.5, color: '#854D0E', ...makeFontStyle('800') }}
+              numberOfLines={1}
+            >
+              {scheduledForIso
+                ? tr(
+                    `📅 โหมดสั่งล่วงหน้า • นัดรับ ${formatScheduledTimeThai(scheduledForIso, new Date(), 'th')}`,
+                    `📅 Pre-order • Receive ${formatScheduledTimeThai(scheduledForIso, new Date(), 'en')}`
+                  )
+                : tr(
+                    '📅 โหมดสั่งล่วงหน้า • กรุณาเลือกเวลานัดรับในหน้าชำระเงิน',
+                    '📅 Pre-order • Select receive time at checkout'
+                  )}
+            </Text>
+            <Text style={{ fontSize: 12, color: '#B45309', ...makeFontStyle('800') }}>
+              {tr('เปลี่ยนเวลา ›', 'Change ›')}
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {/* Delivery Address Preview Bar OR Pickup Banner */}
         {isPickup ? (

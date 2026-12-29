@@ -142,7 +142,7 @@ export default function CustomerHomeScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
-  const { itemCount, subtotal, deliveryMode, setDeliveryMode } = useCart();
+  const { itemCount, subtotal, deliveryMode, setDeliveryMode, orderScheduleMode, setOrderSchedule } = useCart();
   const { locationName, coords, refreshLocation, setManualLocation } = useUserLocation();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
     addressText: locationName,
@@ -239,6 +239,9 @@ export default function CustomerHomeScreen() {
       if (viewMode === 'home' && itemCount === 0 && deliveryMode === 'pickup') {
         setDeliveryMode('delivery');
       }
+      if (itemCount === 0 && orderScheduleMode === 'scheduled') {
+        setOrderSchedule('now', null);
+      }
     }, [
       loadFavoriteShopIds,
       loadRealCustomerNotifications,
@@ -246,6 +249,8 @@ export default function CustomerHomeScreen() {
       itemCount,
       deliveryMode,
       setDeliveryMode,
+      orderScheduleMode,
+      setOrderSchedule,
     ])
   );
 
