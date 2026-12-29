@@ -57,15 +57,15 @@ function walkFiles(dir) {
   return results;
 }
 
-check('Dataset completeness: 22 screen guides (8 customer, 7 rider, 7 merchant) + Rule #53 categories + search', () => {
+check('Dataset completeness: 28 screen guides (12 customer, 9 rider, 7 merchant) + Rule #53 categories + search', () => {
   const all = guide.VISUAL_GUIDE_TOPICS;
-  assert.strictEqual(all.length, 22, `Expected 22 topics, got ${all.length}`);
+  assert.strictEqual(all.length, 28, `Expected 28 topics, got ${all.length}`);
 
   const cust = guide.getVisualGuideTopicsByApp('customer');
   const rider = guide.getVisualGuideTopicsByApp('rider');
   const merch = guide.getVisualGuideTopicsByApp('merchant');
-  assert.strictEqual(cust.length, 8, `Expected 8 customer topics, got ${cust.length}`);
-  assert.strictEqual(rider.length, 7, `Expected 7 rider topics, got ${rider.length}`);
+  assert.strictEqual(cust.length, 12, `Expected 12 customer topics, got ${cust.length}`);
+  assert.strictEqual(rider.length, 9, `Expected 9 rider topics, got ${rider.length}`);
   assert.strictEqual(merch.length, 7, `Expected 7 merchant topics, got ${merch.length}`);
 
   const seenIds = new Set();
@@ -132,7 +132,7 @@ check('Business rules accuracy (v7.80) & Stay-Dead Guard (zero Mart / Dumri HQ)'
   }
 });
 
-check('Vector SVG illustrator covers all 22 unique topic IDs with zero <Modal> tags', () => {
+check('Vector SVG illustrator covers all 28 unique topic IDs with zero <Modal> tags', () => {
   assert.ok(svgSrc.includes("from 'react-native-svg'"), 'Must use react-native-svg');
   assert.ok(!svgSrc.includes('<Modal'), 'VisualGuideIllustrationSvg must NOT render any <Modal>');
   assert.ok(svgSrc.includes('onSelectStep'), 'VisualGuideIllustrationSvg must support interactive pin selection');

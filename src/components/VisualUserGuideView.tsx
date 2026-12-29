@@ -146,10 +146,10 @@ export function VisualUserGuideView({
   const appSubtitle =
     app === 'customer'
       ? useEn
-        ? 'Illustrated step-by-step guide for every customer screen'
-        : 'คู่มือภาพประกอบทีละหน้า ครบทุกบริการของแอปลูกค้า Dumri'
+        ? 'Illustrated guide for every customer screen including Phase-2 modules'
+        : 'คู่มือภาพประกอบทีละหน้า ครบ 12 หน้า (รวมเรียกรถส่งคน • SOS • บริการชุมชน)'
       : app === 'rider'
-      ? 'คู่มือภาพประกอบไรเดอร์ 7 หน้า • คลื่นรัศมี • 2 กระเป๋า • กฎข้อ 26'
+      ? 'คู่มือภาพประกอบไรเดอร์ 9 หน้า • ส่งอาหาร · ส่งคน · กู้ชีพ SOS · กฎข้อ 26'
       : 'คู่มือภาพประกอบร้านค้า 7 หน้า • รับออเดอร์ • สต็อก • ซัก-อบผ้า • พนักงาน PIN';
 
   const isInlineFocused = inlineReturn && !expandedHub;
@@ -297,6 +297,13 @@ export function VisualUserGuideView({
                   {useEn ? selectedTopic.categoryLabelEn : selectedTopic.categoryLabelTh}
                 </Text>
               </View>
+              {(useEn ? selectedTopic.phaseBadgeEn : selectedTopic.phaseBadgeTh) ? (
+                <View style={styles.phaseBadge}>
+                  <Text style={styles.phaseBadgeText} numberOfLines={1}>
+                    ⏳ {useEn ? selectedTopic.phaseBadgeEn : selectedTopic.phaseBadgeTh}
+                  </Text>
+                </View>
+              ) : null}
             </View>
 
             <Text style={styles.topicTitle}>
@@ -460,6 +467,13 @@ export function VisualUserGuideView({
                       <Text style={styles.directoryRowSub} numberOfLines={1}>
                         {useEn ? item.categoryLabelEn : item.categoryLabelTh}
                       </Text>
+                      {(useEn ? item.phaseBadgeEn : item.phaseBadgeTh) ? (
+                        <View style={styles.directoryPhaseTag}>
+                          <Text style={styles.directoryPhaseTagText} numberOfLines={1}>
+                            {useEn ? item.phaseBadgeEn : item.phaseBadgeTh}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
                     <Text style={styles.directoryChevron}>{selected ? '●' : '›'}</Text>
                   </TouchableOpacity>
@@ -609,6 +623,34 @@ const styles = StyleSheet.create({
   catBadgeText: {
     fontSize: 11,
     color: '#0369A1',
+    ...makeFontStyle('700'),
+  },
+  phaseBadge: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  phaseBadgeText: {
+    fontSize: 10.5,
+    color: '#92400E',
+    ...makeFontStyle('800'),
+  },
+  directoryPhaseTag: {
+    alignSelf: 'flex-start',
+    marginTop: 4,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+  },
+  directoryPhaseTagText: {
+    fontSize: 10,
+    color: '#92400E',
     ...makeFontStyle('700'),
   },
   topicTitle: {

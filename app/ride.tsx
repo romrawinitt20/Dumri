@@ -1733,6 +1733,8 @@ export default function CustomerRideScreen() {
     }
   };
 
+  const rideGuideTopic = isParcel ? 'customer_ride_parcel' : 'customer_passenger_ride';
+
   // Service kill-switch gates (Parcel & Ride)
   if (isParcel && !parcelEnabled) {
     return (
@@ -1752,6 +1754,26 @@ export default function CustomerRideScreen() {
                   'Sorry for the inconvenience. Express parcel delivery is temporarily paused. Food Delivery and Laundry remain available, and we will let you know as soon as parcel delivery reopens.'
                 )}
           </Text>
+          <TouchableOpacity
+            style={{
+              width: '100%',
+              backgroundColor: '#FEF9C3',
+              borderWidth: 1.2,
+              borderColor: '#FACC15',
+              borderRadius: 12,
+              paddingVertical: 11,
+              alignItems: 'center',
+              marginBottom: 8,
+            }}
+            onPress={() =>
+              router.push('/user-guide?app=customer&topic=customer_ride_parcel&from=inline' as any)
+            }
+            activeOpacity={0.85}
+          >
+            <Text style={{ fontSize: 13.5, color: '#854D0E', ...makeFontStyle('800') }}>
+              {tr('📖 ดูคู่มือวิธีใช้งานส่งพัสดุ (Express)', '📖 View Express Parcel Visual Guide')}
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.rideGatePrimaryBtn}
             onPress={() => router.replace('/(customer)')}
@@ -1782,6 +1804,26 @@ export default function CustomerRideScreen() {
                   'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food & Store Delivery, Express Parcel, and Laundry services as usual.'
                 )}
           </Text>
+          <TouchableOpacity
+            style={{
+              width: '100%',
+              backgroundColor: '#FEF9C3',
+              borderWidth: 1.2,
+              borderColor: '#FACC15',
+              borderRadius: 12,
+              paddingVertical: 11,
+              alignItems: 'center',
+              marginBottom: 8,
+            }}
+            onPress={() =>
+              router.push('/user-guide?app=customer&topic=customer_passenger_ride&from=inline' as any)
+            }
+            activeOpacity={0.85}
+          >
+            <Text style={{ fontSize: 13.5, color: '#854D0E', ...makeFontStyle('800') }}>
+              {tr('📖 ดูคู่มือวิธีใช้งานเรียกรถรับ-ส่งผู้โดยสาร', '📖 View Passenger Ride Visual Guide')}
+            </Text>
+          </TouchableOpacity>
           {parcelEnabled && (
             <TouchableOpacity
               style={styles.rideGatePrimaryBtn}
@@ -1880,7 +1922,7 @@ export default function CustomerRideScreen() {
               </TouchableOpacity>
 
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <ScreenGuideHelpButton app="customer" topic="customer_ride_parcel" variantStyle="light" compact />
+                <ScreenGuideHelpButton app="customer" topic={rideGuideTopic} variantStyle="light" compact />
                 <TouchableOpacity
                   style={styles.hubMapPillBtn}
                   onPress={() => openMapPicker(hubEditTarget)}
@@ -2319,12 +2361,13 @@ export default function CustomerRideScreen() {
                   showsVerticalScrollIndicator={false}
                 >
                   <View style={styles.driverOnWayHeaderRow}>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
                       <Text style={styles.driverOnWayTitle}>{tr('คนขับกำลังเดินทางมารับคุณ', 'Driver is on the way')}</Text>
                       <Text style={styles.driverOnWaySub}>
                         {tr('ติดตามพิกัดไรเดอร์จริงและเวลาถึงได้ที่หน้าติดตามออเดอร์', 'Track the real rider location and ETA on the order screen')}
                       </Text>
                     </View>
+                    <ScreenGuideHelpButton app="customer" topic={rideGuideTopic} compact />
                   </View>
 
                   <View style={styles.driverProfileCard}>
@@ -2476,6 +2519,7 @@ export default function CustomerRideScreen() {
                     {customDestName || tr('ปลายทาง', 'Drop-off')}
                   </Text>
                 </TouchableOpacity>
+                <ScreenGuideHelpButton app="customer" topic={rideGuideTopic} compact />
               </View>
 
               <ScrollView

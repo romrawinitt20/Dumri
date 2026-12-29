@@ -1784,7 +1784,9 @@ export default function RiderActiveJobScreen() {
           <ScreenGuideHelpButton
             app="rider"
             topic={
-              activeOrder?.status === 'picked_up' || activeOrder?.status === 'delivering'
+              isRideJob
+                ? 'rider_passenger_ride'
+                : activeOrder?.status === 'picked_up' || activeOrder?.status === 'delivering'
                 ? 'rider_dropoff_chat'
                 : 'rider_pickup'
             }

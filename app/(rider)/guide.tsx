@@ -112,7 +112,7 @@ export default function RiderGuideScreen() {
         </TouchableOpacity>
         <DumriHeaderLogo
           pageTitle="คู่มือไรเดอร์ & กฎการเงิน"
-          pageSubtitle="คู่มือภาพครบ 7 หน้า • กฎรับงานเงินสด • เกณฑ์เคลม"
+          pageSubtitle="คู่มือภาพครบ 9 หน้า • ส่งอาหาร/ส่งคน/กู้ชีพ SOS • กฎการเงิน"
           style={{ flex: 1 }}
         />
       </View>

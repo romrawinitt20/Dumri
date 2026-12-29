@@ -18,6 +18,7 @@ import { useUserLocation } from '../src/utils/userLocation';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
 import { resolveGeographyFromInput } from '../src/constants/thaiGeography';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
 import { DumriSwitch } from '../src/components/DumriSwitch';
 import {
@@ -285,7 +286,8 @@ export default function SosEmergencyScreen() {
           >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>แจ้งเหตุฉุกเฉิน SOS</Text>
+          <Text style={[styles.headerTitle, { flex: 1 }]}>แจ้งเหตุฉุกเฉิน SOS</Text>
+          <ScreenGuideHelpButton app="customer" topic="customer_sos_emergency" compact />
         </View>
         <View style={styles.centerBox}>
           <Text style={styles.lockedTitle}>ระบบ SOS กู้ชีพกำลังเตรียมเปิดให้บริการในพื้นที่ของคุณ</Text>
@@ -301,6 +303,25 @@ export default function SosEmergencyScreen() {
               </TouchableOpacity>
             ))}
           </View>
+          <TouchableOpacity
+            style={{
+              marginTop: 14,
+              backgroundColor: '#FEF9C3',
+              borderWidth: 1.2,
+              borderColor: '#FACC15',
+              paddingHorizontal: 16,
+              paddingVertical: 11,
+              borderRadius: 12,
+            }}
+            onPress={() =>
+              router.push('/user-guide?app=customer&topic=customer_sos_emergency&from=inline' as any)
+            }
+            activeOpacity={0.85}
+          >
+            <Text style={{ fontSize: 13, color: '#854D0E', ...makeFontStyle('800') }}>
+              📖 ดูคู่มือวิธีใช้งานระบบแจ้งเหตุฉุกเฉิน SOS
+            </Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -321,6 +342,7 @@ export default function SosEmergencyScreen() {
           <Text style={styles.headerTitle}>แจ้งเหตุฉุกเฉิน SOS • กู้ชีพ</Text>
           <Text style={styles.headerSub}>📍 {pinAddr || locationName}</Text>
         </View>
+        <ScreenGuideHelpButton app="customer" topic="customer_sos_emergency" compact />
       </View>
 
       <ScrollView

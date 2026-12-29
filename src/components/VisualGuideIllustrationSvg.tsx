@@ -59,6 +59,12 @@ const PIN_POSITIONS: Record<VisualGuideIllustrationKind, PinCoord[]> = {
     { step: 3, x: 104, y: 162 },
     { step: 4, x: 222, y: 192 },
   ],
+  customer_passenger_ride: [
+    { step: 1, x: 112, y: 64 },
+    { step: 2, x: 114, y: 132 },
+    { step: 3, x: 206, y: 132 },
+    { step: 4, x: 160, y: 188 },
+  ],
   customer_ride_parcel: [
     { step: 1, x: 128, y: 60 },
     { step: 2, x: 112, y: 128 },
@@ -71,13 +77,31 @@ const PIN_POSITIONS: Record<VisualGuideIllustrationKind, PinCoord[]> = {
     { step: 3, x: 106, y: 160 },
     { step: 4, x: 222, y: 184 },
   ],
+  customer_sos_emergency: [
+    { step: 1, x: 120, y: 64 },
+    { step: 2, x: 112, y: 108 },
+    { step: 3, x: 208, y: 148 },
+    { step: 4, x: 160, y: 190 },
+  ],
+  customer_community_services: [
+    { step: 1, x: 116, y: 92 },
+    { step: 2, x: 204, y: 66 },
+    { step: 3, x: 114, y: 144 },
+    { step: 4, x: 196, y: 188 },
+  ],
+  customer_volunteer_sos: [
+    { step: 1, x: 120, y: 68 },
+    { step: 2, x: 208, y: 104 },
+    { step: 3, x: 114, y: 148 },
+    { step: 4, x: 196, y: 190 },
+  ],
   customer_account: [
     { step: 1, x: 196, y: 74 },
     { step: 2, x: 114, y: 126 },
     { step: 3, x: 114, y: 158 },
     { step: 4, x: 208, y: 190 },
   ],
-  // Rider (7)
+  // Rider (9)
   rider_job_board: [
     { step: 1, x: 224, y: 48 },
     { step: 2, x: 116, y: 100 },
@@ -108,11 +132,23 @@ const PIN_POSITIONS: Record<VisualGuideIllustrationKind, PinCoord[]> = {
     { step: 3, x: 122, y: 142 },
     { step: 4, x: 196, y: 186 },
   ],
+  rider_passenger_ride: [
+    { step: 1, x: 112, y: 72 },
+    { step: 2, x: 208, y: 102 },
+    { step: 3, x: 120, y: 146 },
+    { step: 4, x: 186, y: 190 },
+  ],
   rider_laundry_2leg: [
     { step: 1, x: 110, y: 74 },
     { step: 2, x: 216, y: 92 },
     { step: 3, x: 110, y: 142 },
     { step: 4, x: 196, y: 186 },
+  ],
+  rider_volunteer_sos: [
+    { step: 1, x: 116, y: 68 },
+    { step: 2, x: 210, y: 104 },
+    { step: 3, x: 114, y: 148 },
+    { step: 4, x: 192, y: 190 },
   ],
   rider_profile_kyc: [
     { step: 1, x: 104, y: 70 },
@@ -181,10 +217,18 @@ function getThemeHeader(kind: VisualGuideIllustrationKind): {
       return { bg: '#FACC15', fg: '#0F172A', title: 'ยืนยัน & ชำระเงิน' };
     case 'customer_order_tracking':
       return { bg: '#FFFFFF', fg: '#0F172A', title: 'ติดตามออเดอร์สด' };
+    case 'customer_passenger_ride':
+      return { bg: '#FACC15', fg: '#0F172A', title: 'เรียกรถรับ-ส่งคน' };
     case 'customer_ride_parcel':
-      return { bg: '#FACC15', fg: '#0F172A', title: 'เรียกรถ & ส่งพัสดุ' };
+      return { bg: '#FACC15', fg: '#0F172A', title: 'ส่งพัสดุ Express' };
     case 'customer_laundry':
       return { bg: '#0284C7', fg: '#FFFFFF', title: 'ซัก-อบผ้า 2 ขา' };
+    case 'customer_sos_emergency':
+      return { bg: '#DC2626', fg: '#FFFFFF', title: 'ฉุกเฉิน SOS กู้ชีพ' };
+    case 'customer_community_services':
+      return { bg: '#0F172A', fg: '#FACC15', title: 'ชุมชน • ตัวกลาง 0฿' };
+    case 'customer_volunteer_sos':
+      return { bg: '#B91C1C', fg: '#FFFFFF', title: 'ช่าง & อาสากู้ชีพ' };
     case 'customer_account':
       return { bg: '#0F172A', fg: '#FACC15', title: 'บัญชี & เหรียญดำริ' };
     case 'rider_job_board':
@@ -197,8 +241,12 @@ function getThemeHeader(kind: VisualGuideIllustrationKind): {
       return { bg: '#15803D', fg: '#FFFFFF', title: 'ส่งมอบ & แชทรูป' };
     case 'rider_unreachable_rule26':
       return { bg: '#DC2626', fg: '#FFFFFF', title: 'กฎข้อ 26 • คืนร้าน' };
+    case 'rider_passenger_ride':
+      return { bg: '#0F172A', fg: '#FACC15', title: 'งานรับ-ส่งผู้โดยสาร' };
     case 'rider_laundry_2leg':
       return { bg: '#0284C7', fg: '#FFFFFF', title: 'งานซักผ้า 2 ขา' };
+    case 'rider_volunteer_sos':
+      return { bg: '#991B1B', fg: '#FFFFFF', title: 'อาสา SOS • สิทธิ์ไรเดอร์' };
     case 'rider_profile_kyc':
       return { bg: '#0F172A', fg: '#FFFFFF', title: 'โปรไฟล์ & รถ 2 คัน' };
     case 'merchant_hub':
@@ -380,31 +428,55 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
         </G>
       );
 
+    case 'customer_passenger_ride':
+      return (
+        <G>
+          <Rect x={66} y={54} width={188} height={24} rx={12} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
+          <Circle cx={79} cy={66} r={4} fill="#2563EB" />
+          <SvgText x={89} y={69} fontSize={7.3} fontWeight="700" fill="#475569">จุดรับ GPS → ไปที่ไหน?</SvgText>
+          <Rect x={66} y={82} width={188} height={28} rx={8} fill="#F1F5F9" />
+          <Path d="M84 100 Q160 84 236 98" stroke="#FACC15" strokeWidth={4} fill="none" strokeLinecap="round" />
+          <Circle cx={84} cy={100} r={4} fill="#2563EB" />
+          <Circle cx={236} cy={98} r={4} fill="#DC2626" />
+          <Rect x={66} y={115} width={91} height={48} rx={9} fill="#FEF9C3" stroke="#EAB308" strokeWidth={1.5} />
+          <SvgText x={111} y={132} fontSize={13} textAnchor="middle">🛵</SvgText>
+          <SvgText x={111} y={145} fontSize={7.2} fontWeight="800" fill="#0F172A" textAnchor="middle">มอเตอร์ไซค์</SvgText>
+          <SvgText x={111} y={156} fontSize={6.5} fill="#854D0E" textAnchor="middle">เริ่ม ฿20 (+฿5/กม.)</SvgText>
+          <Rect x={163} y={115} width={91} height={48} rx={9} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
+          <SvgText x={208} y={132} fontSize={13} textAnchor="middle">🚗</SvgText>
+          <SvgText x={208} y={145} fontSize={7.2} fontWeight="800" fill="#0F172A" textAnchor="middle">รถยนต์ 4 ที่นั่ง</SvgText>
+          <SvgText x={208} y={156} fontSize={6.5} fill="#64748B" textAnchor="middle">เริ่ม ฿35 (+฿10/กม.)</SvgText>
+          <Rect x={66} y={169} width={188} height={36} rx={8} fill="#0F172A" />
+          <SvgText x={160} y={184} fontSize={7.4} fontWeight="900" fill="#FACC15" textAnchor="middle">เงินสดไม่จำกัดเพดาน • QR / เหรียญดำริ</SvgText>
+          <SvgText x={160} y={197} fontSize={6.4} fill="#E2E8F0" textAnchor="middle">โชว์ทะเบียนคนขับ • ติดตามรถสดทันที</SvgText>
+        </G>
+      );
+
     case 'customer_ride_parcel':
       return (
         <G>
           {/* Search Bar */}
           <Rect x={66} y={54} width={188} height={24} rx={12} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
           <Circle cx={79} cy={66} r={4} fill="#DC2626" />
-          <SvgText x={89} y={69} fontSize={7.5} fontWeight="700" fill="#475569">ไปที่ไหน / ส่งพัสดุที่ไหน?</SvgText>
+          <SvgText x={89} y={69} fontSize={7.3} fontWeight="700" fill="#475569">ส่งพัสดุไปที่ไหน? • เบอร์ผู้รับ</SvgText>
           {/* Mini Route Preview */}
-          <Rect x={66} y={82} width={188} height={32} rx={8} fill="#F1F5F9" />
-          <Path d="M84 102 Q160 84 236 100" stroke="#FACC15" strokeWidth={4} fill="none" strokeLinecap="round" />
-          <Circle cx={84} cy={102} r={4} fill="#2563EB" />
-          <Circle cx={236} cy={100} r={4} fill="#DC2626" />
+          <Rect x={66} y={82} width={188} height={30} rx={8} fill="#F1F5F9" />
+          <Path d="M84 100 Q160 84 236 98" stroke="#FACC15" strokeWidth={4} fill="none" strokeLinecap="round" />
+          <Circle cx={84} cy={100} r={4} fill="#2563EB" />
+          <Circle cx={236} cy={98} r={4} fill="#DC2626" />
           {/* Vehicle Cards */}
-          <Rect x={66} y={119} width={91} height={46} rx={9} fill="#FEF9C3" stroke="#EAB308" strokeWidth={1.5} />
-          <SvgText x={111} y={136} fontSize={13} textAnchor="middle">🛵</SvgText>
-          <SvgText x={111} y={149} fontSize={7.2} fontWeight="800" fill="#0F172A" textAnchor="middle">มอเตอร์ไซค์</SvgText>
-          <SvgText x={111} y={159} fontSize={6.2} fill="#713F12" textAnchor="middle">Ride ฿20 • พัสดุ ฿15</SvgText>
-          <Rect x={163} y={119} width={91} height={46} rx={9} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
-          <SvgText x={208} y={136} fontSize={13} textAnchor="middle">🚗</SvgText>
-          <SvgText x={208} y={149} fontSize={7.2} fontWeight="800" fill="#0F172A" textAnchor="middle">รถยนต์ 4 ที่นั่ง</SvgText>
-          <SvgText x={208} y={159} fontSize={6.2} fill="#64748B" textAnchor="middle">เริ่ม ฿35 • &gt;20 กก.</SvgText>
+          <Rect x={66} y={117} width={91} height={46} rx={9} fill="#FEF9C3" stroke="#EAB308" strokeWidth={1.5} />
+          <SvgText x={111} y={134} fontSize={13} textAnchor="middle">📦</SvgText>
+          <SvgText x={111} y={147} fontSize={7.2} fontWeight="800" fill="#0F172A" textAnchor="middle">มอเตอร์ไซค์</SvgText>
+          <SvgText x={111} y={157} fontSize={6.3} fill="#713F12" textAnchor="middle">7 ช่วง เริ่ม ฿15</SvgText>
+          <Rect x={163} y={117} width={91} height={46} rx={9} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
+          <SvgText x={208} y={134} fontSize={13} textAnchor="middle">🚗</SvgText>
+          <SvgText x={208} y={147} fontSize={7.2} fontWeight="800" fill="#0F172A" textAnchor="middle">รถยนต์ส่งของ</SvgText>
+          <SvgText x={208} y={157} fontSize={6.3} fill="#64748B" textAnchor="middle">เริ่ม ฿35 • &gt;20 กก.</SvgText>
           {/* Weight / Cash Strip */}
-          <Rect x={66} y={171} width={188} height={36} rx={8} fill="#0F172A" />
-          <SvgText x={160} y={185} fontSize={7.3} fontWeight="800" fill="#FACC15" textAnchor="middle">พัสดุฟรี ≤ 20 กก. (เกิน +฿5/กก.)</SvgText>
-          <SvgText x={160} y={197} fontSize={6.6} fill="#E2E8F0" textAnchor="middle">เรียกรถเงินสดไม่จำกัด • พัสดุ ≤ ฿500</SvgText>
+          <Rect x={66} y={169} width={188} height={36} rx={8} fill="#0F172A" />
+          <SvgText x={160} y={184} fontSize={7.3} fontWeight="800" fill="#FACC15" textAnchor="middle">ฟรี ≤ 20 กก. (เกิน +฿5/กก.)</SvgText>
+          <SvgText x={160} y={197} fontSize={6.5} fill="#E2E8F0" textAnchor="middle">เงินสด ≤ ฿500 • บังคับรูปรับ-ส่ง</SvgText>
         </G>
       );
 
@@ -434,6 +506,71 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
           <Rect x={66} y={175} width={188} height={30} rx={8} fill="#FFFBEB" stroke="#F59E0B" strokeWidth={1} />
           <SvgText x={160} y={189} fontSize={7.2} fontWeight="800" fill="#92400E" textAnchor="middle">⚖️ น้ำหนักเกิน → QR ส่วนต่าง (-DIFF)</SvgText>
           <SvgText x={160} y={199} fontSize={6.2} fill="#B45309" textAnchor="middle">ชำระส่วนต่างก่อนไรเดอร์ขา 2 ส่งคืน</SvgText>
+        </G>
+      );
+
+    case 'customer_sos_emergency':
+      return (
+        <G>
+          {/* State Hotlines */}
+          <Rect x={66} y={54} width={91} height={26} rx={8} fill="#DC2626" />
+          <SvgText x={111} y={70} fontSize={8} fontWeight="900" fill="#FFFFFF" textAnchor="middle">📞 1669 กู้ชีพ</SvgText>
+          <Rect x={163} y={54} width={91} height={26} rx={8} fill="#0F172A" />
+          <SvgText x={208} y={70} fontSize={8} fontWeight="900" fill="#FACC15" textAnchor="middle">📞 191 ตำรวจ</SvgText>
+          {/* Report Form */}
+          <Rect x={66} y={86} width={188} height={42} rx={8} fill="#FFFFFF" stroke="#FCA5A5" strokeWidth={1.2} />
+          <SvgText x={74} y={102} fontSize={7.2} fontWeight="800" fill="#991B1B">🤝 Bystander SOS • แจ้งแทนผู้อื่นได้</SvgText>
+          <SvgText x={74} y={114} fontSize={6.6} fill="#475569">พิมพ์อาการ/ถ่ายรูป • Dropdown รถ &amp; ผู้บาดเจ็บ</SvgText>
+          <SvgText x={74} y={124} fontSize={6.2} fill="#DC2626">AI ช่วยคัดกรองความรุนแรงฉุกเฉิน</SvgText>
+          {/* 5s GPS Broadcast */}
+          <Rect x={66} y={134} width={188} height={36} rx={8} fill="#FEF2F2" stroke="#EF4444" strokeWidth={1.3} />
+          <SvgText x={160} y={150} fontSize={7.6} fontWeight="900" fill="#B91C1C" textAnchor="middle">📡 แชร์ GPS สดทุก 5 วินาที</SvgText>
+          <SvgText x={160} y={162} fontSize={6.5} fill="#991B1B" textAnchor="middle">รัศมี 10 กม. → เกิน 2 นาทีขยาย 30 กม.</SvgText>
+          {/* Cancel Safety Rule */}
+          <Rect x={66} y={176} width={188} height={28} rx={8} fill="#0F172A" />
+          <SvgText x={160} y={193} fontSize={6.9} fontWeight="800" fill="#FACC15" textAnchor="middle">อาสารับแล้ว ต้องโทรตรงก่อนยกเลิก • PDPA 90 วัน</SvgText>
+        </G>
+      );
+
+    case 'customer_community_services':
+      return (
+        <G>
+          {/* No Deposit Banner */}
+          <Rect x={66} y={54} width={188} height={28} rx={7} fill="#FEF2F2" stroke="#EF4444" strokeWidth={1.2} />
+          <SvgText x={160} y={67} fontSize={7} fontWeight="900" fill="#B91C1C" textAnchor="middle">⚠️ กฎเหล็ก: ตัวกลางฟรี 0฿ • ห้ามมัดจำ!</SvgText>
+          <SvgText x={160} y={77} fontSize={6.1} fill="#991B1B" textAnchor="middle">จ่ายเมื่อเสร็จงานเท่านั้น พบเรียกมัดจำลบบัญชี</SvgText>
+          {/* Category Dropdown & Urgent */}
+          <Rect x={66} y={87} width={188} height={34} rx={7} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
+          <SvgText x={74} y={101} fontSize={7.1} fontWeight="700" fill="#0F172A">6 หมวดช่าง (รัศมี 15 กม.) ▾</SvgText>
+          <SvgText x={74} y={113} fontSize={6.6} fontWeight="800" fill="#DC2626">🚨 โหมดเร่งด่วน เรียงใกล้สุดก่อน</SvgText>
+          {/* Agreement Chat */}
+          <Rect x={66} y={127} width={188} height={40} rx={8} fill="#F8FAFC" stroke="#CBD5E1" strokeWidth={1} />
+          <SvgText x={74} y={142} fontSize={7.3} fontWeight="800" fill="#0F172A">💬 ห้องข้อตกลง • ราคา • รูปก่อน/หลัง</SvgText>
+          <SvgText x={74} y={156} fontSize={6.3} fill="#64748B">ยกเลิก &gt;10 นาที เตือนครบ 3 ครั้งระงับ 3 ด.</SvgText>
+          {/* Blind Review */}
+          <Rect x={66} y={173} width={188} height={30} rx={8} fill="#FEF9C3" stroke="#EAB308" strokeWidth={1.2} />
+          <SvgText x={160} y={191} fontSize={7.3} fontWeight="900" fill="#854D0E" textAnchor="middle">★ Blind Review สองทาง • คืนสถานะ "ว่าง"</SvgText>
+        </G>
+      );
+
+    case 'customer_volunteer_sos':
+      return (
+        <G>
+          {/* KYC Reuse */}
+          <Rect x={66} y={54} width={188} height={34} rx={8} fill="#ECFDF5" stroke="#6EE7B7" strokeWidth={1.2} />
+          <SvgText x={74} y={69} fontSize={7.3} fontWeight="900" fill="#065F46">✓ สมัครช่าง/กู้ชีพ (ไรเดอร์ใช้ KYC เดิม)</SvgText>
+          <SvgText x={74} y={81} fontSize={6.2} fill="#047857">ลบรูปบัตรหลังอนุมัติ • กันซ้อน &lt;200 ม.</SvgText>
+          {/* Siren Card */}
+          <Rect x={66} y={94} width={188} height={32} rx={8} fill="#FEE2E2" stroke="#DC2626" strokeWidth={1.3} />
+          <SvgText x={160} y={109} fontSize={7.5} fontWeight="900" fill="#991B1B" textAnchor="middle">🚨 ไซเรน 2 ความถี่ แยกจากเสียงออเดอร์</SvgText>
+          <SvgText x={160} y={120} fontSize={6.2} fill="#B91C1C" textAnchor="middle">พร้อมเสียงพูดไทยสรุปเหตุฉุกเฉิน</SvgText>
+          {/* Map Nav */}
+          <Rect x={66} y={132} width={188} height={34} rx={8} fill="#0F172A" />
+          <SvgText x={160} y={147} fontSize={7.3} fontWeight="800" fill="#FACC15" textAnchor="middle">🗺️ นำทาง Google Maps (พิกัด 5 วิล่าสุด)</SvgText>
+          <SvgText x={160} y={159} fontSize={6.3} fill="#E2E8F0" textAnchor="middle">เลือกโหมด มอเตอร์ไซค์ / รถยนต์-กู้ชีพ</SvgText>
+          {/* Case Update */}
+          <Rect x={66} y={172} width={188} height={30} rx={8} fill="#FFFFFF" stroke="#16A34A" strokeWidth={1.3} />
+          <SvgText x={160} y={190} fontSize={7.2} fontWeight="800" fill="#15803D" textAnchor="middle">รับเคส → ถึงจุดเกิดเหตุ → ช่วยเหลือเสร็จ</SvgText>
         </G>
       );
 
@@ -579,6 +716,26 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
         </G>
       );
 
+    case 'rider_passenger_ride':
+      return (
+        <G>
+          {/* Vehicle Rate Card */}
+          <Rect x={66} y={55} width={188} height={36} rx={8} fill="#0F172A" />
+          <SvgText x={76} y={71} fontSize={7.5} fontWeight="800" fill="#FACC15">🛵 ฿20 (+฿5/กม.) • 🚗 ฿35 (+฿10/กม.)</SvgText>
+          <SvgText x={76} y={83} fontSize={6.4} fill="#E2E8F0">รับค่าโดยสารเต็ม 100% ไม่หัก GP</SvgText>
+          {/* Cash Rule */}
+          <Rect x={66} y={97} width={188} height={30} rx={8} fill="#FEF9C3" stroke="#EAB308" strokeWidth={1.2} />
+          <SvgText x={160} y={115} fontSize={7.3} fontWeight="800" fill="#854D0E" textAnchor="middle">เงินสดไม่จำกัดเพดาน • กันเครดิตแค่ ฿2</SvgText>
+          {/* Boarding */}
+          <Rect x={66} y={133} width={188} height={32} rx={8} fill="#EFF6FF" stroke="#3B82F6" strokeWidth={1.2} />
+          <SvgText x={160} y={148} fontSize={7.4} fontWeight="800" fill="#1D4ED8" textAnchor="middle">🚗 ผู้โดยสารขึ้นรถแล้ว → ออกเดินทาง</SvgText>
+          <SvgText x={160} y={159} fontSize={6.2} fill="#1E40AF" textAnchor="middle">ไม่ต้องถ่ายรูปรับถุงอาหาร</SvgText>
+          {/* Dropoff */}
+          <Rect x={66} y={171} width={188} height={32} rx={9} fill="#16A34A" />
+          <SvgText x={160} y={190} fontSize={7.8} fontWeight="900" fill="#FFFFFF" textAnchor="middle">🏁 ส่งถึงจุดหมายแล้ว • รับค่ารอบทันที</SvgText>
+        </G>
+      );
+
     case 'rider_laundry_2leg':
       return (
         <G>
@@ -597,6 +754,27 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
           {/* -DIFF Gate */}
           <Rect x={66} y={175} width={188} height={28} rx={8} fill="#FFFBEB" stroke="#F59E0B" strokeWidth={1.2} />
           <SvgText x={160} y={192} fontSize={7.1} fontWeight="800" fill="#92400E" textAnchor="middle">ล็อกเช็กบิลส่วนต่าง (-DIFF) จ่ายครบก่อนส่งคืน</SvgText>
+        </G>
+      );
+
+    case 'rider_volunteer_sos':
+      return (
+        <G>
+          {/* Rider KYC */}
+          <Rect x={66} y={54} width={188} height={34} rx={8} fill="#ECFDF5" stroke="#6EE7B7" strokeWidth={1.2} />
+          <SvgText x={76} y={70} fontSize={7.3} fontWeight="900" fill="#065F46">✓ เชื่อม KYC ไรเดอร์เดิมอนุมัติไว</SvgText>
+          <SvgText x={76} y={81} fontSize={6.2} fill="#047857">กู้ชีพ/ช่างเฉพาะทางแนบใบอบรมเพิ่ม</SvgText>
+          {/* Siren */}
+          <Rect x={66} y={94} width={188} height={32} rx={8} fill="#FEF2F2" stroke="#DC2626" strokeWidth={1.3} />
+          <SvgText x={160} y={109} fontSize={7.4} fontWeight="900" fill="#991B1B" textAnchor="middle">🚨 ไซเรน SOS แยกจากเสียงออเดอร์</SvgText>
+          <SvgText x={160} y={120} fontSize={6.2} fill="#B91C1C" textAnchor="middle">เสียงพูดไทยสรุปจุดเกิดเหตุทันที</SvgText>
+          {/* Nav */}
+          <Rect x={66} y={132} width={188} height={34} rx={8} fill="#0F172A" />
+          <SvgText x={160} y={147} fontSize={7.3} fontWeight="800" fill="#FACC15" textAnchor="middle">🗺️ นำทาง Google Maps พิกัด 5 วิล่าสุด</SvgText>
+          <SvgText x={160} y={159} fontSize={6.2} fill="#E2E8F0" textAnchor="middle">สลับโหมด มอเตอร์ไซค์ / รถยนต์-กู้ชีพ</SvgText>
+          {/* Community 0 fee */}
+          <Rect x={66} y={172} width={188} height={30} rx={8} fill="#FEF9C3" stroke="#EAB308" strokeWidth={1.2} />
+          <SvgText x={160} y={190} fontSize={7.1} fontWeight="800" fill="#854D0E" textAnchor="middle">งานช่างชุมชนเสริมรายได้ 0฿ • ห้ามมัดจำ</SvgText>
         </G>
       );
 

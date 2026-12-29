@@ -20,6 +20,7 @@ import { useUserLocation } from '../src/utils/userLocation';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
 import { resolveGeographyFromInput } from '../src/constants/thaiGeography';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
 import { DumriSwitch } from '../src/components/DumriSwitch';
 import {
@@ -401,10 +402,30 @@ export default function CommunityProviderProfileScreen() {
           >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>โปรไฟล์ช่าง & อาสาสมัคร</Text>
+          <Text style={[styles.headerTitle, { flex: 1 }]}>โปรไฟล์ช่าง & อาสาสมัคร</Text>
+          <ScreenGuideHelpButton app="customer" topic="customer_volunteer_sos" compact />
         </View>
         <View style={styles.centerBox}>
           <Text style={styles.loadingText}>บริการชุมชนและอาสาสมัครกู้ชีพยังไม่เปิดใช้งานในพื้นที่นี้</Text>
+          <TouchableOpacity
+            style={{
+              marginTop: 14,
+              backgroundColor: '#FEF9C3',
+              borderWidth: 1.2,
+              borderColor: '#FACC15',
+              paddingHorizontal: 16,
+              paddingVertical: 11,
+              borderRadius: 12,
+            }}
+            onPress={() =>
+              router.push('/user-guide?app=customer&topic=customer_volunteer_sos&from=inline' as any)
+            }
+            activeOpacity={0.85}
+          >
+            <Text style={{ fontSize: 13, color: '#854D0E', ...makeFontStyle('800') }}>
+              📖 ดูคู่มือช่างประจำถิ่น &amp; อาสากู้ชีพ SOS
+            </Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -429,6 +450,7 @@ export default function CommunityProviderProfileScreen() {
           <Text style={styles.headerTitle}>โปรไฟล์ช่างประจำถิ่น & อาสากู้ชีพ</Text>
           <Text style={styles.headerSub}>ค่าธรรมเนียมแพลตฟอร์ม 0฿ • ไม่มีโควตารายวัน</Text>
         </View>
+        <ScreenGuideHelpButton app="customer" topic="customer_volunteer_sos" compact />
       </View>
 
       <ScrollView

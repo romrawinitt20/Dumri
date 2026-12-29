@@ -47,10 +47,10 @@ export default function VisualUserGuideScreen() {
     resolvedApp === 'merchant'
       ? 'ภาพประกอบทีละหน้า • ครบ 7 หน้าทั้งร้านอาหาร & ซัก-อบผ้า'
       : resolvedApp === 'rider'
-      ? 'ภาพประกอบทีละหน้า • ครบ 7 หน้า • คลื่นรัศมี & กฎข้อ 26'
+      ? 'ภาพประกอบทีละหน้า • ครบ 9 หน้า • ส่งอาหาร/ส่งคน/กู้ชีพ SOS'
       : tr(
-          'ภาพประกอบทีละหน้า • ครบ 8 หน้าทุกบริการ',
-          'Illustrated guide across all 8 customer screens'
+          'ภาพประกอบทีละหน้า • ครบ 12 หน้าทุกบริการ & ระบบเตรียมเปิดเฟส 2',
+          'Illustrated guide across all 12 screens including Phase-2 modules'
         );
 
   const handleBack = () => {

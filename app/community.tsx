@@ -18,6 +18,7 @@ import { useUserLocation } from '../src/utils/userLocation';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
 import { resolveGeographyFromInput } from '../src/constants/thaiGeography';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { SosHeaderButton } from '../src/components/SosHeaderButton';
 import { DumriSwitch } from '../src/components/DumriSwitch';
 import {
@@ -183,8 +184,9 @@ export default function CommunityServicesScreen() {
         >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>บริการชุมชน</Text>
+          <Text style={[styles.headerTitle, { flex: 1 }]}>บริการชุมชน</Text>
           <View style={styles.headerRightWrap}>
+            <ScreenGuideHelpButton app="customer" topic="customer_community_services" compact />
             <SosHeaderButton compact />
           </View>
         </View>
@@ -195,6 +197,26 @@ export default function CommunityServicesScreen() {
             <Text style={styles.lockedSub}>
               บริการชุมชนกำลังเตรียมพร้อมเปิดใช้งานในพื้นที่ของคุณเร็วๆ นี้ (ตัวกลางฟรี 0 บาท)
             </Text>
+            <TouchableOpacity
+              style={{
+                width: '100%',
+                backgroundColor: '#FEF9C3',
+                borderWidth: 1.2,
+                borderColor: '#FACC15',
+                borderRadius: 12,
+                paddingVertical: 11,
+                alignItems: 'center',
+                marginBottom: 8,
+              }}
+              onPress={() =>
+                router.push('/user-guide?app=customer&topic=customer_community_services&from=inline' as any)
+              }
+              activeOpacity={0.85}
+            >
+              <Text style={{ fontSize: 13, color: '#854D0E', ...makeFontStyle('800') }}>
+                📖 ดูคู่มือวิธีใช้งานบริการชุมชน (ตัวกลาง 0฿)
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity style={styles.primaryNavyBtn} onPress={() => router.replace('/(customer)' as any)}>
               <Text style={styles.primaryNavyBtnText}>กลับหน้าหลัก</Text>
             </TouchableOpacity>
@@ -226,6 +248,7 @@ export default function CommunityServicesScreen() {
           </Text>
         </View>
         <View style={styles.headerRightWrap}>
+          <ScreenGuideHelpButton app="customer" topic="customer_community_services" compact />
           <TouchableOpacity
             style={styles.myProfileChip}
             onPress={() => router.push('/community-profile' as any)}

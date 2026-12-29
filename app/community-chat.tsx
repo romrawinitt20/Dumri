@@ -30,6 +30,7 @@ import {
   type CommunityAgreementRecord,
 } from '../src/services/communityService';
 import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
+import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import { DumriSwitch } from '../src/components/DumriSwitch';
 import { callPhoneNumber } from '../src/utils/phoneCall';
 import { showAlert } from '../src/utils/alert';
@@ -399,7 +400,8 @@ export default function CommunityAgreementChatScreen() {
           >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>ห้องข้อตกลงบริการชุมชน</Text>
+          <Text style={[styles.headerTitle, { flex: 1 }]}>ห้องข้อตกลงบริการชุมชน</Text>
+          <ScreenGuideHelpButton app="customer" topic="customer_community_services" compact />
         </View>
         <View style={styles.centerBox}>
           <Text style={styles.loadingText}>ฟีเจอร์บริการชุมชนยังไม่เปิดใช้งานในพื้นที่นี้</Text>
@@ -459,14 +461,17 @@ export default function CommunityAgreementChatScreen() {
             {getCommunityCategoryMeta(agreement.category).shortLabelTh} • ค่าแพลตฟอร์ม ฿0 • {agreement.status}
           </Text>
         </View>
-        {counterpartPhone ? (
-          <TouchableOpacity
-            style={styles.headerCallBtn}
-            onPress={() => callPhoneNumber(counterpartPhone, counterpartName || 'คู่สนทนา')}
-          >
-            <Text style={styles.headerCallText}>📞 โทรตรง</Text>
-          </TouchableOpacity>
-        ) : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ScreenGuideHelpButton app="customer" topic="customer_community_services" compact />
+          {counterpartPhone ? (
+            <TouchableOpacity
+              style={styles.headerCallBtn}
+              onPress={() => callPhoneNumber(counterpartPhone, counterpartName || 'คู่สนทนา')}
+            >
+              <Text style={styles.headerCallText}>📞 โทรตรง</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
 
       <KeyboardAvoidingView
