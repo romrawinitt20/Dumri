@@ -53,8 +53,10 @@ export default function RiderGuideScreen() {
     } else if (typeof params.q === 'string' && params.q.trim().length > 0) {
       setQuery(params.q);
       setActiveTab('rules');
+    } else if (params.from === 'hub') {
+      setActiveTab('visual');
     }
-  }, [params.topic, params.q]);
+  }, [params.topic, params.q, params.from]);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [expandAllMode, setExpandAllMode] = useState(false);

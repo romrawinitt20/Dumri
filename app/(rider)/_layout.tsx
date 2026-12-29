@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
-import { TabIcon } from '../../src/components/TabIcon';
+import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { makeFontStyle } from '../../src/theme/typography';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
@@ -44,6 +44,8 @@ import {
   resolveRiderNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
 
+const RIDER_SUB_PAGE_ROUTES = new Set(['guide']);
+
 export default function RiderTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
   const router = useRouter();
@@ -51,8 +53,6 @@ export default function RiderTabsLayout() {
   const pathnameRef = useRef<string>(pathname);
   pathnameRef.current = pathname;
   const insets = useSafeAreaInsets();
-  const tabBottomPad = getSafeTabBarPaddingBottom(insets.bottom);
-  const tabBarHeight = (Platform.OS === 'ios' ? 70 : 72) + tabBottomPad;
   const [globalJobBanner, setGlobalJobBanner] = useState<{
     id: number;
     title: string;
@@ -518,85 +518,102 @@ export default function RiderTabsLayout() {
     );
   }
 
+  const visibleBottomTabs: Array<{
+    name: string;
+    label: string;
+    icon: TabIconName;
+    badge?: number;
+  }> = [
+    { name: 'index', label: 'รับงาน', icon: 'scooter' },
+    {
+      name: 'active-job',
+      label: 'งานปัจจุบัน',
+      icon: 'navigation',
+      badge: unreadChatCount > 0 ? unreadChatCount : undefined,
+    },
+    { name: 'wallet', label: 'กระเป๋าเงิน', icon: 'wallet' },
+    { name: 'profile', label: 'โปรไฟล์', icon: 'user' },
+  ];
+
   return (
     <View style={{ flex: 1 }}>
       <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarLabelPosition: 'below-icon',
-        tabBarActiveTintColor: '#0F172A',
-        tabBarInactiveTintColor: '#64748B',
-        tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopColor: '#E2E8F0',
-          borderTopWidth: 1,
-          height: tabBarHeight,
-          paddingBottom: tabBottomPad,
-          paddingTop: 6,
-        },
-        tabBarIconStyle: {
-          height: 26,
-          marginBottom: 2,
-        },
-        tabBarLabelStyle: {
-          fontSize: 12.5,
-          lineHeight: 19,
-          paddingBottom: 1,
-          includeFontPadding: false,
-          ...makeFontStyle('800'),
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'รับงาน',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="scooter" size={24} color={color} focused={focused} />
-          ),
+        backBehavior="history"
+        screenOptions={{
+          headerShown: false,
         }}
-      />
-      <Tabs.Screen
-        name="active-job"
-        options={{
-          title: 'งานปัจจุบัน',
-          tabBarBadge: unreadChatCount > 0 ? (unreadChatCount > 99 ? '99+' : unreadChatCount) : undefined,
-          tabBarBadgeStyle: {
-            backgroundColor: '#EF4444',
-            color: '#FFFFFF',
-            fontSize: 10,
-            fontWeight: '900',
-          },
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="navigation" size={24} color={color} focused={focused} />
-          ),
+        tabBar={({ state, navigateToTab, insets: tabInsets }) => {
+          const focusedRoute = state.routes[state.index];
+          const focusedName = focusedRoute?.name || 'index';
+
+          // Hide bottom tab bar on full-screen sub-pages (e.g. guide)
+          // while keeping all routes declared normally without Expo Router v58 href: null redirects.
+          if (RIDER_SUB_PAGE_ROUTES.has(focusedName)) {
+            return null;
+          }
+
+          const bottomPad = getSafeTabBarPaddingBottom(tabInsets?.bottom || 0);
+
+          return (
+            <View style={[styles.tabBarContainer, { paddingBottom: bottomPad }]}>
+              {visibleBottomTabs.map((tab) => {
+                const targetRoute = state.routes.find((r) => r.name === tab.name);
+                const focused = focusedName === tab.name;
+
+                return (
+                  <TouchableOpacity
+                    key={tab.name}
+                    style={styles.tabItem}
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      if (targetRoute) {
+                        navigateToTab(targetRoute.key);
+                      } else {
+                        router.push(
+                          tab.name === 'index'
+                            ? ('/(rider)' as any)
+                            : (`/(rider)/${tab.name}` as any)
+                        );
+                      }
+                    }}
+                  >
+                    <View style={styles.iconWrap}>
+                      <TabIcon
+                        name={tab.icon}
+                        size={24}
+                        color={focused ? '#0F172A' : '#64748B'}
+                        focused={focused}
+                      />
+                      {tab.badge ? (
+                        <View style={styles.badgePill}>
+                          <Text style={styles.badgeText}>
+                            {tab.badge > 99 ? '99+' : tab.badge}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text
+                      style={[
+                        styles.tabLabel,
+                        focused ? styles.tabLabelActive : styles.tabLabelInactive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          );
         }}
-      />
-      <Tabs.Screen
-        name="wallet"
-        options={{
-          title: 'กระเป๋าเงิน',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="wallet" size={24} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: 'โปรไฟล์',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="user" size={24} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="guide"
-        options={{
-          href: null,
-          title: 'คู่มือไรเดอร์',
-        }}
-      />
+      >
+        {/* All 5 rider routes declared normally (never href: null / hidden) so Expo Router v58 NEVER bounces /guide back to /index */}
+        <Tabs.Screen name="index" options={{ title: 'รับงาน' }} />
+        <Tabs.Screen name="active-job" options={{ title: 'งานปัจจุบัน' }} />
+        <Tabs.Screen name="wallet" options={{ title: 'กระเป๋าเงิน' }} />
+        <Tabs.Screen name="profile" options={{ title: 'โปรไฟล์' }} />
+        <Tabs.Screen name="guide" options={{ title: 'คู่มือไรเดอร์' }} />
       </Tabs>
       {globalJobBanner ? (
         <View
@@ -672,6 +689,56 @@ export default function RiderTabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  tabBarContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 8,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  iconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 26,
+  },
+  badgePill: {
+    position: 'absolute',
+    top: -5,
+    right: -12,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    ...makeFontStyle('900'),
+  },
+  tabLabel: {
+    fontSize: 12.5,
+    lineHeight: 19,
+    marginTop: 2,
+    includeFontPadding: false,
+  },
+  tabLabelActive: {
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  tabLabelInactive: {
+    color: '#64748B',
+    ...makeFontStyle('600'),
+  },
   globalBannerWrap: {
     position: 'absolute',
     left: 12,
