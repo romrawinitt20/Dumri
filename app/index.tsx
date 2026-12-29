@@ -37,9 +37,9 @@ export default function IndexScreen() {
   const glowSize = Math.round(logoWidth * 1.45);
 
   useEffect(() => {
-    // 0.00s – 0.62s: Letters orbit into "Dumri" + 24K gold dot lands over 'i'
-    // 0.62s – 0.88s: Holds crisply and exits immediately once Auth is ready
-    // 0.88s – 1.00s: Smooth 120ms fade into Home / Login (total = 1.00 second exact)
+    // 0.00s – 1.15s: Letters orbit into "Dumri" + 24K gold dot lands over 'i'
+    // 1.15s – 2.32s: Holds crisply for 1.17s while Auth & SWR caches finish in parallel
+    // 2.32s – 2.50s: Smooth 180ms fade into Home / Login (total = 2.50 seconds exact)
     const timer = setTimeout(() => {
       setSplashReadyToExit(true);
     }, SPLASH_HOLD_END_MS);

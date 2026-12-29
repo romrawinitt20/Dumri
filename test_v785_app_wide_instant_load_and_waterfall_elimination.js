@@ -61,17 +61,17 @@ const adminVerify = read('app/(admin)/verify.tsx');
 const adminLedger = read('app/(admin)/ledger.tsx');
 const pkg = JSON.parse(read('package.json'));
 
-check('1. Startup runs fonts in parallel with Auth, scales Splash to 1.00s, and defers hidden audio WebView', () => {
+check('1. Startup runs fonts in parallel with Auth, scales Splash to 2.50s (v7.86), and defers hidden audio WebView', () => {
   assert.ok(
     rootLayout.includes('const fontsReady =') &&
       rootLayout.indexOf('<AuthProvider>') < rootLayout.indexOf('!fontsReady'),
     'app/_layout.tsx must mount <AuthProvider> before checking fontsReady so Auth hydrates in parallel with fonts'
   );
   assert.ok(
-    splashComp.includes('SPLASH_ASSEMBLE_MS = 620') &&
-      splashComp.includes('SPLASH_HOLD_MS = 260') &&
-      splashComp.includes('SPLASH_FADE_OUT_MS = 120'),
-    'DumriOrbitSplashWordmark must scale to 620 + 260 + 120 = 1000ms'
+    splashComp.includes('SPLASH_ASSEMBLE_MS = 1150') &&
+      splashComp.includes('SPLASH_HOLD_MS = 1170') &&
+      splashComp.includes('SPLASH_FADE_OUT_MS = 180'),
+    'DumriOrbitSplashWordmark must scale to 1150 + 1170 + 180 = 2500ms (2.50s per v7.86)'
   );
   assert.ok(splashIdx.includes('SPLASH_HOLD_END_MS'), 'app/index.tsx must consume SPLASH_HOLD_END_MS');
   assert.ok(splashIdx.includes('checkPartnerProfileSubmitted('), 'app/index.tsx must preserve checkPartnerProfileSubmitted');

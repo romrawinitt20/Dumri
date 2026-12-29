@@ -12,16 +12,16 @@ import {
 import { useMourningLogoMode } from '../hooks/useMourningLogoMode';
 
 /**
- * Snappy 1.00-second splash choreography timing (v7.85):
- * - 0.00s – 0.62s: Letters D, u, m, r, i orbit in from surrounding angles + 24K gold dot lands over 'i'
- * - 0.62s – 0.88s: Assembled Dumri wordmark holds briefly and crisply
- * - 0.88s – 1.00s: Smooth 120ms fade transition straight into Home / Login
+ * Balanced 2.50-second splash choreography timing (v7.86):
+ * - 0.00s – 1.15s: Letters D, u, m, r, i orbit in from surrounding angles + 24K gold dot lands over 'i'
+ * - 1.15s – 2.32s: Assembled Dumri wordmark holds completely steady and razor-sharp (1.17s)
+ * - 2.32s – 2.50s: Smooth 180ms fade transition straight into Home / Login
  */
-export const SPLASH_ASSEMBLE_MS = 620;
-export const SPLASH_HOLD_MS = 260;
-export const SPLASH_FADE_OUT_MS = 120;
-export const SPLASH_HOLD_END_MS = SPLASH_ASSEMBLE_MS + SPLASH_HOLD_MS; // 880ms
-export const SPLASH_TOTAL_MS = SPLASH_HOLD_END_MS + SPLASH_FADE_OUT_MS; // 1000ms
+export const SPLASH_ASSEMBLE_MS = 1150;
+export const SPLASH_HOLD_MS = 1170;
+export const SPLASH_FADE_OUT_MS = 180;
+export const SPLASH_HOLD_END_MS = SPLASH_ASSEMBLE_MS + SPLASH_HOLD_MS; // 2320ms
+export const SPLASH_TOTAL_MS = SPLASH_HOLD_END_MS + SPLASH_FADE_OUT_MS; // 2500ms
 
 const LOGO_BASE_W = 826;
 const LOGO_BASE_H = 221;
@@ -64,7 +64,7 @@ const LETTER_SPECS: OrbitGlyphSpec[] = [
     startRotDeg: -18,
     startScale: 0.75,
     delay: 0,
-    duration: 500,
+    duration: 920,
   },
   {
     key: 'u',
@@ -77,8 +77,8 @@ const LETTER_SPECS: OrbitGlyphSpec[] = [
     startY: 72,
     startRotDeg: 14,
     startScale: 0.78,
-    delay: 28,
-    duration: 500,
+    delay: 50,
+    duration: 920,
   },
   {
     key: 'm',
@@ -91,8 +91,8 @@ const LETTER_SPECS: OrbitGlyphSpec[] = [
     startY: -75,
     startRotDeg: -8,
     startScale: 0.72,
-    delay: 48,
-    duration: 480,
+    delay: 90,
+    duration: 900,
   },
   {
     key: 'r',
@@ -105,8 +105,8 @@ const LETTER_SPECS: OrbitGlyphSpec[] = [
     startY: 72,
     startRotDeg: -14,
     startScale: 0.78,
-    delay: 28,
-    duration: 500,
+    delay: 50,
+    duration: 920,
   },
   {
     key: 'i',
@@ -120,7 +120,7 @@ const LETTER_SPECS: OrbitGlyphSpec[] = [
     startRotDeg: 18,
     startScale: 0.75,
     delay: 0,
-    duration: 500,
+    duration: 920,
   },
 ];
 
@@ -133,8 +133,8 @@ const DOT_SPEC = {
   startX: 56,
   startY: -88,
   startScale: 0.2,
-  delay: 420,
-  duration: 200, // Finishes cleanly at 620ms
+  delay: 810,
+  duration: 340, // Finishes cleanly at 1150ms
 };
 
 export interface DumriOrbitSplashWordmarkProps {
@@ -199,10 +199,10 @@ export function DumriOrbitSplashWordmark({
     ]);
 
     const glintAnim = Animated.sequence([
-      Animated.delay(560),
+      Animated.delay(1090),
       Animated.timing(glintProgress, {
         toValue: 1,
-        duration: 240,
+        duration: 360,
         easing: Easing.out(Easing.cubic),
         useNativeDriver,
       }),
