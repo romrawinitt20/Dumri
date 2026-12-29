@@ -31,10 +31,7 @@ import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
-import {
-  AdminBigCountWithBars,
-  AnimatedBellBadge,
-} from '../../src/components/DumriNumberMotions';
+import { AnimatedBellBadge } from '../../src/components/DumriNumberMotions';
 import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { DumriMapWebView } from '../../src/components/DumriMapWebView';
@@ -208,61 +205,6 @@ export default function AdminDashboardScreen() {
     () => calculatePlatformRevenueBreakdown(revenueOrders, 'today'),
     [revenueOrders]
   );
-  // v7.67 (6B): Real 5-day mini bars from live Supabase `revenueOrders` (100% factual, zero mock data)
-  const morning5DayBars = useMemo(() => {
-    const BKK_OFFSET_MS = 7 * 3600 * 1000;
-    const toBkkDayKey = (ms: number) => new Date(ms + BKK_OFFSET_MS).toISOString().slice(0, 10);
-    const nowMs = Date.now();
-    const dayKeys: string[] = [];
-    for (let offset = 4; offset >= 0; offset -= 1) {
-      dayKeys.push(toBkkDayKey(nowMs - offset * 86400 * 1000));
-    }
-    const dayUsers = new Map<string, Set<number>>();
-    const dayOrders = new Map<string, number>();
-    const dayRevenue = new Map<string, number>();
-    for (const k of dayKeys) {
-      dayUsers.set(k, new Set<number>());
-      dayOrders.set(k, 0);
-      dayRevenue.set(k, 0);
-    }
-    for (const o of revenueOrders as any[]) {
-      const rawDate = o?.delivered_at || o?.completed_at || o?.placed_at;
-      if (!rawDate) continue;
-      const ms = new Date(rawDate).getTime();
-      if (!Number.isFinite(ms)) continue;
-      const key = toBkkDayKey(ms);
-      if (!dayOrders.has(key)) continue;
-      const cid = Number(o?.customer_id || 0);
-      if (cid > 0) dayUsers.get(key)?.add(cid);
-      if (o?.status === 'delivered') {
-        dayOrders.set(key, (dayOrders.get(key) || 0) + 1);
-        const sysFee = Number(o?.platform_fee || 0) + Number(o?.merchant_platform_fee || 0);
-        const gpAmt = Number(o?.gp_amount || 0);
-        dayRevenue.set(key, (dayRevenue.get(key) || 0) + sysFee + gpAmt);
-      }
-    }
-    const lastIdx = dayKeys.length - 1;
-    return {
-      users: dayKeys.map((k, idx) => ({
-        label: k.slice(5),
-        value: idx === lastIdx ? Math.max(dayUsers.get(k)?.size || 0, Number(stats.today_active_users || 0)) : dayUsers.get(k)?.size || 0,
-      })),
-      orders: dayKeys.map((k, idx) => ({
-        label: k.slice(5),
-        value: idx === lastIdx ? Number(stats.today_orders || 0) : dayOrders.get(k) || 0,
-      })),
-      revenue: dayKeys.map((k, idx) => {
-        const val = idx === lastIdx
-          ? Math.round(Number(todayRevenueReport.totalPlatformRevenue || 0))
-          : Math.round(dayRevenue.get(k) || 0);
-        return {
-          label: k.slice(5),
-          value: val,
-          display: val >= 1000 ? `${(val / 1000).toFixed(1)}k` : String(val),
-        };
-      }),
-    };
-  }, [revenueOrders, stats.today_active_users, stats.today_orders, todayRevenueReport.totalPlatformRevenue]);
   const selectedRevenueReport = useMemo(
     () => calculatePlatformRevenueBreakdown(revenueOrders, revenueModalPeriod),
     [revenueOrders, revenueModalPeriod]
@@ -289,7 +231,7 @@ export default function AdminDashboardScreen() {
   const [mapHtmlSessionKey, setMapHtmlSessionKey] = useState<number>(0);
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapTab, setMapTab] = useState<'all' | 'riders' | 'shops'>('riders');
-  const [mapViewMode, setMapViewMode] = useState<'multi' | 'single'>('multi');
+  const [mapLayerMode, setMapLayerMode] = useState<'roadmap' | 'traffic' | 'satellite'>('roadmap');
   const [selectedRider, setSelectedRider] = useState<FleetRider | null>(null);
   const [selectedShop, setSelectedShop] = useState<FleetShop | null>(null);
   const [focusTarget, setFocusTarget] = useState<{
@@ -1562,6 +1504,14 @@ export default function AdminDashboardScreen() {
     });
   }, [showMapModal, mapScopeKey, activeMapViewport]);
 
+  const handleChangeMapLayer = (nextLayer: 'roadmap' | 'traffic' | 'satellite') => {
+    setMapLayerMode(nextLayer);
+    fleetMapRef.current?.postMessage?.({
+      type: 'SET_MAP_LAYER',
+      layer: nextLayer,
+    });
+  };
+
   const handleFleetMapMessage = React.useCallback(
     (msgData: any) => {
       if (!msgData || typeof msgData !== 'object') return;
@@ -1574,6 +1524,11 @@ export default function AdminDashboardScreen() {
         }
       } else if (msgData.type === 'CALL_SHOP') {
         void callPhoneNumber(msgData.phone, msgData.name || 'ร้านค้าพาร์ทเนอร์');
+      } else if (
+        msgData.type === 'LAYER_CHANGED' &&
+        (msgData.layer === 'roadmap' || msgData.layer === 'traffic' || msgData.layer === 'satellite')
+      ) {
+        setMapLayerMode(msgData.layer);
       } else if (msgData.type === 'MAP_READY') {
         fleetMapRef.current?.postMessage?.({
           type: 'UPDATE_FLEET_DATA',
@@ -1584,6 +1539,10 @@ export default function AdminDashboardScreen() {
           type: 'SET_TAB_FILTER',
           tab: mapTab,
           fit: false,
+        });
+        fleetMapRef.current?.postMessage?.({
+          type: 'SET_MAP_LAYER',
+          layer: mapLayerMode,
         });
         if (focusTarget) {
           fleetMapRef.current?.postMessage?.({
@@ -1601,7 +1560,7 @@ export default function AdminDashboardScreen() {
         }
       }
     },
-    [allScopedRiders, riders, displayedMapRiders, displayedMapShops, focusTarget, mapTab, activeMapViewport, mapScopeKey]
+    [allScopedRiders, riders, displayedMapRiders, displayedMapShops, focusTarget, mapTab, mapLayerMode, activeMapViewport, mapScopeKey]
   );
 
   const activeLat =
@@ -2230,14 +2189,10 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งานวันนี้</Text>
-                <AdminBigCountWithBars
-                  valueText={Number(stats.today_active_users || 0).toLocaleString()}
-                  unitText="คน"
-                  valueStyle={styles.hubMorningVal}
-                  unitStyle={styles.hubMorningUnit}
-                  bars={morning5DayBars.users}
-                  accentColor={MERCHANT_COLORS.gold}
-                />
+                <Text style={styles.hubMorningVal}>
+                  {Number(stats.today_active_users || 0).toLocaleString()}{' '}
+                  <Text style={styles.hubMorningUnit}>คน</Text>
+                </Text>
                 <Text style={styles.hubMorningHint}>
                   เปิด {openShopsCount} ร้าน • ออนไลน์ {onlineRidersCount} ไรเดอร์ ›
                 </Text>
@@ -2249,14 +2204,9 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>ยอดจบงานวันนี้</Text>
-                <AdminBigCountWithBars
-                  valueText={String(stats.today_orders)}
-                  unitText="ออเดอร์"
-                  valueStyle={styles.hubMorningVal}
-                  unitStyle={styles.hubMorningUnit}
-                  bars={morning5DayBars.orders}
-                  accentColor={MERCHANT_COLORS.gold}
-                />
+                <Text style={styles.hubMorningVal}>
+                  {stats.today_orders} <Text style={styles.hubMorningUnit}>ออเดอร์</Text>
+                </Text>
                 <Text style={styles.hubMorningHint}>
                   เดือนนี้ {stats.month_orders} รายการ
                 </Text>
@@ -2272,16 +2222,13 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>รายได้แพลตฟอร์มวันนี้</Text>
-                <AdminBigCountWithBars
-                  valueText={`฿${Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
+                <Text style={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}>
+                  ฿
+                  {Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
-                  })}`}
-                  valueStyle={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}
-                  bars={morning5DayBars.revenue}
-                  accentColor={MERCHANT_COLORS.gold}
-                  alignEnd
-                />
+                  })}
+                </Text>
                 <Text style={styles.hubMorningHint}>
                   หมุนเวียน ฿{Number(stats.today_gmv).toLocaleString()}
                 </Text>
@@ -2710,31 +2657,32 @@ export default function AdminDashboardScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Map View Mode Switcher (Multi-marker vs Single Google Maps) */}
+          {/* Unified Google Map Layer Switcher (100% Identical Live Pins, Popups & Data) */}
           <View style={styles.viewModeRow}>
-            <TouchableOpacity
-              style={[styles.viewModeBtn, mapViewMode === 'multi' && styles.viewModeBtnActive]}
-              onPress={() => {
-                setMapViewMode('multi');
-                handleTabChange(mapTab);
-              }}
-            >
-              <Text style={[styles.viewModeText, mapViewMode === 'multi' && styles.viewModeTextActive]}>
-                {mapTab === 'riders'
-                  ? `🛵 Google สดไรเดอร์ (${displayedOnlineRidersCount}/${displayedMapRiders.length})`
-                  : mapTab === 'shops'
-                  ? `🏪 Google สดร้านค้า (${displayedOpenShopsCount}/${displayedMapShops.length})`
-                  : `🌐 Google สดรวม (${displayedOnlineRidersCount + displayedOpenShopsCount}/${displayedMapRiders.length + displayedMapShops.length})`}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.viewModeBtn, mapViewMode === 'single' && styles.viewModeBtnActive]}
-              onPress={() => setMapViewMode('single')}
-            >
-              <Text style={[styles.viewModeText, mapViewMode === 'single' && styles.viewModeTextActive]}>
-                🛰️ Google Maps ดาวเทียมเจาะจง
-              </Text>
-            </TouchableOpacity>
+            {(
+              [
+                { key: 'roadmap', label: '🗺️ Google ถนนสด' },
+                { key: 'traffic', label: '🚦 จราจรสด' },
+                { key: 'satellite', label: '🛰️ Google ดาวเทียม' },
+              ] as const
+            ).map((layer) => {
+              const active = mapLayerMode === layer.key;
+              return (
+                <TouchableOpacity
+                  key={layer.key}
+                  style={[styles.viewModeBtn, active && styles.viewModeBtnActive]}
+                  onPress={() => handleChangeMapLayer(layer.key)}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[styles.viewModeText, active && styles.viewModeTextActive]}
+                    numberOfLines={1}
+                  >
+                    {layer.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
           <ScrollView
@@ -2748,49 +2696,53 @@ export default function AdminDashboardScreen() {
             <View style={styles.mapFrameCard}>
               <View style={[styles.mapFrameHeader, { flexWrap: 'wrap', gap: 8 }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 160 }}>
-                  <Text style={styles.mapPinIcon}>{focusTarget ? '🎯' : mapViewMode === 'multi' ? '🌐' : '📍'}</Text>
+                  <Text style={styles.mapPinIcon}>
+                    {focusTarget
+                      ? '🎯'
+                      : mapLayerMode === 'satellite'
+                      ? '🛰️'
+                      : mapLayerMode === 'traffic'
+                      ? '🚦'
+                      : '🗺️'}
+                  </Text>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.mapTargetTitle} numberOfLines={1}>
                       {focusTarget
                         ? `📍 กำลังชี้พิกัด: ${activeTitle}`
-                        : mapViewMode === 'multi'
-                        ? `${activeMapViewport.label} • ${
+                        : `${activeMapViewport.label} • ${
                             mapTab === 'riders'
                               ? `ไรเดอร์ ${displayedOnlineRidersCount}/${displayedMapRiders.length}`
                               : mapTab === 'shops'
                               ? `ร้านค้า ${displayedOpenShopsCount}/${displayedMapShops.length}`
                               : `รวม ${displayedOnlineRidersCount + displayedOpenShopsCount}/${displayedMapRiders.length + displayedMapShops.length}`
-                          }`
-                        : activeTitle}
+                          }`}
                     </Text>
                     <Text style={styles.mapCoordsText} numberOfLines={1}>
                       {focusTarget
                         ? `พิกัด GPS: ${activeLat.toFixed(5)}, ${activeLng.toFixed(5)} (ซูมระดับ 16)`
-                        : `ลาก 1 นิ้วเลื่อนซ้าย-ขวาได้ • ซูม ${activeMapViewport.zoom} • แตะหมุดดูรายละเอียด`}
+                        : `ลาก 1 นิ้วเลื่อนซ้าย-ขวาได้ • ซูม ${activeMapViewport.zoom} • ข้อมูลชุดเดียวกันทุกมุมมอง`}
                     </Text>
                   </View>
                 </View>
 
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  {mapViewMode === 'multi' && (
-                    <TouchableOpacity
+                  <TouchableOpacity
+                    style={[
+                      styles.fleetExpandMapBtn,
+                      fleetMapExpanded && styles.fleetExpandMapBtnActive,
+                    ]}
+                    onPress={handleToggleFleetMapExpanded}
+                    activeOpacity={0.8}
+                  >
+                    <Text
                       style={[
-                        styles.fleetExpandMapBtn,
-                        fleetMapExpanded && styles.fleetExpandMapBtnActive,
+                        styles.fleetExpandMapText,
+                        fleetMapExpanded && styles.fleetExpandMapTextActive,
                       ]}
-                      onPress={handleToggleFleetMapExpanded}
-                      activeOpacity={0.8}
                     >
-                      <Text
-                        style={[
-                          styles.fleetExpandMapText,
-                          fleetMapExpanded && styles.fleetExpandMapTextActive,
-                        ]}
-                      >
-                        {fleetMapExpanded ? '🗕 ย่อแมพ' : '⛶ ขยายแมพ'}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
+                      {fleetMapExpanded ? '🗕 ย่อแมพ' : '⛶ ขยายแมพ'}
+                    </Text>
+                  </TouchableOpacity>
                   {focusTarget && (
                     <TouchableOpacity
                       style={styles.resetFocusBtn}
@@ -2825,7 +2777,7 @@ export default function AdminDashboardScreen() {
                 </View>
               </View>
 
-              {/* Embedded Web Map or Native WebView (locks parent ScrollView while dragging) */}
+              {/* Single Unified Google Maps Live Multi-Marker WebView (locks parent ScrollView while dragging) */}
               <View
                 style={{
                   width: '100%',
@@ -2837,27 +2789,16 @@ export default function AdminDashboardScreen() {
                 onTouchEnd={() => setFleetMapTouchActive(false)}
                 onTouchCancel={() => setFleetMapTouchActive(false)}
               >
-                {mapViewMode === 'multi' ? (
-                  <DumriMapWebView
-                    ref={fleetMapRef}
-                    title="All Fleet Markers Map"
-                    html={multiMarkerHtml}
-                    onMessage={handleFleetMapMessage}
-                    onTouchStart={() => setFleetMapTouchActive(true)}
-                    onTouchEnd={() => setFleetMapTouchActive(false)}
-                    onTouchCancel={() => setFleetMapTouchActive(false)}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-                ) : (
-                  <DumriMapWebView
-                    title="Google Maps Fleet View"
-                    uri={`https://maps.google.com/maps?q=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&ll=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&z=${focusTarget ? 16 : activeMapViewport.zoom}&hl=th&gl=TH&t=h&output=embed`}
-                    onTouchStart={() => setFleetMapTouchActive(true)}
-                    onTouchEnd={() => setFleetMapTouchActive(false)}
-                    onTouchCancel={() => setFleetMapTouchActive(false)}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-                )}
+                <DumriMapWebView
+                  ref={fleetMapRef}
+                  title="All Fleet Markers Map"
+                  html={multiMarkerHtml}
+                  onMessage={handleFleetMapMessage}
+                  onTouchStart={() => setFleetMapTouchActive(true)}
+                  onTouchEnd={() => setFleetMapTouchActive(false)}
+                  onTouchCancel={() => setFleetMapTouchActive(false)}
+                  style={{ width: '100%', height: '100%' }}
+                />
               </View>
             </View>
 

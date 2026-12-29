@@ -649,9 +649,9 @@ export const FleetService = {
     }
     .scope-status-pill {
       position: absolute;
-      top: 52px;
+      bottom: 10px;
       left: 10px;
-      z-index: 990;
+      z-index: 450;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -877,21 +877,25 @@ export const FleetService = {
     .popup-call-btn:hover {
       background: #B45309;
     }
-    .popup-gmap-btn {
+    .popup-gmap-btn,
+    .leaflet-container a.popup-gmap-btn,
+    .leaflet-container a.popup-gmap-btn:visited {
       display: block;
       background: #2563EB;
-      color: #FFFFFF;
+      color: #FFFFFF !important;
       text-align: center;
-      text-decoration: none;
-      padding: 6px 10px;
+      text-decoration: none !important;
+      padding: 7px 10px;
       border-radius: 8px;
       font-size: 11px;
       font-weight: 800;
       margin-top: 6px;
       transition: background 0.2s;
     }
-    .popup-gmap-btn:hover {
+    .popup-gmap-btn:hover,
+    .leaflet-container a.popup-gmap-btn:hover {
       background: #1D4ED8;
+      color: #FFFFFF !important;
     }
   </style>
 </head>
@@ -1017,24 +1021,28 @@ export const FleetService = {
     googleRoadmap.addTo(map);
     var activeLayerKey = 'roadmap';
 
-    function switchLayer(type) {
-      var target = allTileLayers[type] || googleRoadmap;
+    function switchLayer(type, silent) {
+      var safeType = allTileLayers[type] ? type : 'roadmap';
+      var target = allTileLayers[safeType];
       ['roadmap', 'traffic', 'satellite'].forEach(function(k) {
-        if (k === type) {
+        if (k === safeType) {
           if (!map.hasLayer(allTileLayers[k])) map.addLayer(allTileLayers[k]);
         } else if (map.hasLayer(allTileLayers[k])) {
           map.removeLayer(allTileLayers[k]);
         }
         var btn = document.getElementById('btn-' + k);
         if (btn) {
-          if (k === type) btn.classList.add('active');
+          if (k === safeType) btn.classList.add('active');
           else btn.classList.remove('active');
         }
       });
-      activeLayerKey = type;
-      if (type === 'traffic') {
+      activeLayerKey = safeType;
+      if (safeType === 'traffic') {
         trafficBucket = Math.floor(Date.now() / 60000);
         target.setUrl(buildGoogleUrl('m,traffic', trafficBucket));
+      }
+      if (!silent) {
+        sendToHost({ type: 'LAYER_CHANGED', layer: safeType });
       }
     }
 
@@ -1122,7 +1130,7 @@ export const FleetService = {
               '</span>' +
             '</div>' +
             '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + safeLoc + '</div>' +
-            '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + (isOffline ? 'ปิดการแชร์พิกัด' : rLat.toFixed(5) + ', ' + rLng.toFixed(5)) + '</div>' +
+            '<div class="popup-row">🌐 <b>พิกัดล่าสุด:</b> ' + rLat.toFixed(5) + ', ' + rLng.toFixed(5) + (isOffline ? ' (ปิดรับงาน)' : '') + '</div>' +
             (isOffline
               ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว • ล่าสุด ' + safeUpdated + '</div>'
               : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + safeBatt + '% | ⚡ <b>ความเร็ว:</b> ' + safeSpeed + ' กม./ชม.</div>' +
@@ -1384,6 +1392,8 @@ export const FleetService = {
         );
       } else if (payload.type === 'REFRESH_GOOGLE_TILES') {
         refreshGoogleTiles();
+      } else if (payload.type === 'SET_MAP_LAYER') {
+        switchLayer(payload.layer || 'roadmap', true);
       } else if (payload.type === 'INVALIDATE_SIZE') {
         try { map.invalidateSize({ animate: true }); } catch (e) {}
       } else if (payload.type === 'PAN_BY') {

@@ -129,11 +129,13 @@ assert.ok(
   '5B GoldOdometerCounter must appear on DUMRI Coin card & 1,000,000 system cap modal'
 );
 assert.ok(
-  adminSrc.includes('<AdminBigCountWithBars') &&
-    adminSrc.includes('morning5DayBars') &&
+  !adminSrc.includes('<AdminBigCountWithBars') &&
+    !adminSrc.includes('morning5DayBars') &&
+    adminSrc.includes('styles.hubMorningVal') &&
+    adminSrc.includes('styles.hubMorningUnit') &&
     adminSrc.includes('revenueOrders') &&
     !adminSrc.includes('Math.random('),
-  '6B AdminBigCountWithBars must use real 5-day revenueOrders history (zero mock/random data)'
+  'v7.76 clean Admin KPI card must remove bar charts and keep factual text KPIs (zero mock/random data)'
 );
 assert.ok(
   shopSrc.includes('<AnimatedHeartLikeButton') &&

@@ -123,7 +123,13 @@ check('Admin map modal wires inlineMode dropdowns, live Realtime GPS sync, cross
   assert.ok(adminIdxSrc.includes("type: 'SET_VIEWPORT_BOUNDS'"), 'Must push viewport updates via ref');
   assert.ok(!adminIdxSrc.includes("document.getElementById('fleet-map-iframe')"), 'Must replace web-only getElementById iframe calls with cross-platform fleetMapRef');
   assert.ok(!adminIdxSrc.includes("window.addEventListener('message', handleWindowMessage)"), 'Must not attach unverified window message listener');
-  assert.ok(adminIdxSrc.includes('&hl=th&gl=TH&t=h&output=embed'), 'Satellite embed must use Thai locale & hybrid mode');
+  assert.ok(
+    adminIdxSrc.includes("type: 'SET_MAP_LAYER'") &&
+      adminIdxSrc.includes('mapLayerMode') &&
+      fleetSrc.includes("buildGoogleUrl('y', tileBucket)") &&
+      !adminIdxSrc.includes('output=embed'),
+    'v7.76 unified Google Maps must use Thai hybrid satellite tile layer (lyrs=y) instead of mismatched output=embed iframe'
+  );
 });
 
 check('Zero Google Maps API key leakage and package.json stays at exact 33 dependencies', () => {
