@@ -190,9 +190,9 @@ assert.ok(
 );
 const custProfSrc = read('app/(customer)/profile.tsx');
 assert.ok(
-  custProfSrc.includes("useFeatureFlag('MART_SERVICE_ENABLED'") &&
-    custProfSrc.includes("useFeatureFlag('RIDE_SERVICE_ENABLED'"),
-  'Customer profile.tsx modals must gate Ride and Mart mentions on active feature flags'
+  custProfSrc.includes("useFeatureFlag('RIDE_SERVICE_ENABLED'") &&
+    !custProfSrc.includes('MART_SERVICE_ENABLED'),
+  'Customer profile.tsx modals must gate Ride mentions on active feature flag and have Mart retired'
 );
 console.log('PASS [5/6]: Rider per-order no-show timer, laundry 3-job quota, favorite shops filter & profile feature flags verified');
 

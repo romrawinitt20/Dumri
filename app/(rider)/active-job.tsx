@@ -63,19 +63,10 @@ function toCoord(val: unknown): number | null {
   return parseValidCoord(val);
 }
 
-function classifyRiderServiceType(order: any): 'food' | 'ride' | 'mart' | 'parcel' {
+function classifyRiderServiceType(order: any): 'food' | 'ride' | 'parcel' {
   const svc = String(order?.service_type || order?.order_type || '').toLowerCase();
   if (svc === 'parcel' || svc === 'express' || Boolean(order?.shop_name && String(order.shop_name).includes('ส่งพัสดุ'))) {
     return 'parcel';
-  }
-  if (
-    svc === 'mart' ||
-    Boolean(
-      order?.shop_name &&
-        (String(order.shop_name).includes('ฝากซื้อ') || String(order.shop_name).includes('ตลาดสด'))
-    )
-  ) {
-    return 'mart';
   }
   if (svc === 'ride' || Boolean(order?.shop_name && String(order.shop_name).includes('บริการเรียกรถ'))) {
     return 'ride';
@@ -83,7 +74,7 @@ function classifyRiderServiceType(order: any): 'food' | 'ride' | 'mart' | 'parce
   return 'food';
 }
 
-function resolveOrderItemsWithMartFallback(order: any): Array<{
+function resolveOrderItemsWithFallback(order: any): Array<{
   id: number;
   item_name: string;
   quantity: number;
@@ -95,7 +86,7 @@ function resolveOrderItemsWithMartFallback(order: any): Array<{
   if (Array.isArray(order?.shopping_items) && order.shopping_items.length > 0) {
     return order.shopping_items.map((si: any, idx: number) => ({
       id: idx + 1,
-      item_name: String(si?.name || si?.item_name || 'สินค้าฝากซื้อ'),
+      item_name: String(si?.name || si?.item_name || 'รายการสินค้า'),
       quantity: Math.max(1, Number(si?.quantity ?? si?.qty ?? 1) || 1),
       note: si?.note || '',
     }));
@@ -268,7 +259,7 @@ export default function RiderActiveJobScreen() {
 
   // v7.67: Live two-way sync with customer_rider chat during delivery:
   // 1. Auto-detect customer drop-off confirmation message in chat -> auto-enable photo-to-chat toggle
-  // 2. Auto-attach rider live photo already sent in chat AFTER picked_up_at (excludes Mart shop QR photos!)
+  // 2. Auto-attach rider live photo already sent in chat AFTER picked_up_at
   useEffect(() => {
     const oid = canonicalBundleCustomerChatOrderId || Number(activeOrder?.id || 0);
     const st = String(activeOrder?.status || '');
@@ -714,12 +705,8 @@ export default function RiderActiveJobScreen() {
       activeOrder?.service_type === 'parcel' ||
       activeOrder?.service_type === 'express' ||
       classifyRiderServiceType(activeOrder) === 'parcel';
-    const isMart =
-      activeOrder?.service_type === 'mart' ||
-      classifyRiderServiceType(activeOrder) === 'mart';
     const isRide =
       !isParcel &&
-      !isMart &&
       (activeOrder?.service_type === 'ride' || classifyRiderServiceType(activeOrder) === 'ride');
     const vehicleMode: 'bike' | 'car' =
       activeOrder.vehicle_type === 'car' || String(activeOrder.shop_name || '').includes('รถยนต์')
@@ -733,7 +720,7 @@ export default function RiderActiveJobScreen() {
               ? activeOrder.customer_name || 'ผู้โดยสาร Dumri'
               : activeOrder.merchant_profiles?.shop_name ||
                 activeOrder.shop_name ||
-                (isParcel ? 'จุดรับพัสดุ' : isMart ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
+                (isParcel ? 'จุดรับพัสดุ' : 'ร้านค้า'),
             address:
               activeOrder.pickup_address ||
               activeOrder.merchant_profiles?.address_text ||
@@ -846,9 +833,7 @@ export default function RiderActiveJobScreen() {
                 ? d.pickup_address || 'จุดรับผู้โดยสาร'
                 : svc === 'parcel'
                 ? d.pickup_address || 'จุดรับพัสดุ'
-                : svc === 'mart'
-                ? d.pickup_address || 'สถานที่ฝากซื้อ'
-                : 'ร้านอาหาร';
+                : 'ร้านค้า';
             const resolvedShopName =
               meta?.shop_name || d.merchant_profiles?.shop_name || d.shop_name || fallbackPickupTitle;
             const resolvedShopAddress =
@@ -859,7 +844,7 @@ export default function RiderActiveJobScreen() {
               toCoord(d.pickup_lat) ?? toCoord(meta?.shop_lat) ?? toCoord(d.merchant_profiles?.lat);
             const resolvedPickupLng =
               toCoord(d.pickup_lng) ?? toCoord(meta?.shop_lng) ?? toCoord(d.merchant_profiles?.lng);
-            const normalizedOrderItems = resolveOrderItemsWithMartFallback(d);
+            const normalizedOrderItems = resolveOrderItemsWithFallback(d);
             return {
               ...d,
               order_type: d.order_type || svc,
@@ -1205,31 +1190,23 @@ export default function RiderActiveJobScreen() {
       activeOrder?.service_type === 'parcel' ||
       activeOrder?.service_type === 'express' ||
       classifyRiderServiceType(activeOrder) === 'parcel';
-    const isMartJob =
-      activeOrder?.service_type === 'mart' ||
-      classifyRiderServiceType(activeOrder) === 'mart';
     const isRideJob =
       !isParcelJob &&
-      !isMartJob &&
       (activeOrder?.service_type === 'ride' || classifyRiderServiceType(activeOrder) === 'ride');
 
-    // 1. Mandatory Photo Check: When picking up from shop/sender (Rule #29 & #36: required for Food, Mart, Express/Parcel)
+    // 1. Mandatory Photo Check: When picking up from shop/sender (Rule #36: required for Food/Store & Express/Parcel)
     if (!isRideJob &&
       (newStatus === 'picked_up' || newStatus === 'delivering') &&
       !effectivePickupUri &&
       !activeOrder.pickup_photo_url
     ) {
       showAlert(
-        isMartJob
-          ? 'ต้องถ่ายรูปสินค้าคู่กับป้าย QR พร้อมเพย์หน้าร้านก่อน 📸'
-          : isParcelJob
+        isParcelJob
           ? 'ต้องถ่ายรูปรับพัสดุก่อน 📸'
-          : 'ต้องถ่ายรูปรับอาหารก่อน 📸',
-        isMartJob
-          ? 'กรุณาถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" ส่งในแชทลูกค้าและถ่ายรูปยืนยันรับของก่อนออกนำส่งครับ'
-          : isParcelJob
+          : 'ต้องถ่ายรูปรับสินค้าก่อน 📸',
+        isParcelJob
           ? 'กรุณาถ่ายรูปพัสดุที่รับจากต้นทาง เพื่อเป็นหลักฐานก่อนออกนำส่งครับ'
-          : 'กรุณาถ่ายรูปอาหารที่รับจากร้านค้า เพื่อเป็นหลักฐานยืนยันความถูกต้องก่อนออกนำส่งครับ'
+          : 'กรุณาถ่ายรูปสินค้าที่รับจากร้านค้า เพื่อเป็นหลักฐานยืนยันความถูกต้องก่อนออกนำส่งครับ'
       );
       return;
     }
@@ -1726,12 +1703,8 @@ export default function RiderActiveJobScreen() {
     activeOrder?.service_type === 'parcel' ||
     activeOrder?.service_type === 'express' ||
     classifyRiderServiceType(activeOrder) === 'parcel';
-  const isMartJob =
-    activeOrder?.service_type === 'mart' ||
-    classifyRiderServiceType(activeOrder) === 'mart';
   const isRideJob =
     !isParcelJob &&
-    !isMartJob &&
     (activeOrder?.service_type === 'ride' || classifyRiderServiceType(activeOrder) === 'ride');
   const hasMerchantParty = Boolean(activeOrder?.merchant_id);
   const activeBundleSiblings = useMemo(() => {
@@ -1768,7 +1741,7 @@ export default function RiderActiveJobScreen() {
   );
 
   const activeDisplayItems = useMemo(
-    () => resolveOrderItemsWithMartFallback(activeOrder),
+    () => resolveOrderItemsWithFallback(activeOrder),
     [activeOrder?.order_items, activeOrder?.shopping_items]
   );
 
@@ -1779,25 +1752,19 @@ export default function RiderActiveJobScreen() {
           ? 'กำลังเดินทางไปรับผู้โดยสารที่จุดนัดรับ'
           : isParcelJob
           ? 'กำลังเดินทางไปรับพัสดุที่จุดรับ'
-          : isMartJob
-          ? 'กำลังเดินทางไปซื้อของที่ร้านให้ลูกค้า'
-          : 'กำลังเดินทางไปรับอาหารที่ร้าน';
+          : 'กำลังเดินทางไปรับสินค้าที่ร้าน';
       case 'picked_up':
         return isRideJob
           ? 'รับผู้โดยสารแล้ว กำลังเดินทางไปจุดหมาย'
           : isParcelJob
           ? 'รับพัสดุแล้ว กำลังนำส่งผู้รับ'
-          : isMartJob
-          ? 'ซื้อของครบแล้ว กำลังนำส่งลูกค้า'
-          : 'รับอาหารแล้ว กำลังนำส่งลูกค้า';
+          : 'รับสินค้าแล้ว กำลังนำส่งลูกค้า';
       case 'delivering':
         return isRideJob
           ? 'กำลังเดินทางส่งผู้โดยสารไปยังจุดหมาย'
           : isParcelJob
           ? 'กำลังเดินทางไปส่งพัสดุให้ผู้รับ'
-          : isMartJob
-          ? 'กำลังเดินทางไปส่งของที่ฝากซื้อให้ลูกค้า'
-          : 'กำลังเดินทางไปส่งอาหารให้ลูกค้า';
+          : 'กำลังเดินทางไปส่งสินค้าให้ลูกค้า';
       default:
         return status;
     }
@@ -2471,7 +2438,7 @@ export default function RiderActiveJobScreen() {
                   ? activeOrder.customer_name || 'ผู้โดยสาร Dumri'
                   : activeOrder.merchant_profiles?.shop_name ||
                     activeOrder.shop_name ||
-                    (isParcelJob ? 'จุดรับพัสดุ' : isMartJob ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
+                    (isParcelJob ? 'จุดรับพัสดุ' : 'ร้านค้า'),
                 address:
                   activeOrder.pickup_address ||
                   activeOrder.merchant_profiles?.address_text ||
@@ -2634,7 +2601,7 @@ export default function RiderActiveJobScreen() {
                   ? activeOrder?.customer_name || 'จุดรับผู้โดยสาร'
                   : activeOrder?.merchant_profiles?.shop_name ||
                     activeOrder?.shop_name ||
-                    (isParcelJob ? 'จุดรับพัสดุ' : isMartJob ? 'สถานที่ฝากซื้อ' : 'ร้านอาหาร')}
+                    (isParcelJob ? 'จุดรับพัสดุ' : 'ร้านค้า')}
               </Text>
             </View>
 
@@ -2680,8 +2647,6 @@ export default function RiderActiveJobScreen() {
                       ? '🧭 นำทางไปรับผู้โดยสาร (Google Maps)'
                       : isParcelJob
                       ? '🧭 นำทางไปจุดรับพัสดุ (Google Maps)'
-                      : isMartJob
-                      ? '🧭 นำทางไปร้านฝากซื้อ (Google Maps)'
                       : '🧭 นำทางไปร้าน (Google Maps)'}
                   </Text>
                 </TouchableOpacity>
@@ -2692,9 +2657,7 @@ export default function RiderActiveJobScreen() {
                       ? '✓ รับผู้โดยสารแล้ว'
                       : isParcelJob
                       ? '✓ รับพัสดุแล้ว'
-                      : isMartJob
-                      ? '✓ ซื้อของเรียบร้อยแล้ว'
-                      : '✓ รับอาหารที่ร้านแล้ว'}
+                      : '✓ รับสินค้าที่ร้านแล้ว'}
                   </Text>
                 </View>
               )}
@@ -2729,29 +2692,17 @@ export default function RiderActiveJobScreen() {
                 <Text style={styles.callBtnText}>📞 โทรหาลูกค้า ({customerCallCount}/3 สาย)</Text>
               </TouchableOpacity>
 
-              {isMartJob ? (
-                <TouchableOpacity
-                  style={[styles.callBtn, { backgroundColor: '#F59E0B', borderColor: '#D97706' }]}
-                  onPress={() =>
-                    router.push(`/chat?orderId=${activeOrder.id}&martPhoto=1&target=customer` as any)
-                  }
-                  activeOpacity={0.85}
-                >
-                  <Text style={[styles.callBtnText, { color: '#FFFFFF' }]}>📸 ถ่ายรูปส่งแชท</Text>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity
-                  style={[styles.callBtn, { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
-                  onPress={() =>
-                    router.push(
-                      `/chat?orderId=${canonicalBundleCustomerChatOrderId || activeOrder.id}&target=customer` as any
-                    )
-                  }
-                  activeOpacity={0.85}
-                >
-                  <Text style={[styles.callBtnText, { color: '#FACC15' }]}>💬 แชทลูกค้า</Text>
-                </TouchableOpacity>
-              )}
+              <TouchableOpacity
+                style={[styles.callBtn, { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
+                onPress={() =>
+                  router.push(
+                    `/chat?orderId=${canonicalBundleCustomerChatOrderId || activeOrder.id}&target=customer` as any
+                  )
+                }
+                activeOpacity={0.85}
+              >
+                <Text style={[styles.callBtnText, { color: '#FACC15' }]}>💬 แชทลูกค้า</Text>
+              </TouchableOpacity>
 
               {/* Sequential Flow: Only show navigate to customer AFTER food is received from shop */}
               {activeOrder?.status === 'rider_assigned' ? (
@@ -2783,7 +2734,7 @@ export default function RiderActiveJobScreen() {
             </View>
           </View>
 
-          {/* Food / Mart / Parcel Items Checklist / Ride Trip Info */}
+          {/* Store / Parcel Items Checklist / Ride Trip Info */}
           {activeOrder && (
             <View style={styles.itemsCard}>
               <Text style={styles.itemsTitle}>
@@ -2791,9 +2742,7 @@ export default function RiderActiveJobScreen() {
                   ? 'ข้อมูลเที่ยววิ่งและผู้โดยสาร'
                   : isParcelJob
                   ? 'รายละเอียดพัสดุที่ต้องจัดส่ง'
-                  : isMartJob
-                  ? `รายการสินค้าที่ลูกค้าฝากซื้อ (${activeDisplayItems.length} อย่าง)`
-                  : `รายการอาหารที่ต้องรับ (${activeDisplayItems.length} อย่าง)`}
+                  : `รายการสินค้าที่ต้องรับ (${activeDisplayItems.length} อย่าง)`}
               </Text>
               {activeDisplayItems.length > 0 ? (
                 activeDisplayItems.map((it: any) => (
@@ -2839,13 +2788,11 @@ export default function RiderActiveJobScreen() {
                       </Text>
                     </View>
                   ) : (
-                    /* Photo Capture Card for Food / Mart Pickup at Shop */
+                    /* Photo Capture Card for Store / Parcel Pickup */
                     <View style={styles.photoCaptureCard}>
                       <View style={styles.photoHeaderRow}>
                         <Text style={styles.photoHeaderTitle}>
-                          {isMartJob
-                            ? '📸 ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน"'
-                            : '📸 ถ่ายรูปยืนยันการรับอาหารที่ร้าน'}
+                          {isParcelJob ? '📸 ถ่ายรูปยืนยันการรับพัสดุ' : '📸 ถ่ายรูปยืนยันการรับสินค้าที่ร้าน'}
                         </Text>
                         <View
                           style={[
@@ -2864,35 +2811,10 @@ export default function RiderActiveJobScreen() {
                         </View>
                       </View>
                       <Text style={styles.photoHeaderSub}>
-                        {isMartJob
-                          ? 'บังคับถ่ายรูปสดสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน/แม่ค้า ส่งในแชทลูกค้าเพื่อให้ลูกค้าโอนค่าของตรงเข้าร้านก่อนกดรับของ (กฎข้อ 29)'
-                          : isParcelJob
+                        {isParcelJob
                           ? 'กรุณาถ่ายรูปพัสดุที่รับจากผู้ส่งต้นทางก่อนออกนำส่ง'
-                          : 'กรุณาถ่ายรูปอาหารและถุงบรรจุภัณฑ์ที่ได้รับจากร้านค้าก่อนออกนำส่ง'}
+                          : 'กรุณาถ่ายรูปสินค้าและถุงบรรจุภัณฑ์ที่ได้รับจากร้านค้าก่อนออกนำส่ง'}
                       </Text>
-
-                      {isMartJob && (
-                        <TouchableOpacity
-                          style={{
-                            marginBottom: 10,
-                            backgroundColor: '#FEF2F2',
-                            borderWidth: 1.5,
-                            borderColor: '#DC2626',
-                            borderRadius: 10,
-                            paddingVertical: 10,
-                            paddingHorizontal: 12,
-                            alignItems: 'center',
-                          }}
-                          onPress={() =>
-                            router.push(`/chat?orderId=${activeOrder.id}&martPhoto=1&target=customer` as any)
-                          }
-                          activeOpacity={0.85}
-                        >
-                          <Text style={{ color: '#B91C1C', fontSize: 13, fontWeight: '900', textAlign: 'center' }}>
-                            📸 ขั้นที่ 1 (บังคับกฎข้อ 29): แตะส่งรูปสด "สินค้าคู่ป้าย QR ร้าน" ในแชทลูกค้าก่อน
-                          </Text>
-                        </TouchableOpacity>
-                      )}
 
                       {pickupPhotoUri ? (
                         <View style={styles.photoPreviewBox}>
@@ -2909,9 +2831,9 @@ export default function RiderActiveJobScreen() {
                         >
                           <Text style={{ fontSize: 26 }}>📷</Text>
                           <Text style={styles.cameraActionText}>
-                            {isMartJob
-                              ? 'แตะที่นี่เพื่อถ่ายรูปสินค้าคู่ป้าย QR พร้อมเพย์หน้าร้าน'
-                              : 'แตะที่นี่เพื่อถ่ายรูปอาหารที่ร้าน'}
+                            {isParcelJob
+                              ? 'แตะที่นี่เพื่อถ่ายรูปพัสดุที่จุดรับ'
+                              : 'แตะที่นี่เพื่อถ่ายรูปสินค้าที่ร้าน'}
                           </Text>
                           <Text style={styles.cameraActionSub}>เปิดกล้องถ่ายภาพสดทันที (เชื่อมต่อกล้องเรียบร้อย)</Text>
                         </TouchableOpacity>
@@ -2927,7 +2849,7 @@ export default function RiderActiveJobScreen() {
                           <Text style={styles.riderPaymentCollectTitle}>💵 เก็บเงินสดลูกค้าหน้างาน</Text>
                           <Text style={styles.riderPaymentCollectAmount}>฿{activeOrder.total_amount}</Text>
                         </View>
-                        {isRideJob || isMartJob ? (
+                        {isRideJob ? (
                           <Text style={styles.riderPaymentCollectSub}>
                             • เก็บเงินสด ฿{activeOrder.total_amount} จากลูกค้าโดยตรง (ระบบหักเครดิตเฉพาะค่าระบบลูกค้า ฿{activeOrder.platform_fee ?? 2})
                           </Text>
@@ -2981,13 +2903,9 @@ export default function RiderActiveJobScreen() {
                       <Text style={[styles.mainStepText, !isRideJob && !pickupPhotoUri && { color: '#475569' }]}>
                         {isRideJob
                           ? '🚗 ผู้โดยสารขึ้นรถแล้ว (ออกเดินทางไปส่งปลายทาง)'
-                          : isMartJob
-                          ? pickupPhotoUri
-                            ? '🛒 ถ่ายรูปสินค้าคู่ QR ร้านแล้ว (ออกเดินทางไปส่งลูกค้า)'
-                            : '📷 ต้องถ่ายรูปสินค้าคู่ป้าย QR หน้าร้านก่อนเริ่มนำส่ง'
                           : pickupPhotoUri
-                          ? '🛵 รับอาหารแล้ว ออกเดินทางไปส่งลูกค้า'
-                          : '📷 ต้องถ่ายรูปอาหารก่อนเริ่มนำส่ง'}
+                          ? '🛵 รับสินค้าแล้ว ออกเดินทางไปส่งลูกค้า'
+                          : '📷 ต้องถ่ายรูปสินค้าก่อนเริ่มนำส่ง'}
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -3038,13 +2956,11 @@ export default function RiderActiveJobScreen() {
                   <View style={styles.photoCaptureCard}>
                     <View style={styles.photoHeaderRow}>
                       <Text style={styles.photoHeaderTitle}>
-                        {isMartJob
-                          ? '📸 ถ่ายรูปยืนยันการส่งมอบของฝากซื้อ (Mart) ให้ลูกค้า'
-                          : isParcelJob
+                        {isParcelJob
                           ? '📸 ถ่ายรูปยืนยันการส่งมอบพัสดุด่วนให้ผู้รับ'
                           : isRideJob
                           ? '📸 ถ่ายรูปยืนยันจุดส่งผู้โดยสารปลายทาง'
-                          : '📸 ถ่ายรูปยืนยันการส่งมอบอาหารให้ลูกค้า'}
+                          : '📸 ถ่ายรูปยืนยันการส่งมอบสินค้าให้ลูกค้า'}
                       </Text>
                       <View
                         style={[
@@ -3525,8 +3441,8 @@ export default function RiderActiveJobScreen() {
                           isShopGpsArrived &&
                           !isGpsSuspicious &&
                           !isMockLocation
-                            ? activeOrder.payment_method === 'cash' && (isMartJob || isParcelJob)
-                              ? `↩️ ยืนยันคืนสินค้าให้ร้าน (แบนลูกค้า + คืนทุน ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                            ? activeOrder.payment_method === 'cash' && isParcelJob
+                              ? `↩️ ยืนยันคืนพัสดุให้ผู้ส่ง (แบนลูกค้า + คืนทุน ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
                               : activeOrder.payment_method === 'cash'
                               ? `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + ชดเชยร้านค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
                               : `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
@@ -3544,7 +3460,7 @@ export default function RiderActiveJobScreen() {
                           <Text style={styles.riderPaymentCollectTitle}>💵 เก็บเงินสดลูกค้าหน้างาน</Text>
                           <Text style={styles.riderPaymentCollectAmount}>฿{activeOrder.total_amount}</Text>
                         </View>
-                        {isRideJob || isMartJob ? (
+                        {isRideJob ? (
                           <Text style={styles.riderPaymentCollectSub}>
                             • เก็บเงินสด ฿{activeOrder.total_amount} จากลูกค้าโดยตรง (ระบบหักเครดิตเฉพาะค่าระบบลูกค้า ฿{activeOrder.platform_fee ?? 2})
                           </Text>
@@ -3599,11 +3515,9 @@ export default function RiderActiveJobScreen() {
                         {isRideJob
                           ? '🏁 ส่งผู้โดยสารถึงจุดหมายแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
                           : deliveryPhotoUri
-                          ? isMartJob
-                            ? '✨ ส่งของฝากซื้อถึงลูกค้าเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
-                            : isParcelJob
+                          ? isParcelJob
                             ? '📦 ส่งพัสดุด่วนถึงผู้รับเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
-                            : '✨ ส่งอาหารถึงลูกค้าเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                            : '✨ ส่งสินค้าถึงลูกค้าเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
                           : '📷 ถ่ายรูปส่งงานก่อนจึงจะปิดงานได้ (บังคับทุกออเดอร์ส่งของ)'}
                       </Text>
                     )}
@@ -3788,18 +3702,18 @@ export default function RiderActiveJobScreen() {
         }
         title={
           cameraModalTarget === 'pickup'
-            ? isMartJob
-              ? '📸 ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน"'
-              : '📸 ถ่ายรูปยืนยันการรับอาหารที่ร้าน'
+            ? isParcelJob
+              ? '📸 ถ่ายรูปยืนยันการรับพัสดุ'
+              : '📸 ถ่ายรูปยืนยันการรับสินค้าที่ร้าน'
             : cameraModalTarget === 'return_shop'
-            ? '📸 ถ่ายรูปยืนยันการนำอาหารกลับไปคืนร้านค้า'
+            ? '📸 ถ่ายรูปยืนยันการนำสินค้ากลับไปคืนร้านค้า'
             : '📸 ถ่ายรูปยืนยันการส่งมอบของให้ลูกค้า'
         }
         subtitle={
           cameraModalTarget === 'pickup'
-            ? isMartJob
-              ? 'วางสินค้าที่ซื้อคู่กับป้าย QR พร้อมเพย์หน้าร้าน/แม่ค้าให้อยู่ในภาพเดียวกันเพื่อส่งให้ลูกค้าโอนตรง'
-              : 'จัดวางถุงอาหารหรืออาหารที่ได้รับจากร้านค้าให้อยู่ในกรอบภาพ'
+            ? isParcelJob
+              ? 'จัดวางพัสดุที่รับจากผู้ส่งให้อยู่ในกรอบภาพ'
+              : 'จัดวางถุงสินค้าหรืออาหารที่ได้รับจากร้านค้าให้อยู่ในกรอบภาพ'
             : cameraModalTarget === 'return_shop'
             ? 'ถ่ายภาพขณะส่งมอบอาหารคืนให้ร้านค้า เพื่อเป็นหลักฐานให้แพลตฟอร์มโอนคืนทุนค่าอาหารที่สำรองจ่ายและจ่ายค่ารอบ'
             : 'ถ่ายภาพอาหารหรือสินค้าที่ส่งมอบถึงมือลูกค้า หรือวางไว้ ณ จุดที่ลูกค้าแจ้งในแชท เพื่อเป็นหลักฐานปิดงาน'

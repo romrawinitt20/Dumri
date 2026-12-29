@@ -36,8 +36,8 @@ export function DumriPolicyModal({
   const { profile } = useAuth();
   const liveSettings = PlatformSettingsService.getSettingsSync();
   const gp1 = liveSettings.gp_tier_1_percent ?? 3;
-  const gp2 = liveSettings.gp_tier_2_percent ?? 5;
-  const gp3 = liveSettings.gp_tier_3_percent ?? 7;
+  const gp2 = liveSettings.gp_tier_2_percent ?? 7;
+  const gp3 = liveSettings.gp_tier_3_percent ?? 10;
 
   const handleAcceptWithConsentLog = () => {
     if (profile?.id) {
@@ -122,7 +122,7 @@ export function DumriPolicyModal({
                   <View style={styles.highlightRow}>
                     <Text style={styles.highlightDot}>•</Text>
                     <Text style={styles.highlightText}>
-                      <Text style={styles.boldText}>ค่าส่งเริ่มต้นที่เป็นธรรม:</Text> ส่งอาหารเริ่มต้น 15 บาท (0–1 กม. | 1.01–1.5 กม. +1฿/100 ม. | 1.51–2.5 กม. +1฿/200 ม. | 2.51–5.0 กม. +1฿/500 ม. ถึง 30฿ | 5.01–10 กม. +5฿/กม. | 10.01–15 กม. +7฿/กม. | &gt;15 กม. +10฿/กม.) | เรียกรถ/ฝากซื้อ/ส่งพัสดุ: มอเตอร์ไซค์เริ่มต้น 20 บาท (+5 บ./กม.), รถยนต์เริ่มต้น 35 บาท (+10 บ./กม.), ค่าบริการระบบ 2 บาท (ไรเดอร์รับค่ารอบ 100% ไม่หัก GP)
+                      <Text style={styles.boldText}>ค่าส่งเริ่มต้นที่เป็นธรรม:</Text> ส่งอาหาร/สินค้าและพัสดุมอเตอร์ไซค์เริ่มต้น 15 บาท (0–1 กม. | 1.01–1.5 กม. +1฿/100 ม. | 1.51–2.5 กม. +1฿/200 ม. | 2.51–5.0 กม. +1฿/500 ม. ถึง 30฿ | 5.01–10 กม. +5฿/กม. | 10.01–15 กม. +7฿/กม. | &gt;15 กม. +10฿/กม.) | เรียกรถ: มอเตอร์ไซค์เริ่มต้น 20 บาท (+5 บ./กม.), รถยนต์เริ่มต้น 35 บาท (+10 บ./กม.), ค่าบริการระบบ 2 บาท (ไรเดอร์รับค่ารอบ 100% ไม่หัก GP)
                     </Text>
                   </View>
                   <View style={styles.highlightRow}>
@@ -154,7 +154,7 @@ export function DumriPolicyModal({
                   <Text style={styles.subBullet}>1.1 <Text style={styles.boldText}>Dumri Food:</Text> สั่งอาหารและเครื่องดื่มจากร้านค้าพาร์ทเนอร์ในพื้นที่</Text>
                   <Text style={styles.subBullet}>1.2 <Text style={styles.boldText}>Dumri Ride (Bike / Car):</Text> เรียกรถจักรยานยนต์และรถยนต์เพื่อการเดินทางอย่างปลอดภัย</Text>
                   <Text style={styles.subBullet}>1.3 <Text style={styles.boldText}>Dumri Express:</Text> จัดส่งพัสดุด่วน เอกสาร และสิ่งของชิ้นใหญ่</Text>
-                  <Text style={styles.subBullet}>1.4 <Text style={styles.boldText}>Dumri Mart:</Text> บริการฝากซื้อสินค้าตลาดสดและของอุปโภคบริโภค</Text>
+                  <Text style={styles.subBullet}>1.4 <Text style={styles.boldText}>Dumri Store &amp; Laundry:</Text> ร้านค้าพาร์ทเนอร์ (อาหาร ของสด ของชำ วัสดุอุปกรณ์) และบริการซัก-อบผ้า</Text>
                 </View>
 
                 {/* Section 2 */}
@@ -170,9 +170,9 @@ export function DumriPolicyModal({
 
                 {/* Section 3 */}
                 <View style={styles.sectionBlock}>
-                  <Text style={styles.sectionHeading}>3. บริการฝากซื้อของตลาด (Dumri Mart) & การถ่ายรูปส่งงาน</Text>
+                  <Text style={styles.sectionHeading}>3. มาตรฐานการส่งมอบ &amp; การถ่ายรูปยืนยันทุกออเดอร์</Text>
                   <Text style={styles.sectionParagraph}>
-                    3.1 <Text style={styles.boldText}>การแจ้งยอดและชำระค่าสินค้า Mart:</Text> ไม่มีราคาสินค้าล่วงหน้าในแอป เมื่อไรเดอร์ไปถึงร้านค้า/ตลาด บังคับต้องถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน/แม่ค้า" ส่งในแชทแจ้งยอด เพื่อให้ลูกค้าตรวจสอบว่าชื่อบัญชีพร้อมเพย์ตรงกับชื่อร้านค้า/แม่ค้า และโอนค่าสินค้าตรงเข้าร้านค้าโดยไม่ผ่านแอป (ห้ามโอนเข้าบัญชีไรเดอร์เด็ดขาด) ส่วนค่าจัดส่งจ่ายให้ไรเดอร์เมื่อของถึงมือ หากไรเดอร์ทุจริตจะถูกแบนถาวร ดำเนินคดี และแพลตฟอร์มคืนเงินให้ลูกค้า
+                    3.1 <Text style={styles.boldText}>ความปลอดภัยในการชำระเงิน:</Text> ลูกค้าชำระค่าสินค้าผ่านระบบพร้อมเพย์ QR ของแพลตฟอร์มหรือเงินสดตามเงื่อนไขที่กำหนดในแอปเท่านั้น (ห้ามโอนค่าสินค้าเข้าบัญชีส่วนตัวของไรเดอร์เด็ดขาด) หากไรเดอร์ทุจริตจะถูกแบนถาวร ดำเนินคดี และแพลตฟอร์มคืนเงินให้ลูกค้า
                   </Text>
                   <Text style={styles.sectionParagraph}>
                     3.2 <Text style={styles.boldText}>บังคับถ่ายรูปส่งงานทุกออเดอร์:</Text> ไรเดอร์ต้องถ่ายรูปยืนยันการส่งมอบงานทุกออเดอร์ 100% ก่อนปิดงาน

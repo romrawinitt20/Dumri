@@ -400,7 +400,7 @@ export function normalizeReceiptOrder(raw: any, fallbackShopName = 'ร้าน
     raw?.delivery_mode === 'pickup' ? 'pickup' : 'delivery';
   const deliveryFee = deliveryMode === 'pickup' ? 0 : Number(raw?.delivery_fee ?? 0);
   const platformFee = Number(raw?.platform_fee ?? 2);
-  const gpPercent = Number(raw?.gp_percent ?? 5);
+  const gpPercent = Number(raw?.gp_percent ?? 3);
   // Fair DUMRI rule: GP calculated on pre-VAT food subtotal only; 100% VAT passed through to merchant
   const gpAmount = Number(
     raw?.gp_amount ?? Number(((preVatSubtotal * gpPercent) / 100).toFixed(2))

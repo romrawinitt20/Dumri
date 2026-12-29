@@ -30,8 +30,10 @@ const codeFiles = [
 // 1. Founder Business & Pricing Rules Intact
 const settingsSrc = read('src/services/platformSettingsService.ts');
 const expectedDefaults = [
-  /gp_percent:\s*5\b/,
-  /gp_tier_1_percent:\s*5\b/,
+  /gp_percent:\s*3\b/,
+  /gp_tier_1_percent:\s*3\b/,
+  /gp_tier_2_percent:\s*7\b/,
+  /gp_tier_3_percent:\s*10\b/,
   /customer_fee_amount:\s*2\b/,
   /merchant_flat_fee:\s*2\b/,
   /ride_bike_base_fare:\s*20\b/,
@@ -123,6 +125,20 @@ for (const f of codeFiles) {
   }
 }
 console.log('PASS [2/8]: Retired Dumri HQ stays completely removed (Rule #52)');
+
+// 2b. Retired standalone Mart Stay-Dead Guard (v7.80)
+for (const rel of [
+  'app/mart.tsx',
+  'src/utils/martPlacesHelper.ts',
+  'src/utils/martItemSearch.ts',
+]) {
+  assert.strictEqual(exists(rel), false, `Retired Mart file resurrected: ${rel}`);
+}
+for (const f of codeFiles) {
+  const rel = path.relative(ROOT, f).replace(/\\/g, '/');
+  const src = fs.readFileSync(f, 'utf8');
+  assert.ok(!src.includes('MART_SERVICE_ENABLED'), `Retired MART_SERVICE_ENABLED found in ${rel}`);
+}
 
 // 3. Cross-Platform iOS & Android UI Invariants (Rule #53 & Native Safety)
 const rnSafeAreaViolations = [];

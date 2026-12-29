@@ -55,16 +55,10 @@ import {
   type VatMode,
 } from '../../src/utils/vat';
 
-const FOOD_CATEGORIES = [
-  'ข้าวมันไก่ / อาหารจานเดียว',
-  'อาหารตามสั่ง',
-  'ก๋วยเตี๋ยว / บะหมี่',
-  'ส้มตำ / ยำ / อาหารอีสาน',
-  'เครื่องดื่ม / ชา-กาแฟ',
-  'เบเกอรี่ / ของหวาน',
-  'อาหารว่าง / ทานเล่น',
-  'อื่นๆ',
-];
+import {
+  PARTNER_STORE_CATEGORIES,
+  buildStoreCategoryDropdownOptions,
+} from '../../src/constants/storeCategories';
 
 const PREP_TIMES = [10, 15, 20, 25, 30];
 
@@ -194,7 +188,7 @@ export default function MerchantRegisterScreen() {
     locked: false,
   });
   const [shopName, setShopName] = useState('');
-  const [category, setCategory] = useState(FOOD_CATEGORIES[0]);
+  const [category, setCategory] = useState(PARTNER_STORE_CATEGORIES[0]);
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(10);
 
@@ -625,7 +619,7 @@ export default function MerchantRegisterScreen() {
     if (!businessType) {
       showAlert(
         'กรุณาเลือกประเภทที่ต้องการสมัคร',
-        'โปรดเลือกก่อนว่าต้องการสมัครเป็น "ร้านค้า (อาหาร / เครื่องดื่ม)" หรือ "ร้านซัก-อบผ้า DUMRI"'
+        'โปรดเลือกก่อนว่าต้องการสมัครเป็น "ร้านค้าพาร์ทเนอร์ (อาหาร / ของสด / ของชำ / วัสดุอุปกรณ์)" หรือ "ร้านซัก-อบผ้า DUMRI"'
       );
       return;
     }
@@ -865,7 +859,7 @@ export default function MerchantRegisterScreen() {
               {businessType === 'laundry'
                 ? 'ร่วมเป็นพาร์ทเนอร์ร้านซัก-อบผ้า'
                 : businessType === 'food'
-                  ? 'ร่วมเป็นร้านอาหารพาร์ทเนอร์'
+                  ? 'ร่วมเป็นร้านค้าพาร์ทเนอร์'
                   : 'เลือกประเภทการสมัครร้านค้าหรือร้านซักผ้า'}
             </Text>
             <Text style={styles.heroSub}>
@@ -890,7 +884,7 @@ export default function MerchantRegisterScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>เลือกประเภทที่จะสมัครก่อนเริ่มกรอกข้อมูล *</Text>
                 <Text style={styles.sectionSub}>
-                  แยกสิทธิ์และระบบหน้าร้านชัดเจนระหว่าง "ร้านค้า (เมนูอาหาร/เครื่องดื่ม)" กับ "ร้านซัก-อบผ้า (ไม่มีเมนูอาหาร)"
+                  แยกสิทธิ์และระบบหน้าร้านชัดเจนระหว่าง "ร้านค้าพาร์ทเนอร์ (อาหาร / ของสด / ของชำ / วัสดุอุปกรณ์)" กับ "ร้านซัก-อบผ้า (ไม่มีเมนูอาหาร)"
                 </Text>
               </View>
             </View>
@@ -910,10 +904,10 @@ export default function MerchantRegisterScreen() {
               >
                 <Text style={{ fontSize: 22, marginBottom: 6 }}>🍲</Text>
                 <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0F172A', marginBottom: 4 }}>
-                  ร้านค้า (อาหาร / เครื่องดื่ม)
+                  ร้านค้า (อาหาร / ของสด / ของชำ / วัสดุ)
                 </Text>
                 <Text style={{ fontSize: 11.5, color: '#475569', lineHeight: 16 }}>
-                  มีระบบจัดการเมนู สต็อก และตัวเลือกเสริม • GP ขั้นบันได 5% / 7% / 10%
+                  มีระบบจัดการสินค้า สต็อก และตัวเลือกเสริม • GP ขั้นบันได 3% / 7% / 10%
                 </Text>
               </TouchableOpacity>
 
@@ -1518,10 +1512,10 @@ export default function MerchantRegisterScreen() {
               /* Category Select Dropdown */
               <View style={styles.inputGroup}>
                 <CompactSelectDropdown
-                  label="หมวดหมู่อาหารหลัก *"
-                  title="เลือกหมวดหมู่อาหารหลัก"
-                  prefixIcon="🍲"
-                  options={FOOD_CATEGORIES.map((cat) => ({ label: cat, value: cat }))}
+                  label="หมวดหมู่ร้านค้าหลัก *"
+                  title="เลือกหมวดหมู่ร้านค้าหลัก"
+                  prefixIcon="🏪"
+                  options={buildStoreCategoryDropdownOptions(category)}
                   value={category}
                   onSelect={(cat) => setCategory(cat)}
                 />

@@ -42,7 +42,7 @@ export const AutonomousDecisionService = {
       reviewsCount = reviewsRes.count ?? 0;
       complaintsCount = complaintsRes.count ?? 0;
       if (settings) {
-        gpPercent = settings.gp_tier_1_percent ?? 5.0;
+        gpPercent = settings.gp_tier_1_percent ?? 3.0;
         customerFee = settings.customer_fee_amount ?? 2.0;
       }
     } catch {}

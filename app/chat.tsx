@@ -42,7 +42,7 @@ const ROLE_LABEL: Record<string, string> = {
 
 export default function OrderChatScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ orderId?: string; martPhoto?: string; target?: string }>();
+  const params = useLocalSearchParams<{ orderId?: string; target?: string }>();
   const { profile } = useAuth();
   const { tr } = useLanguage();
   const sheetBottomPad = useSafeSheetPadding(16);
@@ -59,7 +59,6 @@ export default function OrderChatScreen() {
   );
 
   const orderIdNum = Number(params.orderId || 0);
-  const martPhotoHint = params.martPhoto === '1';
   const rawTarget = String(params.target || '').toLowerCase();
   const targetRole: 'merchant' | 'rider' | 'customer' | null =
     rawTarget === 'merchant' || rawTarget === 'shop'
@@ -176,15 +175,6 @@ export default function OrderChatScreen() {
     );
   }, [profile?.role, router]);
 
-  const isMartOrder =
-    martPhotoHint ||
-    order?.service_type === 'mart' ||
-    (order as any)?.order?.service_type === 'mart' ||
-    String(order?.order_type || '').toLowerCase() === 'mart' ||
-    String(order?.delivery_mode || '').toLowerCase() === 'mart' ||
-    String(order?.shop_name || '').toLowerCase().includes('mart') ||
-    String(order?.note || '').includes('[ฝากซื้อ]');
-
   const isRideOrder =
     String(
       order?.service_type ||
@@ -201,7 +191,6 @@ export default function OrderChatScreen() {
     senderRole === 'rider' &&
     chatChannel === 'customer_rider' &&
     !isRideOrder &&
-    !isMartOrder &&
     (orderStatusLower === 'picked_up' || orderStatusLower === 'delivering');
 
   const [sentDeliveryProofInChatUrl, setSentDeliveryProofInChatUrl] = useState<string | null>(
@@ -372,18 +361,11 @@ export default function OrderChatScreen() {
       return;
     }
     try {
-      // v7.41 Rule #29 & v7.67: Rider evidence on Mart orders AND drop-off proof phase MUST be a LIVE camera photo.
-      const cameraOnly = senderRole === 'rider' && (isMartOrder || isRiderDeliveryProofPhase);
+      // v7.67: Rider evidence during drop-off proof phase MUST be a LIVE camera photo.
+      const cameraOnly = senderRole === 'rider' && isRiderDeliveryProofPhase;
       const pickerOptions = {
-        title: isMartOrder
-          ? tr('📸 ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน', '📸 Photo of Items with Store QR')
-          : tr('เลือกรูปภาพส่งในแชท', 'Send Photo in Chat'),
-        message: isMartOrder
-          ? tr(
-              'กรุณาถ่ายให้เห็นสินค้าจริงและชื่อบัญชีบนป้าย QR พร้อมเพย์ของร้านค้าชัดเจน',
-              'Ensure both the items and the store PromptPay QR account name are clearly visible.'
-            )
-          : tr('ต้องการถ่ายรูปใหม่ด้วยกล้อง หรือเลือกจากคลังภาพ', 'Take a new photo or choose from gallery'),
+        title: tr('เลือกรูปภาพส่งในแชท', 'Send Photo in Chat'),
+        message: tr('ต้องการถ่ายรูปใหม่ด้วยกล้อง หรือเลือกจากคลังภาพ', 'Take a new photo or choose from gallery'),
         cameraLabel: tr('📷 ถ่ายรูปด้วยกล้อง', '📷 Take Photo'),
         libraryLabel: tr('🖼️ เลือกจากคลังภาพ', '🖼️ Choose from Gallery'),
         allowsEditing: false,
@@ -419,18 +401,13 @@ export default function OrderChatScreen() {
         compressionPreset: 'chat',
       });
 
-      const defaultCaption = isMartOrder
-        ? tr(
-            '📸 รูปสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน (กรุณาตรวจชื่อบัญชีให้ตรงกับร้านค้าก่อนโอนครับ)',
-            '📸 Photo of items & store PromptPay QR (please verify account name matches the store before paying)'
+      const defaultCaption = isRiderDeliveryProofPhase
+        ? inputText.trim() ||
+          tr(
+            '📸 วางสินค้าไว้ ณ จุดที่ลูกค้าแจ้งเรียบร้อยครับ',
+            '📸 Order placed at your requested drop-off spot.'
           )
-        : isRiderDeliveryProofPhase
-          ? inputText.trim() ||
-            tr(
-              '📸 วางสินค้าไว้ ณ จุดที่ลูกค้าแจ้งเรียบร้อยครับ',
-              '📸 Order placed at your requested drop-off spot.'
-            )
-          : inputText.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent an order photo');
+        : inputText.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent an order photo');
 
       await OrderChatService.sendMessage(
         effectiveChatOrderId,
@@ -442,7 +419,7 @@ export default function OrderChatScreen() {
       if (isRiderDeliveryProofPhase) {
         setSentDeliveryProofInChatUrl(uploadRes.url);
       }
-      if (inputText.trim() && !isMartOrder) setInputText('');
+      if (inputText.trim()) setInputText('');
     } catch (err: any) {
       showAlert(
         tr('อัปโหลดรูปไม่สำเร็จ', 'Photo Upload Failed'),
@@ -750,36 +727,6 @@ export default function OrderChatScreen() {
         </View>
       ) : null}
 
-      {/* Rule #29 Mart Warning Banner */}
-      {isMartOrder && (
-        <View style={styles.martWarningBanner}>
-          <Text style={styles.martWarningText}>
-            {tr(
-              '⚠️ ฝากซื้อของ Mart: ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด (ตรวจสอบรูปสินค้าจริงคู่กับป้าย QR หน้าร้านก่อนโอน)',
-              '⚠️ Mart Order: The PromptPay account name MUST match the merchant/store. NEVER transfer item costs to a rider account (verify the photo of items & store QR first).'
-            )}
-          </Text>
-        </View>
-      )}
-
-      {/* Prominent Mart Photo CTA for riders on Mart orders (live camera only — Rule #29) */}
-      {(martPhotoHint || isMartOrder) && senderRole === 'rider' && (
-        <TouchableOpacity
-          style={styles.martPhotoCta}
-          onPress={handleSendPhoto}
-          disabled={uploadingPhoto}
-          activeOpacity={0.85}
-        >
-          {uploadingPhoto ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.martPhotoCtaText}>
-              {tr('📸 ถ่ายรูปสินค้าจริง + ป้าย QR หน้าร้านส่งทันที (กล้องสดเท่านั้น)', '📸 Take Photo of Items + Store QR Now (live camera only)')}
-            </Text>
-          )}
-        </TouchableOpacity>
-      )}
-
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -856,15 +803,10 @@ export default function OrderChatScreen() {
                   )}
                 </Text>
                 <Text style={styles.emptySub}>
-                  {isMartOrder
-                    ? tr(
-                        'ไรเดอร์สามารถกดปุ่มกล้องเพื่อถ่ายรูปสินค้าคู่กับป้าย QR หน้าร้านส่งให้ลูกค้าได้ทันที',
-                        'Rider can tap the camera button to send a photo of items with the store PromptPay QR.'
-                      )
-                    : tr(
-                        `ข้อความในห้องนี้จะส่งถึง${getRoleLabel(counterpartRole)}เท่านั้น (แยกห้องแชทอิสระ)`,
-                        `Messages in this room go directly to ${getRoleLabel(counterpartRole)} only.`
-                      )}
+                  {tr(
+                    `ข้อความในห้องนี้จะส่งถึง${getRoleLabel(counterpartRole)}เท่านั้น (แยกห้องแชทอิสระ)`,
+                    `Messages in this room go directly to ${getRoleLabel(counterpartRole)} only.`
+                  )}
                 </Text>
               </View>
             ) : (
@@ -1178,33 +1120,6 @@ const styles = StyleSheet.create({
   },
   directCallPillTextMuted: {
     color: '#64748B',
-  },
-  martWarningBanner: {
-    backgroundColor: '#FEF2F2',
-    borderBottomWidth: 1,
-    borderBottomColor: '#FECACA',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  martWarningText: {
-    color: '#991B1B',
-    fontSize: 12.5,
-    lineHeight: 18,
-    ...makeFontStyle('700'),
-  },
-  martPhotoCta: {
-    marginHorizontal: 14,
-    marginTop: 10,
-    marginBottom: 4,
-    backgroundColor: '#D97706',
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: 'center',
-  },
-  martPhotoCtaText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    ...makeFontStyle('800'),
   },
   centerBox: {
     flex: 1,

@@ -7,14 +7,14 @@
  * - คิวเสียงแบบจัดลำดับความสำคัญ (normal / urgent / override) ไม่ตัดประโยคกลางคัน และกันพูดซ้ำซ้อน
  * - ตั้งค่า Audio Focus / Ducking / ทะลุโหมดปิดเสียง iOS อัตโนมัติ (ปลอดภัยทั้ง Expo Go และ Native APK)
  * - Web ใช้ Web Speech API เสียง Google ภาษาไทยตรง (ไม่พึ่งลิงก์ translate_tts ที่โดนบล็อก 429)
- * - คำพากย์ตรงตามประเภทงาน (อาหาร / เรียกรถผู้โดยสาร / ส่งพัสดุ / ฝากซื้อ) + 3 จังหวะเตือน (500 ม. -> 150 ม. -> 40 ม.)
+ * - คำพากย์ตรงตามประเภทงาน (อาหาร / สินค้า / เรียกรถผู้โดยสาร / ส่งพัสดุ) + 3 จังหวะเตือน (500 ม. -> 150 ม. -> 40 ม.)
  */
 
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import { getExpoSpeechThaiLanguage, resolveBestThaiSpeechVoice } from '../utils/speechLocale';
 
-export type NavServiceType = 'food' | 'ride' | 'parcel' | 'mart';
+export type NavServiceType = 'food' | 'ride' | 'parcel';
 export type NavVehicleType = 'bike' | 'car';
 export type NavSpeechPriority = 'normal' | 'urgent' | 'override';
 
@@ -453,11 +453,6 @@ export function buildTargetIntroSpeech(
       target === 'shop'
         ? `รับพัสดุที่ ${safeName || 'จุดรับพัสดุ'}`
         : `ส่งพัสดุให้ ${safeName || 'ผู้รับปลายทาง'}`;
-  } else if (serviceType === 'mart') {
-    targetLabel =
-      target === 'shop'
-        ? `ร้านค้า ${safeName || 'ฝากซื้อของ'}`
-        : `ส่งของให้ ${safeName || 'ลูกค้า'}`;
   } else {
     targetLabel =
       target === 'shop'
@@ -560,11 +555,6 @@ export function buildArrivalSpeech(
       ? `ถึงจุดรับพัสดุ ${targetName || ''} แล้วครับ${sideText}`.trim()
       : `ถึงจุดส่งพัสดุ ${targetName || ''} แล้วครับ${sideText}`.trim();
   }
-  if (serviceType === 'mart') {
-    return target === 'shop'
-      ? `ถึงร้าน ${targetName || ''} แล้วครับ${sideText}`.trim()
-      : `ถึงจุดส่งของ ${targetName || ''} แล้วครับ${sideText}`.trim();
-  }
   return target === 'shop'
     ? `ถึงร้าน ${targetName || 'ร้านอาหาร'} แล้วครับ${sideText}`.trim()
     : `ถึงจุดส่งลูกค้า ${targetName || ''} แล้วครับ${sideText}`.trim();
@@ -586,11 +576,6 @@ export function buildConfirmArrivedSpeech(
     return target === 'shop'
       ? 'ยืนยันถึงจุดรับพัสดุแล้ว กรุณาตรวจเช็กและถ่ายรูปพัสดุ'
       : 'ยืนยันถึงจุดส่งพัสดุแล้ว กรุณาส่งมอบและถ่ายรูปยืนยัน';
-  }
-  if (serviceType === 'mart') {
-    return target === 'shop'
-      ? 'ยืนยันถึงร้านค้าแล้ว กรุณาถ่ายรูปสินค้าคู่ป้ายพร้อมเพย์หน้าร้านส่งให้ลูกค้า'
-      : 'ยืนยันถึงจุดส่งแล้ว กรุณาส่งมอบสินค้าให้ลูกค้า';
   }
   return target === 'shop'
     ? 'ยืนยันถึงร้านค้าแล้ว กรุณาตรวจรับอาหารและถ่ายรูปยืนยัน'
@@ -620,11 +605,6 @@ export function buildGoogleMapsLaunchSpeech(
     return target === 'shop'
       ? `กำลังเปิด Google Maps ${modeLabel} นำทางไปรับพัสดุ`
       : `กำลังเปิด Google Maps ${modeLabel} นำทางไปส่งพัสดุ`;
-  }
-  if (serviceType === 'mart') {
-    return target === 'shop'
-      ? `กำลังเปิด Google Maps ${modeLabel} นำทางไปร้านฝากซื้อของ`
-      : `กำลังเปิด Google Maps ${modeLabel} นำทางไปส่งของให้ลูกค้า`;
   }
   return target === 'shop'
     ? `กำลังเปิด Google Maps ${modeLabel} นำทางไปร้านอาหาร`

@@ -58,19 +58,12 @@ import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTh
 import { showAlert } from '../../src/utils/alert';
 import type { MerchantProfile, MerchantProfileChangeRequest } from '../../src/types/database.types';
 
-type ProfileSection = 'hub' | 'info' | 'photos' | 'hours';
+import {
+  PARTNER_STORE_CATEGORIES,
+  buildStoreCategoryDropdownOptions,
+} from '../../src/constants/storeCategories';
 
-const FOOD_CATEGORIES = [
-  'อาหารจานเดียว',
-  'ก๋วยเตี๋ยว / บะหมี่',
-  'ส้มตำ / ยำ / อาหารอีสาน',
-  'เครื่องดื่ม & ชานม',
-  'กาแฟ & คาเฟ่',
-  'ของหวาน & เบเกอรี่',
-  'อาหารตามสั่ง',
-  'ฟาสต์ฟู้ด / เบอร์เกอร์',
-  'ของทานเล่น & ปิ้งย่าง',
-];
+type ProfileSection = 'hub' | 'info' | 'photos' | 'hours';
 
 export default function MerchantProfileScreen() {
   const router = useRouter();
@@ -95,7 +88,7 @@ export default function MerchantProfileScreen() {
   // Store Data
   const [originalProfile, setOriginalProfile] = useState<MerchantProfile | null>(null);
   const [shopName, setShopName] = useState('');
-  const [category, setCategory] = useState(FOOD_CATEGORIES[0]);
+  const [category, setCategory] = useState(PARTNER_STORE_CATEGORIES[0]);
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(DEFAULT_MERCHANT_PREP_MIN);
   const [addressText, setAddressText] = useState('');
@@ -189,7 +182,7 @@ export default function MerchantProfileScreen() {
       setOriginalProfile(res.profile);
       setLatestChangeReq(latestReq);
       setShopName(res.profile.shop_name || authProfile?.full_name || '');
-      setCategory(res.profile.category || FOOD_CATEGORIES[0]);
+      setCategory(res.profile.category || PARTNER_STORE_CATEGORIES[0]);
       setDescription(res.profile.description || '');
       setPrepTimeMin(clampMerchantPrepMinutes(res.profile.prep_time_min));
       setAddressText(res.profile.address_text || '');
@@ -820,11 +813,11 @@ export default function MerchantProfileScreen() {
 
             {originalProfile?.business_type !== 'laundry' && (
               <>
-                <Text style={styles.fieldLabel}>หมวดหมู่ร้านอาหาร</Text>
+                <Text style={styles.fieldLabel}>หมวดหมู่ร้านค้า</Text>
                 <CompactSelectDropdown
-                  label="เลือกหมวดหมู่"
+                  label="เลือกหมวดหมู่ร้านค้า"
                   value={category}
-                  options={FOOD_CATEGORIES.map((c) => ({ label: c, value: c }))}
+                  options={buildStoreCategoryDropdownOptions(category)}
                   onSelect={setCategory}
                 />
 

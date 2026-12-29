@@ -85,7 +85,7 @@ export function SuperAdminFeeSettingsModal({
   const [parcelCarBaseFare, setParcelCarBaseFare] = useState('35');
   const [parcelCarKmRate, setParcelCarKmRate] = useState('10');
 
-  // Ride & Mart Fares (มอเตอร์ไซค์ & รถยนต์แยกกัน)
+  // Ride Fares (มอเตอร์ไซค์ & รถยนต์แยกกัน)
   const [rideBikeBaseFare, setRideBikeBaseFare] = useState('20');
   const [rideBikeKmRate, setRideBikeKmRate] = useState('5');
   const [rideCarBaseFare, setRideCarBaseFare] = useState('35');
@@ -116,9 +116,9 @@ export function SuperAdminFeeSettingsModal({
     try {
       setLoading(true);
       const s = await PlatformSettingsService.getSettings();
-      setGpPercent(String(s.gp_percent ?? s.gp_tier_1_percent ?? 5));
+      setGpPercent(String(s.gp_percent ?? s.gp_tier_1_percent ?? 3));
       setGpTier1MaxOrders(String(s.gp_tier_1_max_orders ?? 500));
-      setGpTier1Percent(String(s.gp_tier_1_percent ?? 5));
+      setGpTier1Percent(String(s.gp_tier_1_percent ?? 3));
       setGpTier2MaxOrders(String(s.gp_tier_2_max_orders ?? 1000));
       setGpTier2Percent(String(s.gp_tier_2_percent ?? 7));
       setGpTier3Percent(String(s.gp_tier_3_percent ?? 10));
@@ -407,7 +407,7 @@ export function SuperAdminFeeSettingsModal({
       setLaundryOverweightPerKg('5');
       showAlert(
         'คืนค่าเริ่มต้นเรียบร้อย',
-        'ตั้งค่าเป็นมาตรฐาน Dumri: GP 5%, ลูกค้า 2฿, ร้านค้า 2฿ (คงที่), อาหาร/พัสดุมอไซค์เริ่ม 15฿ (7 ช่วง), พัสดุฟรี ≤20 กก. เกิน +5฿/กก., พัสดุรถยนต์ 35+10/กม., เรียกรถมอไซค์ 20+5/กม. รถยนต์ 35+10/กม., ซัก-อบ 25฿/พับ 35฿'
+        'ตั้งค่าเป็นมาตรฐาน Dumri: GP 3% / 7% / 10%, ลูกค้า 2฿, ร้านค้า 2฿ (คงที่), อาหาร/พัสดุมอไซค์เริ่ม 15฿ (7 ช่วง), พัสดุฟรี ≤20 กก. เกิน +5฿/กก., พัสดุรถยนต์ 35+10/กม., เรียกรถมอไซค์ 20+5/กม. รถยนต์ 35+10/กม., ซัก-อบ 25฿/พับ 35฿'
       );
       if (onSaved) onSaved(reset);
     } catch (err: any) {
@@ -647,8 +647,8 @@ export function SuperAdminFeeSettingsModal({
                 <Text style={[styles.subFieldLabel, { marginTop: 10 }]}>ชุดตัวเลือกขั้นบันไดสำเร็จรูป:</Text>
                 <View style={styles.presetChipRow}>
                   {[
-                    { label: 'ค่าเริ่มต้น (5% / 7% / 10%)', t1: '5', t2: '7', t3: '10' },
-                    { label: 'หนุนร้านใหม่ (3% / 5% / 7%)', t1: '3', t2: '5', t3: '7' },
+                    { label: 'ค่าเริ่มต้น (3% / 7% / 10%)', t1: '3', t2: '7', t3: '10' },
+                    { label: 'เรทกลาง (5% / 7% / 10%)', t1: '5', t2: '7', t3: '10' },
                     { label: 'เรทประหยัด (4% / 6% / 8%)', t1: '4', t2: '6', t3: '8' },
                   ].map((preset) => (
                     <TouchableOpacity
@@ -1142,11 +1142,11 @@ export function SuperAdminFeeSettingsModal({
                     </View>
                   </View>
 
-                  {/* SECTION C: RIDE & MART FARE STRUCTURE */}
+                  {/* SECTION C: RIDE FARE STRUCTURE */}
                   <View style={styles.sectionBlock}>
                     <View style={styles.sectionHeaderRow}>
                       <Text style={styles.sectionBadge}>6</Text>
-                      <Text style={styles.sectionTitle}>ค่าโดยสารเรียกรถ (Ride) & ฝากซื้อของ (Mart)</Text>
+                      <Text style={styles.sectionTitle}>ค่าโดยสารเรียกรถรับ-ส่งผู้โดยสาร (Ride)</Text>
                     </View>
                     <Text style={styles.sectionDesc}>
                       กำหนดอัตราแยกประเภทระหว่าง มอเตอร์ไซค์ และ รถยนต์ (คนขับรับ 100% ไม่หัก GP)

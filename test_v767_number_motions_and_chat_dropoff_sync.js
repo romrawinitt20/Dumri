@@ -151,7 +151,7 @@ console.log('PASS [6/8]: 5B Gold Odometer, 6B Real Admin Bars & 7A Heart/Stars v
 const chatSrc = read('app/chat.tsx');
 assert.ok(
   chatSrc.includes('isRiderDeliveryProofPhase') &&
-    chatSrc.includes('const cameraOnly = senderRole === \'rider\' && (isMartOrder || isRiderDeliveryProofPhase);') &&
+    chatSrc.includes('const cameraOnly = senderRole === \'rider\' && isRiderDeliveryProofPhase;') &&
     chatSrc.includes('sentDeliveryProofInChatUrl') &&
     chatSrc.includes('แตะกลับไปกดปิดงานรับค่ารอบได้ทันที'),
   'app/chat.tsx must enforce live cameraOnly during rider drop-off phase and show return-to-close banner'

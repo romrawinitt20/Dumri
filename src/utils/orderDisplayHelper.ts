@@ -4,7 +4,7 @@ export interface OrderDisplayMeta {
   typeTag: string;
   shopEmoji: string;
   vehicleTileType: 'bike' | 'car';
-  serviceType: 'food' | 'bike' | 'car' | 'mart' | 'parcel' | 'laundry';
+  serviceType: 'food' | 'bike' | 'car' | 'parcel' | 'laundry';
   driverLabel: string;
 }
 
@@ -47,12 +47,6 @@ export function getOrderDisplayMeta(order: any, lang: AppLanguage = 'th'): Order
     shopName.includes('Express') ||
     shopName.includes('พัสดุ');
 
-  const isMart =
-    orderType === 'mart' ||
-    shopName.includes('มาร์ท') ||
-    shopName.includes('ตลาด') ||
-    shopName.includes('ฝากซื้อ');
-
   const isCar =
     vehicle === 'car' ||
     shopName.includes('รถยนต์') ||
@@ -61,7 +55,7 @@ export function getOrderDisplayMeta(order: any, lang: AppLanguage = 'th'): Order
     shopName.includes('4 ที่นั่ง');
 
   const isRide =
-    (orderType === 'ride' || (!isMart && !isParcel && (shopName.includes('เรียกรถ') || shopName.includes('เดินทาง') || shopName.includes('วิน')))) &&
+    (orderType === 'ride' || (!isParcel && (shopName.includes('เรียกรถ') || shopName.includes('เดินทาง') || shopName.includes('วิน')))) &&
     !isParcel;
 
   if (isParcel) {
@@ -96,16 +90,6 @@ export function getOrderDisplayMeta(order: any, lang: AppLanguage = 'th'): Order
       vehicleTileType: 'bike',
       serviceType: 'bike',
       driverLabel: isEn ? 'Rider' : 'ไรเดอร์',
-    };
-  }
-
-  if (isMart) {
-    return {
-      typeTag: isEn ? '🛍️ Fresh Mart Shopping' : '🛍️ ฝากซื้อของมาร์ท',
-      shopEmoji: '🛒',
-      vehicleTileType: isCar ? 'car' : 'bike',
-      serviceType: 'mart',
-      driverLabel: isCar ? (isEn ? 'Driver' : 'คนขับ') : (isEn ? 'Rider' : 'ไรเดอร์'),
     };
   }
 

@@ -88,7 +88,7 @@ export default function TermsOfServiceScreen() {
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
               <Text style={styles.boldText}>
-                {tr('บริการเรียกรถ ฝากซื้อของ และพัสดุด่วน:', 'Rides, Mart Errands & Express Parcel:')}
+                {tr('บริการเรียกรถและส่งพัสดุด่วน:', 'Rides & Express Parcel:')}
               </Text>{' '}
               {tr(
                 'มอเตอร์ไซค์เริ่ม 20 บาท (1 กม. แรก +5 บ./กม.), รถยนต์เริ่ม 35 บาท (1 กม. แรก +10 บ./กม.) พัสดุเกิน 20 กก. +5 บ./กก.',
@@ -124,11 +124,11 @@ export default function TermsOfServiceScreen() {
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
               <Text style={styles.boldText}>
-                {tr('ร้านค้า GP ยุติธรรมเริ่มต้น 5%:', 'Fair Merchant GP Starting at 5%:')}
+                {tr('ร้านค้า GP ยุติธรรมเริ่มต้น 3% (3% / 7% / 10%):', 'Fair Merchant GP Starting at 3% (3% / 7% / 10%):')}
               </Text>{' '}
               {tr(
                 'คิดค่าบริการตามโครงสร้างขั้นบันไดของแพลตฟอร์มอย่างโปร่งใส ขายราคาเท่าหน้าร้าน ไม่บวกเพิ่ม',
-                'Transparent tiered commission starting at 5% so merchants sell at true dine-in prices.'
+                'Transparent tiered commission starting at 3% so merchants sell at true dine-in prices.'
               )}
             </Text>
           </View>
@@ -144,7 +144,7 @@ export default function TermsOfServiceScreen() {
           </Text>
           <Text style={styles.subBullet}>
             1.1 <Text style={styles.boldText}>Dumri Food:</Text>{' '}
-            {tr('สั่งอาหารและเครื่องดื่มจากร้านค้าพาร์ทเนอร์ในพื้นที่ (เดลิเวอรี และรับเองที่ร้าน)', 'Food & beverage ordering from local partner stores (Delivery & Self Pick-up).')}
+            {tr('สั่งอาหาร เครื่องดื่ม ของสด ของชำ และวัสดุอุปกรณ์จากร้านค้าพาร์ทเนอร์ในพื้นที่ (เดลิเวอรี และรับเองที่ร้าน)', 'Order food, drinks, fresh produce, groceries, and hardware from local partner stores (Delivery & Self Pick-up).')}
           </Text>
           <Text style={styles.subBullet}>
             1.2 <Text style={styles.boldText}>Dumri Ride (Bike / Car):</Text>{' '}
@@ -153,10 +153,6 @@ export default function TermsOfServiceScreen() {
           <Text style={styles.subBullet}>
             1.3 <Text style={styles.boldText}>Dumri Express & Laundry:</Text>{' '}
             {tr('จัดส่งพัสดุด่วน เอกสาร สิ่งของ และบริการรับ-ส่งซักอบผ้า', 'Express parcel delivery and laundry pickup/return.')}
-          </Text>
-          <Text style={styles.subBullet}>
-            1.4 <Text style={styles.boldText}>Dumri Mart:</Text>{' '}
-            {tr('บริการฝากซื้อสินค้าตลาดสดและของอุปโภคบริโภค (เมื่อเปิดให้บริการในพื้นที่)', 'Fresh market & everyday errand shopping (where enabled).')}
           </Text>
         </View>
 

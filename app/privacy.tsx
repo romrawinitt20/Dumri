@@ -205,8 +205,8 @@ export default function PrivacyPolicyScreen() {
           </Text>
           <Text style={styles.subBullet}>
             {tr(
-              '• เพื่อคำนวณระยะทางและค่าจัดส่งตามจริงอย่างเป็นธรรม (ส่งอาหารเริ่ม 15 บาทตามตารางขั้นบันไดฐานข้อมูล, บริการเรียกรถ/ฝากซื้อ/ส่งพัสดุมอเตอร์ไซค์เริ่ม 20 บาท และรถยนต์เริ่ม 35 บาท)',
-              '• To calculate fair distance-based fees (food delivery starting at ฿15 per database tiers; motorcycle rides/errands/parcels from ฿20 and car rides from ฿35).'
+              '• เพื่อคำนวณระยะทางและค่าจัดส่งตามจริงอย่างเป็นธรรม (ส่งอาหาร/สินค้าร้านค้าและพัสดุมอเตอร์ไซค์เริ่ม 15 บาทตามตารางขั้นบันไดฐานข้อมูล, บริการเรียกรถมอเตอร์ไซค์เริ่ม 20 บาท และรถยนต์เริ่ม 35 บาท)',
+              '• To calculate fair distance-based fees (food/store & motorcycle parcel delivery starting at ฿15 per database tiers; motorcycle rides from ฿20 and car rides from ฿35).'
             )}
           </Text>
           <Text style={styles.subBullet}>

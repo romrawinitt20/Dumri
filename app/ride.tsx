@@ -141,11 +141,6 @@ export default function CustomerRideScreen() {
     lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
   });
-  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED', {
-    addressText: userGpsName,
-    lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
-    lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
-  });
   // v7.41: Parcel/Express has its own kill-switch (server enforces PARCEL_SERVICE_ENABLED in fn_place_service_order)
   const { enabled: parcelEnabled, loading: parcelFlagLoading } = useFeatureFlag('PARCEL_SERVICE_ENABLED', {
     addressText: userGpsName,
@@ -1781,14 +1776,9 @@ export default function CustomerRideScreen() {
           <Text style={styles.rideGateBody}>
             {rideFlagLoading
               ? tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...', 'Checking service availability in your area...')
-              : martEnabled
-              ? tr(
-                  'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ฝากซื้อของ ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
-                  'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Mart, Express Parcel, and Laundry services as usual.'
-                )
               : tr(
-                  'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
-                  'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Express Parcel, and Laundry services as usual.'
+                  'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร สินค้าร้านค้า ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
+                  'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food & Store Delivery, Express Parcel, and Laundry services as usual.'
                 )}
           </Text>
           {parcelEnabled && (

@@ -410,7 +410,7 @@ export default function RiderTabsLayout() {
       } catch {}
 
       const isRideJobForMe =
-        ['ride', 'mart', 'parcel'].includes(order.order_type || '') &&
+        ['ride', 'parcel'].includes(order.order_type || '') &&
         (!order.rider_id || order.rider_id === profile.id) &&
         ((action === 'created' && ['placed', 'rider_assigned'].includes(order.status)) ||
           order.status === 'placed');

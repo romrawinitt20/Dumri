@@ -9,7 +9,7 @@
  *    - 5.01 - 10.00 km : 30 THB + 5 THB/km (6.0=35, 7.0=40, 10.0=55)
  *    - 10.01 - 15.00 km: 55 THB + 7 THB/km (12.0=69, 15.0=90)
  *    - > 15.00 km      : 90 THB + 10 THB/km (16.0=100, 20.0=140)
- * 2. Ride / Mart / Parcel (เรียกรถ, ฝากซื้อของ, ส่งพัสดุ):
+ * 2. Ride / Parcel (เรียกรถ, ส่งพัสดุ):
  *    - Motorcycle: starts at 20 THB (0 - 1.0 km), +5 THB/extra km
  *    - Car: starts at 35 THB (0 - 1.0 km), +10 THB/extra km
  *    - Overweight (> 20 kg): +5 THB/extra kg (rounded up)
@@ -270,7 +270,7 @@ export function getParcelPricingConfig(): {
  * - Express Parcel (`serviceType = 'parcel'` — Option 1 GrabExpress/Lalamove model):
  *   - Motorcycle (`bike`, <= 20 kg): 7-tier Food schedule + configurable parcel weight surcharge.
  *   - Car (`car` or > 20 kg safety lock): dedicated Car Express rate (default 35 + 10 THB/km) + weight surcharge.
- * - Ride / Mart (`serviceType = 'ride' | 'mart'`):
+ * - Ride (`serviceType = 'ride'`):
  *   - Motorcycle: Base 20 THB (0 - 1.0 km) + 5 THB per extra km (adjustable by Super Admin)
  *   - Car: Base 35 THB (0 - 1.0 km) + 10 THB per extra km (adjustable by Super Admin)
  * - Rider payout: 100% of delivery fee
@@ -279,7 +279,7 @@ export function calculateDeliveryFee(
   distanceKm: number,
   vehicleType: 'bike' | 'car' = 'bike',
   weightKg: number = 0,
-  serviceType: 'food' | 'ride' | 'mart' | 'parcel' = 'food'
+  serviceType: 'food' | 'ride' | 'parcel' = 'food'
 ): number {
   const rawD = Number(distanceKm);
   const d = Number.isFinite(rawD) ? Math.min(5000, Math.max(0, rawD)) : 0;
@@ -314,7 +314,7 @@ export function calculateDeliveryFee(
     return baseFare + distanceFare + weightSurcharge;
   }
 
-  // Ride / Mart Motorcycle Rate: starts at 20 THB (0 - 1.0 km) + 5 THB/km
+  // Ride Motorcycle Rate: starts at 20 THB (0 - 1.0 km) + 5 THB/km
   const bikeBaseFare = Number.isFinite(Number(settings.ride_bike_base_fare)) ? Number(settings.ride_bike_base_fare) : 20;
   const bikeRatePerKm = Number.isFinite(Number(settings.ride_bike_km_rate)) ? Number(settings.ride_bike_km_rate) : 5;
   const bikeDistanceFare = d > baseKm ? Math.ceil(d - baseKm) * bikeRatePerKm : 0;
@@ -329,7 +329,7 @@ export function getDeliveryFeeBreakdown(
   distanceKm: number,
   vehicleType: 'bike' | 'car' = 'bike',
   weightKg: number = 0,
-  serviceType: 'food' | 'ride' | 'mart' | 'parcel' = 'food'
+  serviceType: 'food' | 'ride' | 'parcel' = 'food'
 ): string {
   const rawD = Number(distanceKm);
   const d = Number.isFinite(rawD) ? Math.min(500, Math.max(0, rawD)) : 0;

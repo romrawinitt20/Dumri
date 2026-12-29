@@ -459,6 +459,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     signInWithApple,
     canShowAppleAuth,
     canShowGoogleAuth,
+    canShowPhoneOtp,
     registerCustomUser,
     signOut,
   } = useAuth();
@@ -1260,9 +1261,9 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     }}
                   />
 
-                  {/* Quick Utility Row: SMS OTP & Forgot Password */}
+                  {/* Quick Utility Row: SMS OTP (auto-shown once Supabase Phone OTP is enabled) & Forgot Password */}
                   <View style={styles.utilityRow}>
-                    {effectiveRole !== 'admin' ? (
+                    {effectiveRole !== 'admin' && canShowPhoneOtp ? (
                       <TouchableOpacity
                         style={styles.otpLinkBtn}
                         onPress={handlePhoneOtpLogin}

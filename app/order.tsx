@@ -1052,8 +1052,6 @@ export default function OrderTrackingScreen() {
                   )
                 : meta.serviceType === 'parcel'
                 ? tr('📦 พัสดุกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '📦 Your parcel is being prepared for safe delivery')
-                : meta.serviceType === 'mart'
-                ? tr('🛒 ไรเดอร์กำลังเลือกซื้อและจัดส่งสินค้าให้คุณ', '🛒 Your rider is shopping and delivering your items')
                 : meta.serviceType === 'car' || meta.serviceType === 'bike'
                 ? tr(`${meta.driverLabel}กำลังเดินทางนำส่งคุณอย่างปลอดภัย`, `${meta.driverLabel} is on the way safely`)
                 : tr('🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '🍲 Your food is being prepared for safe delivery')}
@@ -1180,7 +1178,7 @@ export default function OrderTrackingScreen() {
             })()}
 
           {/* Synced Food Prep SLA ETA */}
-          {!['parcel', 'mart', 'car', 'bike', 'laundry'].includes(meta.serviceType) &&
+          {!['parcel', 'car', 'bike', 'laundry'].includes(meta.serviceType) &&
             ['placed', 'merchant_accepted', 'preparing'].includes(orderStatus) &&
             !(
               (o.is_scheduled || order.is_scheduled) &&
@@ -2068,51 +2066,9 @@ export default function OrderTrackingScreen() {
               ? tr('รายละเอียดพัสดุ', 'Parcel Details')
               : meta.serviceType === 'car' || meta.serviceType === 'bike'
               ? tr('รายละเอียดการเดินทาง', 'Trip Details')
-              : meta.serviceType === 'mart'
-              ? tr('รายการสินค้าที่ฝากซื้อ', 'Shopping List')
               : tr('รายการอาหาร', 'Order Items')}
           </Text>
 
-          {meta.serviceType === 'mart' && (
-            <View
-              style={{
-                marginTop: 8,
-                marginBottom: 10,
-                backgroundColor: '#FEF2F2',
-                borderWidth: 2,
-                borderColor: '#DC2626',
-                borderRadius: 12,
-                padding: 12,
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 13.5,
-                  color: '#B91C1C',
-                  marginBottom: 4,
-                  ...makeFontStyle('900', 'thai'),
-                }}
-              >
-                {tr(
-                  '⚠️ คำเตือนสำคัญเมื่อไรเดอร์แจ้งยอดสินค้าในแชท!',
-                  '⚠️ Important Safety Warning When Rider Sends Price in Chat!'
-                )}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 12.5,
-                  color: '#991B1B',
-                  lineHeight: 18,
-                  ...makeFontStyle('800', 'thai'),
-                }}
-              >
-                {tr(
-                  'ไรเดอร์ต้องถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" ส่งในแอปทุกครั้ง กรุณาเช็กว่า "ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด" (ส่วนค่าส่งจ่ายไรเดอร์เมื่อของถึงมือ)',
-                  'Rider must photo the items next to the store QR sign. Verify the PromptPay name matches the shop owner — NEVER transfer item money to the rider\'s account (pay delivery fee on arrival).'
-                )}
-              </Text>
-            </View>
-          )}
           {orderItems.map((it: any, idx: number) => {
             const lineTotal = Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
             return (

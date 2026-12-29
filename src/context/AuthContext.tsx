@@ -126,8 +126,10 @@ type AuthContextType = {
   signInWithApple: (roleHint?: AppRole) => Promise<UserProfile | null>;
   signInWithOAuthProvider: (provider: OAuthProviderKey, roleHint?: AppRole) => Promise<UserProfile | null>;
   appleAuthEnabled: boolean;
+  phoneOtpEnabled: boolean;
   canShowAppleAuth: boolean;
   canShowGoogleAuth: boolean;
+  canShowPhoneOtp: boolean;
   requestPhoneOtp: (
     phone: string,
     roleHint?: AppRole
@@ -200,6 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [appleAuthEnabled, setAppleAuthEnabled] = useState(false);
   const [googleAuthEnabled, setGoogleAuthEnabled] = useState(true);
+  const [phoneOtpEnabled, setPhoneOtpEnabled] = useState(false);
   const oauthSyncInFlightRef = useRef<Map<string, Promise<UserProfile | null>>>(new Map());
   const oauthCallbackInFlightRef = useRef<Promise<UserProfile | null> | null>(null);
   const lastHandledOAuthCodeRef = useRef<string | null>(null);
@@ -1274,6 +1277,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(cached);
           if (typeof parsed?.apple === 'boolean') setAppleAuthEnabled(parsed.apple);
           if (typeof parsed?.google === 'boolean') setGoogleAuthEnabled(parsed.google);
+          if (typeof parsed?.phone === 'boolean') setPhoneOtpEnabled(parsed.phone);
         }
       } catch {}
 
@@ -1289,11 +1293,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const settingsJson = await resp.json().catch(() => null);
           const appleOn = Boolean(settingsJson?.external?.apple);
           const googleOn = settingsJson?.external?.google !== false;
+          const phoneOn = Boolean(settingsJson?.external?.phone);
           setAppleAuthEnabled(appleOn);
           setGoogleAuthEnabled(googleOn);
+          setPhoneOtpEnabled(phoneOn);
           await AsyncStorage.setItem(
             STORAGE_KEY_OAUTH_SETTINGS_CACHE,
-            JSON.stringify({ apple: appleOn, google: googleOn, ts: Date.now() })
+            JSON.stringify({ apple: appleOn, google: googleOn, phone: phoneOn, ts: Date.now() })
           ).catch(() => {});
         }
       } catch {}
@@ -1493,6 +1499,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const settingsJson = await settingsResp.json().catch(() => null);
           if (settingsJson?.external && settingsJson.external.phone === false) {
             phoneProviderEnabled = false;
+            setPhoneOtpEnabled(false);
+          } else if (settingsJson?.external?.phone === true) {
+            setPhoneOtpEnabled(true);
           }
         }
       } catch {}
@@ -2027,8 +2036,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signInWithApple,
       signInWithOAuthProvider,
       appleAuthEnabled,
+      phoneOtpEnabled,
       canShowAppleAuth: socialVisibility.canShowAppleAuth,
       canShowGoogleAuth: socialVisibility.canShowGoogleAuth,
+      canShowPhoneOtp: phoneOtpEnabled && !(isSingleRoleApp && getDefaultRoleForCurrentApp() === 'admin'),
       requestPhoneOtp,
       verifyPhoneOtp,
       completeOAuthCallback,
@@ -2048,6 +2059,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signInWithApple,
       signInWithOAuthProvider,
       appleAuthEnabled,
+      phoneOtpEnabled,
       socialVisibility.canShowAppleAuth,
       socialVisibility.canShowGoogleAuth,
       requestPhoneOtp,

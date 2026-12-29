@@ -65,7 +65,7 @@ import type { AppRole, RiderProfile } from '../../src/types/database.types';
 
 type AvailableJob = {
   id: number;
-  order_type?: 'food' | 'ride' | 'parcel' | 'express' | 'mart' | string;
+  order_type?: 'food' | 'ride' | 'parcel' | 'express' | string;
   service_type?: string;
   vehicle_type?: 'bike' | 'car' | string;
   order_no: string | null;
@@ -353,8 +353,8 @@ export default function RiderHomeScreen() {
 
       // v7.41: Mirror server vehicle filter (fn_rider_available_jobs)
       // - food & laundry => motorcycle only
-      // - ride / parcel / express / mart => orders.vehicle_type must equal rider's active vehicle
-      const VEHICLE_MATCHED_SERVICES = ['ride', 'parcel', 'express', 'mart'];
+      // - ride / parcel / express => orders.vehicle_type must equal rider's active vehicle
+      const VEHICLE_MATCHED_SERVICES = ['ride', 'parcel', 'express'];
       if (VEHICLE_MATCHED_SERVICES.includes(svcType)) {
         return normalizedJobVeh === mode;
       }
@@ -393,8 +393,8 @@ export default function RiderHomeScreen() {
     }
 
     const oType = String(order.service_type || order.order_type || 'food').toLowerCase();
-    if (['ride', 'mart', 'parcel', 'express'].includes(oType)) {
-      // Offered ride/express/mart order (either 'placed' or unaccepted pre-matched 'rider_assigned')
+    if (['ride', 'parcel', 'express'].includes(oType)) {
+      // Offered ride/express order (either 'placed' or unaccepted pre-matched 'rider_assigned')
       return ['placed', 'rider_assigned'].includes(order.status);
     }
     return ['placed', 'merchant_accepted', 'preparing', 'ready_for_pickup'].includes(order.status);
@@ -2125,7 +2125,6 @@ export default function RiderHomeScreen() {
             const svcType = String(job.service_type || job.order_type || 'food').toLowerCase();
             const isRide = svcType === 'ride';
             const isParcel = svcType === 'parcel' || svcType === 'express';
-            const isMart = svcType === 'mart';
             const isCashBlocked = job.payment_method === 'cash' && job.can_accept_now === false;
             const reqCredit = Number(job.required_credit || 0);
             const shortfall = Number(job.shortfall_amount || 0);
@@ -2153,8 +2152,6 @@ export default function RiderHomeScreen() {
                           ? '#2563EB'
                           : isParcel
                           ? '#7C3AED'
-                          : isMart
-                          ? '#D97706'
                           : '#15803D',
                         paddingHorizontal: 8,
                         paddingVertical: 2,
@@ -2169,9 +2166,7 @@ export default function RiderHomeScreen() {
                               : '🛵 เรียกรถ • รถจักรยานยนต์'
                             : isParcel
                             ? '📦 ส่งพัสดุ / Express'
-                            : isMart
-                            ? '🛒 ฝากซื้อของ Mart'
-                            : '🍔 ส่งอาหาร'}
+                            : '🍔 ส่งอาหาร / สินค้า'}
                         </Text>
                       </View>
                       {isMultiShopBundle && (

@@ -76,11 +76,6 @@ export default function CustomerProfileScreen() {
     lat: userCoords?.lat,
     lng: userCoords?.lng,
   });
-  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED', {
-    addressText: userLocationName,
-    lat: userCoords?.lat,
-    lng: userCoords?.lng,
-  });
   const [activeModal, setActiveModal] = useState<'addresses' | 'payments' | 'settings' | 'rewards' | null>(null);
 
   const [nameInput, setNameInput] = useState(profile?.full_name || '');
@@ -1103,11 +1098,6 @@ export default function CustomerProfileScreen() {
                 {rideEnabled ? (
                   <>
                     , <Text style={styles.boldHighlight}>{tr('เรียกรถ (Ride)', 'Ride')}</Text>
-                  </>
-                ) : null}
-                {martEnabled ? (
-                  <>
-                    , <Text style={styles.boldHighlight}>{tr('ซื้อของตลาดสด (Mart)', 'Fresh Mart')}</Text>
                   </>
                 ) : null}{' '}
                 {tr('และ ', '& ')}

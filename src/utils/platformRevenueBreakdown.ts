@@ -220,16 +220,16 @@ export function calculatePlatformRevenueBreakdown(
 
     totalOrders += 1;
     const orderType = String(order.order_type || 'food').toLowerCase();
-    const isRideOrMart = orderType === 'ride' || orderType === 'mart' || orderType === 'parcel';
+    const isNonMerchant = orderType === 'ride' || orderType === 'parcel';
 
-    const subtotal = isRideOrMart ? 0 : safeNonNegative(order.subtotal, 0);
+    const subtotal = isNonMerchant ? 0 : safeNonNegative(order.subtotal, 0);
     const deliveryFee = safeNonNegative(order.delivery_fee, 0);
     const custFee = safeNonNegative(order.platform_fee, 0);
-    const merchFee = isRideOrMart ? 0 : safeNonNegative(order.merchant_platform_fee, 0);
+    const merchFee = isNonMerchant ? 0 : safeNonNegative(order.merchant_platform_fee, 0);
     const gmv = safeNonNegative(order.total_amount, subtotal + deliveryFee + custFee);
 
     let gpPercent = 0;
-    if (!isRideOrMart) {
+    if (!isNonMerchant) {
       if (order.gp_percent !== null && order.gp_percent !== undefined && Number.isFinite(Number(order.gp_percent))) {
         gpPercent = normalizeRate(Math.max(0, Number(order.gp_percent)));
       } else if (subtotal > 0 && order.gp_amount !== null && order.gp_amount !== undefined && Number.isFinite(Number(order.gp_amount))) {
@@ -237,13 +237,13 @@ export function calculatePlatformRevenueBreakdown(
       }
     }
 
-    const gpAmount = isRideOrMart
+    const gpAmount = isNonMerchant
       ? 0
       : order.gp_amount !== null && order.gp_amount !== undefined && Number.isFinite(Number(order.gp_amount))
       ? round2(Math.max(0, Number(order.gp_amount)))
       : round2((subtotal * gpPercent) / 100);
 
-    const netMerchantPayout = isRideOrMart
+    const netMerchantPayout = isNonMerchant
       ? 0
       : order.merchant_payout !== null && order.merchant_payout !== undefined && Number.isFinite(Number(order.merchant_payout))
       ? round2(Math.max(0, Number(order.merchant_payout)))
@@ -308,8 +308,8 @@ export function calculatePlatformRevenueBreakdown(
     const defaultName =
       orderType === 'ride'
         ? 'บริการเรียกรถรับ-ส่ง (Ride)'
-        : orderType === 'mart' || orderType === 'parcel'
-        ? 'บริการฝากซื้อของ / ส่งพัสดุ'
+        : orderType === 'parcel'
+        ? 'บริการส่งพัสดุด่วน (Express)'
         : `ร้านค้า #${mId}`;
     const resolvedShopName = String(order.shop_name || order.merchant_name || defaultName).trim() || defaultName;
     const sEntry = shopMap.get(shopKey) || {
@@ -353,7 +353,7 @@ export function calculatePlatformRevenueBreakdown(
       const amt = round2(bucket.gpAmount);
       return {
         gpPercent,
-        label: gpPercent === 0 ? 'GP 0% (ยกเว้น / เรียกรถ / ฝากซื้อ)' : `GP ${gpPercent}%`,
+        label: gpPercent === 0 ? 'GP 0% (ยกเว้น / เรียกรถ / พัสดุ)' : `GP ${gpPercent}%`,
         ordersCount: bucket.ordersCount,
         shopCount: bucket.shopIds.size,
         gmv: round2(bucket.gmv),

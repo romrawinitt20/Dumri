@@ -82,7 +82,7 @@ export default function MerchantSettingsScreen() {
           tier: 1,
           label: 'ขั้น 1: ร้านใหม่',
           rangeText: `0 - ${(syncS.gp_tier_1_max_orders || 500) - 1} ออเดอร์/เดือน`,
-          gpPercent: syncS.gp_tier_1_percent ?? 5,
+          gpPercent: syncS.gp_tier_1_percent ?? 3,
           isCurrent: true,
         },
         {

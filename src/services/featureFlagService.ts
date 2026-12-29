@@ -34,11 +34,6 @@ function cloneDefaultFlags(): Record<FeatureFlagKey, SystemFeatureFlagRecord> {
       allowed_provinces: [...DEFAULT_FEATURE_FLAGS.RIDE_SERVICE_ENABLED.allowed_provinces],
       allowed_districts: [...DEFAULT_FEATURE_FLAGS.RIDE_SERVICE_ENABLED.allowed_districts],
     },
-    MART_SERVICE_ENABLED: {
-      ...DEFAULT_FEATURE_FLAGS.MART_SERVICE_ENABLED,
-      allowed_provinces: [...DEFAULT_FEATURE_FLAGS.MART_SERVICE_ENABLED.allowed_provinces],
-      allowed_districts: [...DEFAULT_FEATURE_FLAGS.MART_SERVICE_ENABLED.allowed_districts],
-    },
     PARCEL_SERVICE_ENABLED: {
       ...DEFAULT_FEATURE_FLAGS.PARCEL_SERVICE_ENABLED,
       allowed_provinces: [...DEFAULT_FEATURE_FLAGS.PARCEL_SERVICE_ENABLED.allowed_provinces],

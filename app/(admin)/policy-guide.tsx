@@ -240,7 +240,7 @@ export default function AdminPolicyGuideScreen() {
           <TabIcon name="search" size={17} color="#64748B" />
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหากฎหรือปัญหา เช่น ลูกค้าไม่รับของ, ปลดแบน, ทำผิดออเดอร์, ฝากซื้อ Mart..."
+            placeholder="ค้นหากฎหรือปัญหา เช่น ลูกค้าไม่รับของ, ปลดแบน, ทำผิดออเดอร์, ส่งพัสดุ..."
             placeholderTextColor="#94A3B8"
             value={query}
             onChangeText={(txt) => {

@@ -568,14 +568,11 @@ export async function getOrderDetail(orderId: number | string) {
     const resolvedDeliveryMode =
       (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery';
     const isPickup = resolvedDeliveryMode === 'pickup';
-    const isMartOrder =
-      resolvedServiceType === 'mart' || demoFound.order_type === 'mart';
     const isParcelOrder =
       resolvedServiceType === 'parcel' ||
       resolvedServiceType === 'express' ||
       demoFound.order_type === 'parcel';
     const isRideOrder =
-      !isMartOrder &&
       !isParcelOrder &&
       (resolvedServiceType === 'ride' ||
         demoFound.order_type === 'ride' ||
@@ -583,7 +580,7 @@ export async function getOrderDetail(orderId: number | string) {
     const resolvedMerchantId =
       dbData?.merchant_id !== undefined ? dbData.merchant_id : demoFound.merchant_id ?? null;
     const rawSubtotalVal = dbData?.subtotal ?? demoFound.subtotal;
-    const orderSubtotal = isRideOrder || isMartOrder || isParcelOrder
+    const orderSubtotal = isRideOrder || isParcelOrder
       ? Number(dbData?.subtotal ?? 0) || 0
       : (Number.isFinite(Number(rawSubtotalVal))
           ? Number(rawSubtotalVal)
@@ -593,7 +590,7 @@ export async function getOrderDetail(orderId: number | string) {
       ? 0
       : (rawDeliveryVal !== null && rawDeliveryVal !== undefined && Number.isFinite(Number(rawDeliveryVal))
           ? Number(rawDeliveryVal)
-          : (isRideOrder || isMartOrder || isParcelOrder ? 20 : 15));
+          : (isRideOrder || isParcelOrder ? 20 : 15));
     const rawPlatformVal = dbData?.platform_fee ?? demoFound.platform_fee;
     const orderPlatformFee = Number.isFinite(Number(rawPlatformVal)) ? Number(rawPlatformVal) : 2;
     const coinRedeemed = Number(dbData?.coin_redeemed ?? (demoFound as any)?.coin_redeemed ?? 0);
@@ -605,7 +602,7 @@ export async function getOrderDetail(orderId: number | string) {
       ? Number(rawTotalVal)
       : Math.max(
           0,
-          (isRideOrder || isMartOrder || isParcelOrder
+          (isRideOrder || isParcelOrder
             ? orderDeliveryFee + orderPlatformFee
             : orderSubtotal + orderDeliveryFee + orderPlatformFee) - coinDiscountAmount
         );
@@ -622,9 +619,7 @@ export async function getOrderDetail(orderId: number | string) {
     const dropLng = dbData?.drop_lng ?? demoFound.drop_lng ?? pickupLng;
 
     const resolvedOrderType =
-      (isMartOrder
-        ? 'mart'
-        : isParcelOrder
+      (isParcelOrder
         ? 'parcel'
         : isRideOrder
         ? 'ride'
@@ -738,7 +733,7 @@ export async function getOrderDetail(orderId: number | string) {
           }))
         : resolvedShoppingItems.map((si: any, idx: number) => ({
             id: idx + 1,
-            item_name: String(si?.name || si?.item_name || 'สินค้าฝากซื้อ'),
+            item_name: String(si?.name || si?.item_name || 'รายการสินค้า'),
             quantity: Math.max(1, Number(si?.quantity ?? si?.qty ?? 1) || 1),
             price: 0,
             line_total: 0,
@@ -1006,7 +1001,7 @@ export async function getOrderDetail(orderId: number | string) {
         ? dbData.items
         : dbShoppingItems.map((si: any, idx: number) => ({
             id: idx + 1,
-            item_name: String(si?.name || si?.item_name || 'สินค้าฝากซื้อ'),
+            item_name: String(si?.name || si?.item_name || 'รายการสินค้า'),
             quantity: Math.max(1, Number(si?.quantity ?? si?.qty ?? 1) || 1),
             price: 0,
             line_total: 0,
@@ -1233,7 +1228,7 @@ export async function resolveAdminRefundRequest(params: {
 }
 
 export interface PlaceServiceOrderPayload {
-  serviceType: 'ride' | 'parcel' | 'mart';
+  serviceType: 'ride' | 'parcel';
   vehicleType: 'motorcycle' | 'car';
   pickupLat: number;
   pickupLng: number;

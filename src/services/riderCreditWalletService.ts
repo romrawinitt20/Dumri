@@ -169,8 +169,8 @@ export class RiderCreditWalletService {
    * - Food / Express CASH orders -> subtotal + customer platform_fee (default 2฿)
    *   (Rider picks up food cashless at store; platform settles merchant T+1 after GP 5%+2฿;
    *    rider collects full cash from customer and keeps 100% delivery fee!)
-   * - Ride / Mart CASH orders -> customer platform_fee only (default 2฿)
-   *   (Preserves Rule #25 Ride unlimited cash & Rule #29 Mart direct-to-shop QR payment)
+   * - Ride CASH orders -> customer platform_fee only (default 2฿)
+   *   (Preserves Rule #25 Ride unlimited cash)
    */
   static calculateRequiredCashCredit(params: {
     paymentMethod?: string | null;
@@ -183,7 +183,7 @@ export class RiderCreditWalletService {
 
     const svc = String(params.serviceType || 'food').toLowerCase();
     const fee = Math.max(0, Math.round(Number(params.platformFee ?? 2) * 100) / 100);
-    if (svc === 'ride' || svc === 'mart') {
+    if (svc === 'ride') {
       return fee;
     }
     const sub = Math.max(0, Math.round(Number(params.subtotal ?? 0) * 100) / 100);

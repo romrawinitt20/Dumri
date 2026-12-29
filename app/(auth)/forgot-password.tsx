@@ -40,9 +40,19 @@ const FORGOT_STANDARD_ICONS = {
 export default function ForgotPasswordScreen() {
   const router = useRouter();
   const { tr } = useLanguage();
-  const { resetPassword, requestPhoneOtp, verifyPhoneOtp, signOut } = useAuth();
+  const { resetPassword, requestPhoneOtp, verifyPhoneOtp, signOut, canShowPhoneOtp } = useAuth();
 
-  const [resetMethod, setResetMethod] = useState<'phone' | 'email'>('phone');
+  const [resetMethod, setResetMethod] = useState<'phone' | 'email'>(canShowPhoneOtp ? 'phone' : 'email');
+
+  useEffect(() => {
+    if (!canShowPhoneOtp && resetMethod === 'phone') {
+      setResetMethod('email');
+      setIdentifier('');
+      setOtpInput('');
+      setOtpSent(false);
+      setOtpCooldown(0);
+    }
+  }, [canShowPhoneOtp, resetMethod]);
   const [identifier, setIdentifier] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -378,6 +388,7 @@ export default function ForgotPasswordScreen() {
 
             {/* Grab-style Selectable Recovery Method Cards */}
             <View style={styles.methodsRow}>
+              {canShowPhoneOtp && (
               <TouchableOpacity
                 style={[
                   styles.methodCard,
@@ -410,6 +421,7 @@ export default function ForgotPasswordScreen() {
                   {resetMethod === 'phone' && <View style={styles.radioDot} />}
                 </View>
               </TouchableOpacity>
+              )}
 
               <TouchableOpacity
                 style={[

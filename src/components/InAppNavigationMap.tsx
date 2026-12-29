@@ -77,7 +77,7 @@ export interface InAppNavigationMapProps {
   isNavigating?: boolean;
   onToggleNavigation?: (navigating: boolean) => void;
   orderStatus?: string;
-  /** Service category so Thai voice announcements match Food / Ride / Parcel / Mart */
+  /** Service category so Thai voice announcements match Food / Ride / Parcel */
   serviceType?: NavServiceType;
   /** Vehicle mode so Google Maps launches Motorcycle (mode=l) vs Car (mode=d) accurately */
   vehicleType?: NavVehicleType;
@@ -305,23 +305,13 @@ export function InAppNavigationMap({
         dropoffHint: 'กรุณาติดต่อผู้รับและถ่ายรูปยืนยันการส่งมอบพัสดุ',
       };
     }
-    if (serviceType === 'mart') {
-      return {
-        pickupTitle: 'ร้านฝากซื้อ',
-        dropoffTitle: 'จุดส่งลูกค้า',
-        pickupDoneLabel: 'ซื้อของครบแล้ว',
-        pickupWaitAlert: 'กรุณาซื้อของและยืนยันที่ร้านก่อน จึงจะเปิดการนำทางไปส่งลูกค้าได้',
-        pickupHint: 'กรุณาถ่ายรูปสินค้าคู่ป้ายพร้อมเพย์หน้าร้านส่งให้ลูกค้าในแชท',
-        dropoffHint: 'กรุณาโทรติดต่อลูกค้าเพื่อส่งมอบสินค้าฝากซื้อ',
-      };
-    }
     return {
-      pickupTitle: 'ร้านอาหาร',
+      pickupTitle: 'ร้านค้า',
       dropoffTitle: 'ลูกค้า',
-      pickupDoneLabel: 'รับอาหารแล้ว',
-      pickupWaitAlert: 'กรุณารับอาหารจากร้านค้าและถ่ายรูปยืนยันก่อน จึงจะเปิดการนำทางไปส่งลูกค้าได้',
-      pickupHint: 'กรุณาแจ้งหมายเลขคำสั่งซื้อและตรวจรับอาหารครบถ้วน',
-      dropoffHint: 'กรุณาโทรติดต่อลูกค้าเพื่อส่งมอบอาหาร',
+      pickupDoneLabel: 'รับสินค้าแล้ว',
+      pickupWaitAlert: 'กรุณารับสินค้าจากร้านค้าและถ่ายรูปยืนยันก่อน จึงจะเปิดการนำทางไปส่งลูกค้าได้',
+      pickupHint: 'กรุณาแจ้งหมายเลขคำสั่งซื้อและตรวจรับสินค้าครบถ้วน',
+      dropoffHint: 'กรุณาโทรติดต่อลูกค้าเพื่อส่งมอบสินค้า',
     };
   }, [serviceType]);
 
@@ -947,8 +937,6 @@ export function InAppNavigationMap({
         ? '🙋'
         : serviceType === 'parcel'
         ? '📦'
-        : serviceType === 'mart'
-        ? '🛒'
         : '🏪'
       : '📍';
     const targetColor = isShop ? '#F59E0B' : '#EF4444';
@@ -2601,7 +2589,7 @@ export function InAppNavigationMap({
           activeOpacity={0.85}
         >
           <Text style={{ fontSize: 18, marginRight: 8 }}>
-            {serviceType === 'ride' ? '🙋' : serviceType === 'parcel' ? '📦' : serviceType === 'mart' ? '🛒' : '🏪'}
+            {serviceType === 'ride' ? '🙋' : serviceType === 'parcel' ? '📦' : '🏪'}
           </Text>
           <View style={{ flexShrink: 1 }}>
             <Text style={[styles.tabBtnLabel, effectiveTarget === 'shop' && styles.tabBtnLabelActive]}>
@@ -2888,8 +2876,6 @@ export function InAppNavigationMap({
                   ? '🙋'
                   : serviceType === 'parcel'
                   ? '📦'
-                  : serviceType === 'mart'
-                  ? '🛒'
                   : '🏪'
                 : '📍'}
             </Text>

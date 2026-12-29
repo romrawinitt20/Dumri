@@ -210,7 +210,6 @@ export class SystemExpenseService {
 
         const isPickup = o.delivery_mode === 'pickup';
         const isRide = o.order_type === 'ride';
-        const isMart = o.order_type === 'mart';
         const dist = Number.isFinite(Number(o.distance_km)) ? Number(o.distance_km) : 1.5;
 
         const riderPayout = isPickup
@@ -224,11 +223,11 @@ export class SystemExpenseService {
                 dist,
                 o.vehicle_type === 'car' ? 'car' : 'bike',
                 0,
-                (o.order_type || 'food') as 'food' | 'ride' | 'mart' | 'parcel'
+                (o.order_type || 'food') as 'food' | 'ride' | 'parcel'
               );
 
         const merchantFee =
-          isRide || isMart
+          isRide
             ? 0
             : o.merchant_platform_fee !== null &&
                 o.merchant_platform_fee !== undefined &&
@@ -243,9 +242,9 @@ export class SystemExpenseService {
             ? Number(o.platform_fee)
             : 0;
 
-        const gpAmount = isRide || isMart ? 0 : Number(o.gp_amount) || 0;
+        const gpAmount = isRide ? 0 : Number(o.gp_amount) || 0;
         const merchantPayout =
-          isRide || isMart
+          isRide
             ? 0
             : o.merchant_payout !== null &&
                 o.merchant_payout !== undefined &&
@@ -280,7 +279,7 @@ export class SystemExpenseService {
           });
         }
 
-        if (!isRide && !isMart && merchantPayout > 0) {
+        if (!isRide && merchantPayout > 0) {
           expenseItems.push({
             id: `exp-merch-${o.id}`,
             source: 'auto_order',

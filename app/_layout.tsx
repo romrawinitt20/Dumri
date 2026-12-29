@@ -116,7 +116,6 @@ export default function RootLayout() {
             <Stack.Screen name="chat" options={{ headerShown: false }} />
             <Stack.Screen name="promotions" options={{ headerShown: false }} />
             <Stack.Screen name="ride" options={{ headerShown: false }} />
-            <Stack.Screen name="mart" options={{ headerShown: false }} />
             <Stack.Screen name="laundry" options={{ headerShown: false }} />
             <Stack.Screen name="laundry-order" options={{ headerShown: false }} />
             <Stack.Screen name="community" options={{ headerShown: false }} />

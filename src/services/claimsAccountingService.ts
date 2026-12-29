@@ -7,7 +7,6 @@ export type ClaimType =
   | 'rider_fault_comp'
   | 'merchant_fault_comp'
   | 'platform_goodwill'
-  | 'mart_fraud_comp'
   | 'other_claim';
 
 export type FaultParty = 'customer' | 'merchant' | 'rider' | 'platform' | 'shared';
@@ -17,7 +16,6 @@ export const CLAIM_TYPE_OPTIONS: Array<{ value: ClaimType; label: string; sublab
   { value: 'wrong_or_damaged_food', label: 'อาหารผิด / หกเสียหายระหว่างส่ง', sublabel: 'ชดเชยลูกค้า/ร้าน/ไรเดอร์' },
   { value: 'merchant_fault_comp', label: 'ความผิดพลาดฝั่งร้านค้า', sublabel: 'ร้านทำผิดเมนูหรือของไม่ครบ' },
   { value: 'rider_fault_comp', label: 'ความผิดพลาดฝั่งไรเดอร์', sublabel: 'ส่งผิดบ้าน/ขับรถทำอาหารเสียหาย' },
-  { value: 'mart_fraud_comp', label: 'ทุจริตฝากซื้อของ Mart (กฎข้อ 29)', sublabel: 'แพลตฟอร์มเยียวยาลูกค้าตามเงื่อนไข' },
   { value: 'platform_goodwill', label: 'เยียวยาพิเศษโดยแพลตฟอร์ม', sublabel: 'ดูแลความพึงพอใจกรณีเหตุสุดวิสัย' },
   { value: 'other_claim', label: 'เคลม/ชดเชยกรณีอื่นๆ', sublabel: 'ระบุรายละเอียดในช่องเหตุผล' },
 ];

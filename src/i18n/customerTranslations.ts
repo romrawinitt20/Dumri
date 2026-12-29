@@ -54,7 +54,6 @@ export const CUSTOMER_TRANSLATIONS = {
     'home.delivery': 'เดลิเวอรี',
     'home.pickup': 'รับเองที่ร้าน',
     'home.food': 'สั่งอาหาร',
-    'home.mart': 'ฝากซื้อของมาร์ท',
     'home.express': 'ส่งพัสดุ Express',
     'home.laundry': 'ซัก-อบผ้า',
     'home.community': 'บริการชุมชน',
@@ -116,7 +115,6 @@ export const CUSTOMER_TRANSLATIONS = {
     'profile.delete_account': '🗑️ ลบบัญชีผู้ใช้ถาวร',
 
     'support.title': 'ข้อความ & ติดต่อ',
-    'mart.title': 'มาร์ท • ฝากซื้อของสด',
     'express.title': 'ส่งพัสดุ Express',
     'laundry.title': 'บริการซัก-อบผ้า DUMRI',
   },
@@ -170,7 +168,6 @@ export const CUSTOMER_TRANSLATIONS = {
     'home.delivery': 'Delivery',
     'home.pickup': 'Self Pick-up',
     'home.food': 'Food',
-    'home.mart': 'Fresh Mart',
     'home.express': 'Express Parcel',
     'home.laundry': 'Wash & Dry',
     'home.community': 'Community',
@@ -232,7 +229,6 @@ export const CUSTOMER_TRANSLATIONS = {
     'profile.delete_account': '🗑️ Delete Account Permanently',
 
     'support.title': 'Messages & Support',
-    'mart.title': 'Mart • Fresh Shopping',
     'express.title': 'Express Parcel',
     'laundry.title': 'DUMRI Wash & Dry',
   },

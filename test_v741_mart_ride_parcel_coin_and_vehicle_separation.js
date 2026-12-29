@@ -44,16 +44,16 @@ console.log('PASS [1/6]: v7.41 SQL covers zero merchant fee, flags, rates, vehic
 const activeJob = read('app/(rider)/active-job.tsx');
 assert.ok(activeJob.includes("service_type === 'ride'") && activeJob.includes("service_type === 'parcel'"),
   'active-job.tsx must classify ride/parcel via service_type');
-assert.ok(activeJob.includes("service_type === 'mart'") && activeJob.includes('shopping_items'),
-  'active-job.tsx must detect Mart via service_type and render shopping_items');
+assert.ok(!activeJob.includes("service_type === 'mart'") && activeJob.includes('shopping_items'),
+  'active-job.tsx must retire Mart while preserving shopping_items fallback');
 assert.ok(activeJob.includes('hasMerchantParty'), 'active-job.tsx must hide shop chat/call when merchant_id is null');
-console.log('PASS [2/6]: Rider active-job service classification, Mart items & no-merchant controls');
+console.log('PASS [2/6]: Rider active-job service classification, Mart retired & no-merchant controls');
 
-// 3. Chat Rule #29 warning + camera-only Mart photo
+// 3. Chat live-camera-only rider drop-off evidence (Mart retired in v7.80)
 const chat = read('app/chat.tsx');
-assert.ok(chat.includes("service_type === 'mart'"), 'chat.tsx must detect Mart via service_type');
-assert.ok(chat.includes('cameraOnly') || chat.includes('launchCameraAsync'), 'chat.tsx must force live camera for rider Mart photos');
-console.log('PASS [3/6]: Chat Rule #29 warning + live-camera-only Mart evidence');
+assert.ok(!chat.includes("service_type === 'mart'"), 'chat.tsx must retire Mart detection');
+assert.ok(chat.includes('cameraOnly') || chat.includes('launchCameraAsync'), 'chat.tsx must force live camera for rider drop-off evidence');
+console.log('PASS [3/6]: Chat live-camera-only rider drop-off evidence (Mart retired)');
 
 // 4. Customer ride/mart screens
 const ride = read('app/ride.tsx');
@@ -81,7 +81,7 @@ console.log('PASS [5/6]: Coin redemption toggle, history & ledger-backed balance
 
 // 6. Rider home job filter
 const riderIdx = read('app/(rider)/index.tsx');
-assert.ok(riderIdx.includes("'parcel'") && riderIdx.includes("'mart'"), 'rider index isJobForMe must handle parcel/mart');
-console.log('PASS [6/6]: Rider home vehicle-aware job filter covers parcel & mart');
+assert.ok(riderIdx.includes("'parcel'") && !riderIdx.includes("'mart'"), 'rider index isJobForMe must handle parcel and retire mart');
+console.log('PASS [6/6]: Rider home vehicle-aware job filter covers parcel (mart retired)');
 
 console.log('\nALL v7.41 ROUND 2 CHECKS PASSED (6/6)!');

@@ -95,9 +95,9 @@ export interface PlatformFinancialSettings {
 }
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformFinancialSettings = {
-  gp_percent: 5,
+  gp_percent: 3,
   gp_tier_1_max_orders: 500,
-  gp_tier_1_percent: 5,
+  gp_tier_1_percent: 3,
   gp_tier_2_max_orders: 1000,
   gp_tier_2_percent: 7,
   gp_tier_3_percent: 10,

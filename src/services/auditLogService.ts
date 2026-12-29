@@ -21,7 +21,6 @@ export type AuditLogCategory =
   | 'ORDER'       // สั่งอาหาร, ยกเลิกออเดอร์, ร้านรับออเดอร์, ส่งสำเร็จ
   | 'RIDE'        // เรียกรถ, ไรเดอร์รับงาน, ส่งถึงปลายทาง
   | 'PARCEL'      // ส่งพัสดุด่วน, ถ่ายรูปส่งมอบ
-  | 'MART'        // สั่งของตลาดสด
   | 'PAYMENT'     // สลิปโอนเงิน, PromptPay QR, เบิกถอนเงิน On-Demand
   | 'LOCATION'    // พิกัด GPS ขณะให้บริการ (บันทึกเพื่อความปลอดภัยของผู้โดยสาร)
   | 'ADMIN'       // อนุมัติร้านค้า/ไรเดอร์, แก้ไขค่าธรรมเนียม, จัดการข้อร้องเรียน
@@ -142,7 +141,6 @@ export class AuditLogService {
         if (txt.includes('PAYMENT') || txt.includes('WITHDRAW') || txt.includes('SLIP')) return 'PAYMENT';
         if (txt.includes('RIDE')) return 'RIDE';
         if (txt.includes('PARCEL')) return 'PARCEL';
-        if (txt.includes('MART')) return 'MART';
         if (txt.includes('LOCATION') || txt.includes('GPS')) return 'LOCATION';
         if (txt.includes('SECURITY') || txt.includes('EXPIRED') || txt.includes('BAN')) return 'SECURITY';
         if (txt.includes('ORDER')) return 'ORDER';

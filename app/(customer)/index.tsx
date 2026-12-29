@@ -67,7 +67,7 @@ interface RestaurantCardItem {
   name: string;
   thaiName?: string;
   category: string;
-  cuisineTag: 'All' | 'Thai' | 'Japanese' | 'Pizza' | 'Dessert';
+  cuisineTag: StoreCategoryFilterId;
   description: string;
   addressText?: string;
   rating: string;
@@ -90,16 +90,11 @@ interface RestaurantCardItem {
 
 const SHOWCASE_RESTAURANTS: RestaurantCardItem[] = [];
 
-const CUISINE_CATEGORIES: Array<{
-  id: 'Thai' | 'Japanese' | 'Pizza' | 'Dessert' | 'All';
-  label: string;
-}> = [
-  { id: 'Thai', label: 'อาหารไทย' },
-  { id: 'Japanese', label: 'ญี่ปุ่น' },
-  { id: 'Pizza', label: 'พิซซ่า' },
-  { id: 'Dessert', label: 'ของหวาน' },
-  { id: 'All', label: 'ทั้งหมด' },
-];
+import {
+  CUSTOMER_SHOP_CATEGORY_FILTERS,
+  inferStoreCategoryGroup,
+  type StoreCategoryFilterId,
+} from '../../src/constants/storeCategories';
 
 export interface CustomerNotificationItem {
   id: string;
@@ -126,18 +121,6 @@ function formatCustomerNotifTime(iso?: string, lang: 'th' | 'en' = 'th'): string
   });
 }
 
-function inferCuisineTag(
-  category?: string,
-  description?: string,
-  name?: string
-): 'All' | 'Thai' | 'Japanese' | 'Pizza' | 'Dessert' {
-  const combined = `${category || ''} ${description || ''} ${name || ''}`.toLowerCase();
-  if (/ญี่ปุ่น|ซูชิ|ราเมน|แซลมอน|japan/i.test(combined)) return 'Japanese';
-  if (/พิซซ่า|pizza|เบอร์เกอร์|สปาเก็ตตี้|สเต็ก/i.test(combined)) return 'Pizza';
-  if (/หวาน|ของหวาน|ชานม|ชาไข่มุก|กาแฟ|เบเกอรี่|เค้ก|ไอศกรีม|dessert|drink|cafe/i.test(combined)) return 'Dessert';
-  return 'Thai';
-}
-
 export default function CustomerHomeScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
@@ -145,11 +128,6 @@ export default function CustomerHomeScreen() {
   const { itemCount, subtotal, deliveryMode, setDeliveryMode, orderScheduleMode, setOrderSchedule } = useCart();
   const { locationName, coords, refreshLocation, setManualLocation } = useUserLocation();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
-    addressText: locationName,
-    lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
-    lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
-  });
-  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED', {
     addressText: locationName,
     lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
@@ -163,7 +141,7 @@ export default function CustomerHomeScreen() {
   const [showHomeMapPin, setShowHomeMapPin] = useState(true);
 
   const [viewMode, setViewMode] = useState<'home' | 'food'>('home');
-  const [selectedCuisine, setSelectedCuisine] = useState<'All' | 'Thai' | 'Japanese' | 'Pizza' | 'Dessert'>('All');
+  const [selectedCuisine, setSelectedCuisine] = useState<StoreCategoryFilterId>('All');
   const [activeFilterChip, setActiveFilterChip] = useState<'all' | 'open' | 'fast' | 'near' | 'rating' | 'favorites'>('all');
   const [favoriteShopIds, setFavoriteShopIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
@@ -310,7 +288,7 @@ export default function CustomerHomeScreen() {
     };
   }, [profile?.id, loadRealCustomerNotifications]);
 
-  const visibleNotifications = notifications.filter((n) => martEnabled || n.id !== 'notif_mart');
+  const visibleNotifications = notifications.filter((n) => n.id !== 'notif_mart');
   const unreadNotifsCount = visibleNotifications.filter((n) => !n.is_read).length;
 
   const markAllAsRead = async () => {
@@ -437,7 +415,7 @@ export default function CustomerHomeScreen() {
             name: String(m.shop_name),
             thaiName: String(m.shop_name),
             category: String(m.category || 'อาหารไทย • ร้านพาร์ทเนอร์'),
-            cuisineTag: inferCuisineTag(m.category, m.description, m.shop_name),
+            cuisineTag: inferStoreCategoryGroup(m.category, m.description, m.shop_name),
             description: String(m.description || 'ร้านอาหารพาร์ทเนอร์ Dumri Delivery'),
             addressText: String(m.address_text || ''),
             rating: reviewCount > 0 && ratingAvg > 0 ? ratingAvg.toFixed(1) : 'ใหม่',
@@ -526,11 +504,7 @@ export default function CustomerHomeScreen() {
 
   const filteredRestaurants = computedRestaurants.filter((shop) => {
     const matchesCuisine =
-      selectedCuisine === 'All' ||
-      shop.cuisineTag === selectedCuisine ||
-      (selectedCuisine === 'Dessert' && /หวาน|น้ำ|ชา|กาแฟ|เค้ก/i.test(`${shop.category} ${shop.description}`)) ||
-      (selectedCuisine === 'Pizza' && /พิซซ่า|เบอร์เกอร์|สเต็ก/i.test(`${shop.category} ${shop.description}`)) ||
-      (selectedCuisine === 'Japanese' && /ญี่ปุ่น|ซูชิ|ราเมน/i.test(`${shop.category} ${shop.description}`));
+      selectedCuisine === 'All' || shop.cuisineTag === selectedCuisine;
 
     const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
@@ -622,7 +596,7 @@ export default function CustomerHomeScreen() {
             </View>
             <TextInput
               style={styles.searchInput}
-              placeholder={tr('ค้นหาร้านอาหาร หรือเมนูอร่อย...', 'Search restaurants or delicious food...')}
+              placeholder={tr('ค้นหาร้านอาหาร ของสด ของชำ หรือวัสดุอุปกรณ์...', 'Search food, fresh produce, groceries or hardware...')}
               placeholderTextColor="#9CA3AF"
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -657,28 +631,17 @@ export default function CustomerHomeScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Compact Cuisine Category Dropdown (Rule #53: >= 5 options) */}
+          {/* Compact Store & Food Category Dropdown (Rule #53: >= 5 options) */}
           <View style={{ marginBottom: 12 }}>
             <CompactSelectDropdown
-              label={tr('หมวดหมู่อาหาร', 'Cuisine Category')}
-              title={tr('เลือกหมวดหมู่อาหาร', 'Select Cuisine Category')}
+              label={tr('หมวดหมู่ร้านค้า & อาหาร', 'Store & Food Category')}
+              title={tr('เลือกหมวดหมู่ร้านค้า', 'Select Store Category')}
               value={selectedCuisine}
-              options={CUISINE_CATEGORIES.map((cat) => ({
+              options={CUSTOMER_SHOP_CATEGORY_FILTERS.map((cat) => ({
                 value: cat.id,
-                label:
-                  cat.id === 'Thai'
-                    ? tr('🍛 อาหารไทย', '🍛 Thai')
-                    : cat.id === 'Japanese'
-                      ? tr('🍣 ญี่ปุ่น', '🍣 Japanese')
-                      : cat.id === 'Pizza'
-                        ? tr('🍕 พิซซ่า', '🍕 Pizza')
-                        : cat.id === 'Dessert'
-                          ? tr('🧋 ของหวาน', '🧋 Dessert')
-                          : tr('🍽️ ทั้งหมด', '🍽️ All Cuisines'),
+                label: language === 'en' ? cat.labelEn : cat.labelTh,
               }))}
-              onSelect={(val) =>
-                setSelectedCuisine(val as 'All' | 'Thai' | 'Japanese' | 'Pizza' | 'Dessert')
-              }
+              onSelect={(val) => setSelectedCuisine(val as StoreCategoryFilterId)}
             />
           </View>
 
@@ -1136,7 +1099,7 @@ export default function CustomerHomeScreen() {
           </View>
           <TextInput
             style={styles.searchInput}
-            placeholder={tr('ค้นหาร้านอาหาร หรือเมนูอร่อย...', 'Search restaurants, dishes, or services...')}
+            placeholder={tr('ค้นหาร้านอาหาร ของสด ของชำ หรือวัสดุอุปกรณ์...', 'Search food, fresh produce, groceries or hardware...')}
             placeholderTextColor="#9CA3AF"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -1257,19 +1220,6 @@ export default function CustomerHomeScreen() {
                 <ServiceTileSvgIcon type="ride" size={30} />
               </View>
               <Text style={styles.serviceLabel} numberOfLines={1}>{tr('เรียกรถ', 'Transport')}</Text>
-            </TouchableOpacity>
-          )}
-
-          {martEnabled && (
-            <TouchableOpacity
-              style={styles.serviceItem}
-              onPress={() => router.push('/mart')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.serviceIconTile}>
-                <ServiceTileSvgIcon type="mart" size={28} />
-              </View>
-              <Text style={styles.serviceLabel} numberOfLines={1}>{tr('มาร์ท', 'Mart')}</Text>
             </TouchableOpacity>
           )}
 
@@ -1707,31 +1657,19 @@ export default function CustomerHomeScreen() {
                       ? tr('🎉 ยินดีต้อนรับสู่ Dumri Delivery!', '🎉 Welcome to Dumri Delivery!')
                       : item.id === 'notif_coin'
                         ? tr('🪙 เหรียญดำริ (Dumri Coin)', '🪙 DUMRI Coin Rewards')
-                        : item.id === 'notif_mart'
-                          ? tr('🧺 บริการมาร์ท • ฝากซื้อของสดพร้อมให้บริการ', '🧺 Fresh Mart Shopping is Live')
-                          : item.title;
+                        : item.title;
                   const localizedMsg =
                     item.id === 'notif_welcome'
-                      ? martEnabled
-                        ? tr(
-                            'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
-                            'Order food at true dine-in prices. Food delivery starts at ฿15 nearby.'
-                          )
-                        : tr(
-                            'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
-                            'Order food at true dine-in prices. Food delivery starts at ฿15 nearby.'
-                          )
+                      ? tr(
+                          'สั่งอาหาร ของสด ของชำ หรือวัสดุอุปกรณ์ราคาเท่าหน้าร้านจริง ค่าส่งเริ่ม 15฿ (ส่งพัสดุเริ่ม 15฿) ใกล้บ้านคุณ',
+                          'Order food, fresh produce, groceries or hardware at store prices. Delivery starts at ฿15 nearby.'
+                        )
                       : item.id === 'notif_coin'
                         ? tr(
                             'สะสมครบ 10 ออเดอร์ที่มียอดซื้อ 200฿ ขึ้นไป รับทันที 1 เหรียญดำริ แลกรับสิทธิพิเศษมากมาย',
                             'Complete 10 orders over ฿200 to earn 1 DUMRI Coin for member perks.'
                           )
-                        : item.id === 'notif_mart'
-                          ? tr(
-                              'พิมพ์ค้นหาร้านค้าหรือปักหมุดจุดซื้อเองได้อิสระ ไรเดอร์ถ่ายรูปสินค้าจริงและป้าย QR ส่งตรงถึงมือคุณ',
-                              'Search any store or drop a map pin. Riders verify items and store QR codes directly.'
-                            )
-                          : item.message;
+                        : item.message;
                   const localizedTime =
                     item.time === 'วันนี้'
                       ? tr('วันนี้', 'Today')

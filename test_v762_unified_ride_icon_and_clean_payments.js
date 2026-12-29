@@ -106,12 +106,11 @@ assert.ok(!read('app/cart.tsx').includes('ไม่เกี่ยวกับ�
 assert.ok(!read('app/order.tsx').includes('ไม่ต้องโอนเงินซ้ำ ระบบได้รับสลิปของคุณแล้ว เมื่อแอดมินยืนยันยอด'));
 assert.ok(read('app/order.tsx').includes('bankId="PROMPTPAY"'));
 assert.ok(!read('app/ride.tsx').includes('กรุณาสแกนชำระเงินและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติ'));
-assert.ok(!read('app/mart.tsx').includes('สแกนโอนและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันออเดอร์'));
 assert.ok(!read('app/laundry.tsx').includes('กดสั่งแล้วงานเข้าคนซักทันที พร้อมเปิด QR พร้อมเพย์ให้สแกนจ่ายผ่านระบบได้เลย'));
 assert.ok(read('app/laundry-order.tsx').includes('${order.order_no}-DIFF') && read('app/laundry-order.tsx').includes('extraDiffAmount'));
 assert.ok(!read('app/(customer)/profile.tsx').includes('โอนตรงตามยอดบิล ตรวจสลิปอัตโนมัติใน 1–3 วินาที'));
 assert.ok(!read('app/(rider)/wallet.tsx').includes('ห้ามใช้สลิปเดิมซ้ำ'));
-console.log('PASS [5/6]: Concise payment copy verified across cart, order, ride, mart, laundry, profile & rider wallet');
+console.log('PASS [5/6]: Concise payment copy verified across cart, order, ride, laundry, profile & rider wallet');
 
 // [6/6] OTA native dependency lock
 const pkg = JSON.parse(read('package.json'));

@@ -910,7 +910,7 @@ export default function AdminDashboardScreen() {
               mergedOrdersMap.set(Number(dbo.id), {
                 ...dbo,
                 order_type: dbo.service_type || dbo.order_type || 'food',
-                shop_name: dbo.shop_name || (dbo.merchant_id ? `ร้านค้า #${dbo.merchant_id}` : 'บริการเรียกรถ/ฝากซื้อ'),
+                shop_name: dbo.shop_name || (dbo.merchant_id ? `ร้านค้า #${dbo.merchant_id}` : 'บริการเรียกรถ / ส่งพัสดุ'),
                 shop_address: dbo.pickup_address || '',
                 delivery_address: dbo.drop_address || '',
                 placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),

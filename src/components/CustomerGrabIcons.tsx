@@ -259,14 +259,14 @@ export function DumriLogoWordmark({
 }
 
 /**
- * Service Tile Icons (Food, Bike, Car, Mart, Express)
+ * Service Tile Icons (Food, Bike, Car, Express, Laundry, Community)
  * Unified DUMRI Clean Duotone vector illustrations across Web, Android, and iOS via react-native-svg
  */
 export function ServiceTileSvgIcon({
   type,
   size = 32,
 }: {
-  type: 'food' | 'ride' | 'bike' | 'car' | 'mart' | 'express' | 'laundry' | 'community';
+  type: 'food' | 'ride' | 'bike' | 'car' | 'express' | 'laundry' | 'community';
   size?: number;
 }) {
   if (type === 'ride') {
@@ -415,25 +415,6 @@ export function ServiceTileSvgIcon({
         <Circle cx="10.5" cy="20.5" r="1.5" fill="#FACC15" stroke="#111827" strokeWidth={0.8} />
         <Circle cx="25.5" cy="20.5" r="1.5" fill="#FACC15" stroke="#111827" strokeWidth={0.8} />
         <Line x1="14.5" y1="21" x2="21.5" y2="21" stroke="#111827" strokeWidth={2} strokeLinecap="round" />
-      </Svg>
-    );
-  }
-
-  if (type === 'mart') {
-    return (
-      <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">
-        <Path d="M13 15L16.5 8M23 15L19.5 8" stroke="#111827" strokeWidth={2.2} strokeLinecap="round" />
-        <Rect x="6" y="14.5" width="24" height="3.5" rx="1.5" fill="#FDE047" stroke="#111827" strokeWidth={2} />
-        <Path
-          d="M8.5 18h19l-2 9.5a2 2 0 0 1-2 1.5h-11a2 2 0 0 1-2-1.5L8.5 18Z"
-          fill="#FACC15"
-          stroke="#111827"
-          strokeWidth={2.1}
-          strokeLinejoin="round"
-        />
-        <Line x1="14" y1="21" x2="14.5" y2="26" stroke="#111827" strokeWidth={2} strokeLinecap="round" />
-        <Line x1="18" y1="21" x2="18" y2="26" stroke="#111827" strokeWidth={2} strokeLinecap="round" />
-        <Line x1="22" y1="21" x2="21.5" y2="26" stroke="#111827" strokeWidth={2} strokeLinecap="round" />
       </Svg>
     );
   }

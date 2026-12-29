@@ -178,7 +178,6 @@ export default function CustomerSupportScreen() {
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
-  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED');
   const params = useLocalSearchParams<{ orderId?: string; orderNo?: string; tab?: string }>();
 
   // Active top navigation tab: 'rider_chat' | 'admin_chat' | 'create_ticket'
@@ -844,38 +843,18 @@ export default function CustomerSupportScreen() {
                   {tr('ไม่มีออเดอร์ที่อยู่ระหว่างจัดส่งในขณะนี้', 'No active deliveries right now')}
                 </Text>
                 <Text style={styles.emptySub}>
-                  {rideEnabled && martEnabled
+                  {rideEnabled
                     ? tr(
-                        'เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
-                        'Once you place an order or ride and a rider accepts, live chat will appear right here.'
+                        'เมื่อคุณสั่งอาหาร สินค้าร้านค้า เรียกรถ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                        'Once you place an order, ride, or express parcel and a rider accepts, live chat will appear right here.'
                       )
-                    : rideEnabled
-                      ? tr(
-                          'เมื่อคุณสั่งอาหาร เรียกรถ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
-                          'Once you place an order, ride, or express parcel and a rider accepts, live chat will appear right here.'
-                        )
-                      : martEnabled
-                        ? tr(
-                            'เมื่อคุณสั่งอาหาร ฝากซื้อของ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
-                            'Once you order food, mart items, or express parcel and a rider accepts, live chat appears here.'
-                          )
-                        : tr(
-                            'เมื่อคุณสั่งอาหาร หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
-                            'Once you order food or express parcel and a rider accepts, live chat appears here.'
-                          )}
+                    : tr(
+                        'เมื่อคุณสั่งอาหาร สินค้าร้านค้า หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                        'Once you order food, store items, or express parcel and a rider accepts, live chat appears here.'
+                      )}
                 </Text>
 
                 <View style={styles.emptyQuickBtns}>
-                  {martEnabled && (
-                    <TouchableOpacity
-                      style={styles.emptyActionBtn}
-                      onPress={() => router.push('/mart')}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={styles.emptyActionBtnText}>{tr('🛍️ ฝากซื้อของที่มาร์ท', '🛍️ Shop Fresh Mart')}</Text>
-                    </TouchableOpacity>
-                  )}
-
                   <TouchableOpacity
                     style={[styles.emptyActionBtn, { backgroundColor: '#111827' }]}
                     onPress={() => router.push('/(customer)')}
@@ -916,7 +895,6 @@ export default function CustomerSupportScreen() {
                   : tr('กำลังจัดสรรไรเดอร์...', 'Assigning rider...');
                 const riderPhone = (order as any).rider_phone || '';
                 const riderPlate = hasAssignedRider ? (order as any).rider_plate || '-' : '';
-                const isMart = meta.serviceType === 'mart';
 
                 return (
                   <View key={order.id} style={styles.riderOrderCard}>
@@ -1044,9 +1022,7 @@ export default function CustomerSupportScreen() {
                                     'รอไรเดอร์รับงาน — ระหว่างนี้แชทหรือโทรหาร้านค้าได้ทันที',
                                     'Waiting for a rider — you can chat or call the store now'
                                   )
-                                : isMart
-                                  ? tr('พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท', 'Ready to send item photos & store QR code in chat')
-                                  : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
+                                : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
                             </Text>
                           </View>
 
@@ -1515,34 +1491,6 @@ export default function CustomerSupportScreen() {
                 </View>
               </>
             )}
-
-            {/* Rule #29 Mart PromptPay Warning Banner */}
-            {selectedRiderOrder &&
-              getOrderDisplayMeta(selectedRiderOrder, language).serviceType === 'mart' && (
-                <View
-                  style={{
-                    backgroundColor: '#FEF2F2',
-                    borderBottomWidth: 1,
-                    borderBottomColor: '#FECACA',
-                    paddingHorizontal: 14,
-                    paddingVertical: 9,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: '#991B1B',
-                      fontSize: 12,
-                      lineHeight: 17,
-                      ...makeFontStyle('700'),
-                    }}
-                  >
-                    {tr(
-                      '⚠️ ฝากซื้อของ Mart: ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด (ตรวจสอบรูปสินค้าจริงคู่กับป้าย QR หน้าร้านก่อนโอน)',
-                      '⚠️ Mart Errand: PromptPay account name MUST match the store/merchant name. NEVER transfer to the rider personal account.'
-                    )}
-                  </Text>
-                </View>
-              )}
 
             {/* Message Bubble List */}
             {(() => {

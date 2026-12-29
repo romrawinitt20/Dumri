@@ -300,57 +300,6 @@ export function formatPlaceDistance(distanceKm: number): string {
 }
 
 /**
- * Picks the most accurate search origin pin on Mart screen:
- * 1) Active pinned shop location -> 2) Customer home delivery pin -> 3) Real GPS coords -> 4) Launch hub default.
- */
-export function resolveMartSearchAnchor(input: {
-  selectedMarket?: { lat: number; lng: number; name?: string } | null;
-  deliveryPin?: { lat: number; lng: number; addressText?: string } | null;
-  userCoords?: { lat: number; lng: number } | null;
-  defaultCoords: { lat: number; lng: number; addressText?: string };
-}): { lat: number; lng: number; source: 'shop_pin' | 'delivery_pin' | 'gps' | 'default'; anchorLabel: string } {
-  const { selectedMarket, deliveryPin, userCoords, defaultCoords } = input;
-
-  if (
-    selectedMarket &&
-    Number.isFinite(selectedMarket.lat) &&
-    Number.isFinite(selectedMarket.lng)
-  ) {
-    return {
-      lat: selectedMarket.lat,
-      lng: selectedMarket.lng,
-      source: 'shop_pin',
-      anchorLabel: 'หมุดร้านที่ปัก',
-    };
-  }
-
-  if (deliveryPin && Number.isFinite(deliveryPin.lat) && Number.isFinite(deliveryPin.lng)) {
-    return {
-      lat: deliveryPin.lat,
-      lng: deliveryPin.lng,
-      source: 'delivery_pin',
-      anchorLabel: 'หมุดส่งของ',
-    };
-  }
-
-  if (userCoords && Number.isFinite(userCoords.lat) && Number.isFinite(userCoords.lng)) {
-    return {
-      lat: userCoords.lat,
-      lng: userCoords.lng,
-      source: 'gps',
-      anchorLabel: 'พิกัดปัจจุบัน',
-    };
-  }
-
-  return {
-    lat: defaultCoords.lat,
-    lng: defaultCoords.lng,
-    source: 'default',
-    anchorLabel: 'อ.ศรีธาตุ',
-  };
-}
-
-/**
  * Builds a Places API (New) Text Search POST descriptor biased to the pinned circle.
  */
 export function buildGooglePlacesTextSearchRequest(

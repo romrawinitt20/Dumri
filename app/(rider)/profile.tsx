@@ -2009,11 +2009,11 @@ export default function RiderProfileScreen() {
                     <View style={styles.rateRow}><Text style={styles.rateCol1}>มากกว่า 15.0 กม.</Text><Text style={styles.rateCol2}>฿90 + 10฿/กม.</Text></View>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 14 }]}>อัตราค่ารอบเรียกรถ / ฝากซื้อของ / ส่งพัสดุ:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 14 }]}>อัตราค่ารอบเรียกรถ / ส่งพัสดุ:</Text>
                   <View style={styles.rateTable}>
                     <View style={styles.rateRow}><Text style={styles.rateCol1}>🛵 มอเตอร์ไซค์ (0 - 1 กม.)</Text><Text style={styles.rateCol2}>เริ่ม ฿20 + 5฿/กม.</Text></View>
                     <View style={styles.rateRow}><Text style={styles.rateCol1}>🚗 รถยนต์ (0 - 1 กม.)</Text><Text style={styles.rateCol2}>เริ่ม ฿35 + 10฿/กม.</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>📦 พัสดุ/ฝากซื้อเกิน 20 กก.</Text><Text style={styles.rateCol2}>+5฿/กก. (ให้ไรเดอร์เต็ม)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>📦 พัสดุเกิน 20 กก.</Text><Text style={styles.rateCol2}>+5฿/กก. (ให้ไรเดอร์เต็ม)</Text></View>
                   </View>
 
                   <TouchableOpacity

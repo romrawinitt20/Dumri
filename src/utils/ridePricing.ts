@@ -132,7 +132,7 @@ export interface RideFareEstimate {
 
 /**
  * Calculates ride & parcel fare strictly matching business rules:
- * - Passenger Ride / Mart (`ride` / `mart`): Bike base 20 + 5/km, Car base 35 + 10/km (adjustable by Super Admin).
+ * - Passenger Ride (`ride`): Bike base 20 + 5/km, Car base 35 + 10/km (adjustable by Super Admin).
  * - Express Parcel (`parcel` — Option 1 GrabExpress/Lalamove model):
  *   - Bike card (`vehicleType = 'bike'`): 7-tier smooth Food Delivery table (default 15 THB) + configurable parcel weight surcharge.
  *   - Car card (`vehicleType = 'car'`): dedicated Car Express rate (default 35 + 10/km) + configurable parcel weight surcharge.
@@ -145,7 +145,7 @@ export function calculateRideFare(
   distanceKm: number,
   vehicleType: 'bike' | 'car' = 'bike',
   weightKg: number = 0,
-  serviceType: 'ride' | 'parcel' | 'mart' = 'ride'
+  serviceType: 'ride' | 'parcel' = 'ride'
 ): RideFareEstimate {
   const rawD = Number(distanceKm);
   const d = Number.isFinite(rawD) ? Math.min(500, Math.max(0.3, rawD)) : 1.0;

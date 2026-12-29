@@ -39,7 +39,7 @@ export type DemoOrder = {
   shop_order_seq?: number;
   shop_month_year?: string;
   delivery_mode?: 'delivery' | 'pickup';
-  order_type?: 'food' | 'ride' | 'mart' | 'parcel';
+  order_type?: 'food' | 'ride' | 'parcel';
   vehicle_type?: 'bike' | 'car';
   order_note?: string;
   store_landmark?: string;
@@ -703,16 +703,15 @@ export class DemoStore {
     const isPickup = newOrder.delivery_mode === 'pickup';
     const subtotal = Number.isFinite(Number(newOrder.subtotal)) ? Math.max(0, Number(newOrder.subtotal)) : 0;
     const isRide = newOrder.order_type === 'ride';
-    const isMart = newOrder.order_type === 'mart';
     const customerPlatformFee = newOrder.platform_fee ?? (isRide ? 2 : calculateCustomerPlatformFee(subtotal));
-    const merchantPlatformFee = (isRide || isMart) ? 0 : (newOrder.merchant_platform_fee ?? calculateMerchantPlatformFee(subtotal));
+    const merchantPlatformFee = isRide ? 0 : (newOrder.merchant_platform_fee ?? calculateMerchantPlatformFee(subtotal));
     const monthlyCount = existingMonthOrders.filter(
       (o) => o.status !== 'cancelled' && o.status !== 'merchant_rejected'
     ).length;
     const tierInfo = getMerchantGpTier(monthlyCount);
-    const gpPercent = (isRide || isMart) ? 0 : (newOrder.gp_percent ?? tierInfo.gpPercent);
-    const gpAmount = (isRide || isMart) ? 0 : (newOrder.gp_amount ?? Number(((subtotal * gpPercent) / 100).toFixed(2)));
-    const merchantPayout = (isRide || isMart) ? 0 : (newOrder.merchant_payout ?? Number(Math.max(0, subtotal - gpAmount - merchantPlatformFee).toFixed(2)));
+    const gpPercent = isRide ? 0 : (newOrder.gp_percent ?? tierInfo.gpPercent);
+    const gpAmount = isRide ? 0 : (newOrder.gp_amount ?? Number(((subtotal * gpPercent) / 100).toFixed(2)));
+    const merchantPayout = isRide ? 0 : (newOrder.merchant_payout ?? Number(Math.max(0, subtotal - gpAmount - merchantPlatformFee).toFixed(2)));
     const deliveryFee = isPickup ? 0 : (Number.isFinite(Number(newOrder.delivery_fee)) ? Math.max(0, Number(newOrder.delivery_fee)) : 0);
     const riderPayout = isPickup ? 0 : (newOrder.rider_payout ?? deliveryFee);
     const totalAmount = isPickup

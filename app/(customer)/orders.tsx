@@ -35,7 +35,7 @@ type OrderListItem = {
   payment_status: string;
   delivery_mode?: 'delivery' | 'pickup' | string | null;
   is_scheduled?: boolean | null;
-  order_type?: 'food' | 'ride' | 'mart' | 'parcel' | 'laundry';
+  order_type?: 'food' | 'ride' | 'parcel' | 'laundry';
   bundle_group_id?: string | null;
   bundle_sequence?: number | null;
   bundle_shop_count?: number | null;
@@ -56,7 +56,6 @@ export default function CustomerOrdersScreen() {
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
-  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED');
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -122,9 +121,7 @@ export default function CustomerOrdersScreen() {
             const svcType = row.service_type || 'food';
             const resolvedName =
               (mId > 0 ? merchantNameById.get(mId) : null) ||
-              (svcType === 'mart'
-                ? row.pickup_address || tr('บริการฝากซื้อของ Dumri Mart', 'Dumri Fresh Mart')
-                : svcType === 'parcel'
+              (svcType === 'parcel'
                 ? tr('บริการส่งพัสดุด่วน Dumri Express', 'Dumri Express Parcel')
                 : svcType === 'ride'
                 ? row.vehicle_type === 'car'
@@ -397,10 +394,8 @@ export default function CustomerOrdersScreen() {
           <Text style={styles.emptyTitle}>{tr('ยังไม่มีรายการคำสั่งซื้อ', 'No orders yet')}</Text>
           <Text style={styles.emptySub}>
             {rideEnabled
-              ? tr('ประวัติการสั่งอาหารและการเรียกรถของคุณจะแสดงที่นี่', 'Your food delivery and ride history will appear here.')
-              : martEnabled
-                ? tr('ประวัติการสั่งอาหาร ฝากซื้อของ ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, mart, express, and laundry order history will appear here.')
-                : tr('ประวัติการสั่งอาหาร ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, express, and laundry order history will appear here.')}
+              ? tr('ประวัติการสั่งอาหาร สินค้าร้านค้า และการเรียกรถของคุณจะแสดงที่นี่', 'Your store order and ride history will appear here.')
+              : tr('ประวัติการสั่งอาหาร สินค้าร้านค้า ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, store, express, and laundry order history will appear here.')}
           </Text>
           <TouchableOpacity
             style={styles.orderNowBtn}
