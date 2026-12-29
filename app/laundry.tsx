@@ -62,9 +62,18 @@ export default function LaundryOrderCreateScreen() {
     }
   );
 
-  const [providers, setProviders] = useState<PublicLaundryProvider[]>([]);
-  const [loadingProviders, setLoadingProviders] = useState(true);
-  const [selectedProviderId, setSelectedProviderId] = useState<number>(0);
+  const cachedInitialProviders = LaundryService.getCachedPublicProvidersSync(false);
+  const [providers, setProviders] = useState<PublicLaundryProvider[]>(
+    () => cachedInitialProviders ?? []
+  );
+  const [loadingProviders, setLoadingProviders] = useState<boolean>(
+    () => !cachedInitialProviders
+  );
+  const [selectedProviderId, setSelectedProviderId] = useState<number>(() => {
+    if (!cachedInitialProviders || cachedInitialProviders.length === 0) return 0;
+    const openOne = cachedInitialProviders.find((p) => p.is_open) || cachedInitialProviders[0];
+    return openOne.user_id;
+  });
 
   const [selectedTierCode, setSelectedTierCode] = useState<string>('');
   const [serviceMode, setServiceMode] = useState<LaundryServiceMode>('wash_dry');
@@ -99,7 +108,9 @@ export default function LaundryOrderCreateScreen() {
         setFeeSettings(settings);
         if (provList.length > 0) {
           const openOne = provList.find((p) => p.is_open) || provList[0];
-          setSelectedProviderId(openOne.user_id);
+          setSelectedProviderId((prev) =>
+            prev > 0 && provList.some((p) => p.user_id === prev) ? prev : openOne.user_id
+          );
         }
       } catch (err: any) {
         if (active) {

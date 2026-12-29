@@ -27,6 +27,39 @@ import {
   validateScheduledOrderTime,
 } from '../utils/scheduledOrder';
 
+const ORDER_SUMMARY_CACHE_TTL_MS = 60_000;
+const ORDER_SUMMARY_CACHE_MAX = 40;
+const recentOrderSummaryCache = new Map<number, { summary: any; fetchedAt: number }>();
+
+export function primeOrderSummaryCache(summary: any): void {
+  if (!summary || typeof summary !== 'object') return;
+  const id = Number(summary.id ?? summary.order?.id);
+  if (!Number.isFinite(id) || id <= 0) return;
+  if (recentOrderSummaryCache.has(id)) {
+    recentOrderSummaryCache.delete(id);
+  } else if (recentOrderSummaryCache.size >= ORDER_SUMMARY_CACHE_MAX) {
+    const oldestKey = recentOrderSummaryCache.keys().next().value;
+    if (oldestKey !== undefined) recentOrderSummaryCache.delete(oldestKey);
+  }
+  recentOrderSummaryCache.set(id, { summary, fetchedAt: Date.now() });
+}
+
+export function getCachedOrderSummarySync(orderId: number): any | null {
+  const id = Number(orderId);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const entry = recentOrderSummaryCache.get(id);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt >= ORDER_SUMMARY_CACHE_TTL_MS) {
+    recentOrderSummaryCache.delete(id);
+    return null;
+  }
+  return entry.summary;
+}
+
+export function clearOrderSummaryCache(): void {
+  recentOrderSummaryCache.clear();
+}
+
 export type OrderQuote = {
   distance_km: number;
   subtotal: number;
@@ -493,6 +526,7 @@ export async function submitPayment(
     payment_status: 'pending_verify',
     slip_url: slipUrl.trim(),
   });
+  recentOrderSummaryCache.delete(Number(orderId));
   return Number(data || orderId);
 }
 
@@ -551,11 +585,13 @@ export async function getOrderDetail(orderId: number | string) {
 
   // 3. Normalize & reconcile fields
   if (demoFound) {
-    let hasReview = false;
-    try {
-      const reviews = await DemoStore.getReviews(demoFound.merchant_id);
-      hasReview = reviews.some((r) => Number(r.order_id) === numericId);
-    } catch {}
+    let hasReview = Boolean(dbData?.has_review);
+    if (!dbData) {
+      try {
+        const reviews = await DemoStore.getReviews(demoFound.merchant_id);
+        hasReview = reviews.some((r) => Number(r.order_id) === numericId);
+      } catch {}
+    }
 
     const row = dbData || demoFound || {};
     const resolvedServiceType = String(
@@ -745,7 +781,7 @@ export async function getOrderDetail(orderId: number | string) {
       ? 0
       : Number(dbData?.merchant_platform_fee ?? demoFound.merchant_platform_fee ?? 2);
 
-    return {
+    const resolvedMerchantDetail = {
       id: demoFound.id,
       order_no: resolvedOrderNo,
       order_type: resolvedOrderType,
@@ -948,6 +984,8 @@ export async function getOrderDetail(orderId: number | string) {
       },
       timeline: resolvedTimeline,
     };
+    primeOrderSummaryCache(resolvedMerchantDetail);
+    return resolvedMerchantDetail;
   }
 
   if (dbData) {
@@ -1018,7 +1056,7 @@ export async function getOrderDetail(orderId: number | string) {
       ? 0
       : Number((row as any).merchant_platform_fee ?? 2);
 
-    return {
+    const resolvedDbDetail = {
       ...dbData,
       service_type: dbServiceType,
       order_type: dbData.order_type || dbOrderType,
@@ -1078,6 +1116,8 @@ export async function getOrderDetail(orderId: number | string) {
         merchant_avatar_url: dbData.merchant_avatar_url || null,
       },
     };
+    primeOrderSummaryCache(resolvedDbDetail);
+    return resolvedDbDetail;
   }
 
   throw new Error(`ไม่พบข้อมูลคำสั่งซื้อ #${orderId}`);
@@ -1112,6 +1152,7 @@ export async function cancelOrderByCustomer(orderId: number | string, reason: st
     cancel_reason: reason,
     ...(current?.payment_status === 'paid' ? ({ refund_status: 'requested' } as any) : {}),
   });
+  recentOrderSummaryCache.delete(numericId);
 }
 
 export async function cancelBundleUnacceptedOrdersByCustomer(
@@ -1318,6 +1359,7 @@ export async function uploadPaymentSlip(
 }
 
 export async function updateOrderStatus(orderId: number | string, status: any, patch?: any) {
+  recentOrderSummaryCache.delete(Number(orderId));
   return DemoStore.updateOrderStatus(orderId, status, patch);
 }
 
@@ -1332,4 +1374,7 @@ export const OrderService = {
   cancelBundleUnacceptedOrdersByCustomer,
   uploadPaymentSlip,
   updateOrderStatus,
+  primeOrderSummaryCache,
+  getCachedOrderSummarySync,
+  clearOrderSummaryCache,
 };

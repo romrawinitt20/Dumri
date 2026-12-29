@@ -107,30 +107,42 @@ function calculateOrderFallbackFee(order: any): number {
   return calculateDeliveryFee(dist, vehicleType, 0, serviceType);
 }
 
+type RiderActiveJobSnapshot = {
+  activeOrders: any[];
+  laundryActiveLegs: Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>;
+  selectedOrderId: number | null;
+  activeOrder: any;
+};
+
+const riderActiveJobCache = new Map<number, RiderActiveJobSnapshot>();
+
 export default function RiderActiveJobScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string; view?: string; acceptedAt?: string }>();
   const { profile } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(16);
   const riderId = Number(profile?.id || 0);
+  const initialActiveSnap = riderId > 0 ? riderActiveJobCache.get(riderId) : undefined;
   const scrollRef = useRef<any>(null);
   const [mapY, setMapY] = useState(0);
   const [actionCardY, setActionCardY] = useState(0);
   const [navTarget, setNavTarget] = useState<'shop' | 'customer'>('shop');
   
   // Multi-job queue states
-  const [activeOrders, setActiveOrders] = useState<any[]>([]);
+  const [activeOrders, setActiveOrders] = useState<any[]>(initialActiveSnap?.activeOrders ?? []);
   const activeOrdersCountRef = useRef(0);
   activeOrdersCountRef.current = activeOrders.length;
   const [laundryActiveLegs, setLaundryActiveLegs] = useState<
     Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
-  >([]);
+  >(initialActiveSnap?.laundryActiveLegs ?? []);
   const laundryLegsCountRef = useRef(0);
   laundryLegsCountRef.current = laundryActiveLegs.length;
-  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
-  const selectedOrderIdRef = useRef<number | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(
+    initialActiveSnap?.selectedOrderId ?? null
+  );
+  const selectedOrderIdRef = useRef<number | null>(selectedOrderId);
   selectedOrderIdRef.current = selectedOrderId;
-  const [activeOrder, setActiveOrder] = useState<any>(null);
+  const [activeOrder, setActiveOrder] = useState<any>(initialActiveSnap?.activeOrder ?? null);
   const canonicalBundleCustomerChatOrderId = useMemo(() => {
     const fallbackId = Number(activeOrder?.id || 0);
     if (!fallbackId) return 0;
@@ -141,11 +153,15 @@ export default function RiderActiveJobScreen() {
     if (siblings.length < 2) return fallbackId;
     return resolveCanonicalBundleRiderChatOrderId(fallbackId, siblings);
   }, [activeOrder?.id, activeOrder?.bundle_group_id, activeOrders]);
-  const [viewMode, setViewMode] = useState<'queue' | 'detail'>('queue');
+  const [viewMode, setViewMode] = useState<'queue' | 'detail'>(() => {
+    if (params.orderId || params.view === 'detail' || params.acceptedAt) return 'detail';
+    if ((initialActiveSnap?.activeOrders?.length ?? 0) > 1) return 'queue';
+    return 'detail';
+  });
   const [userToggledView, setUserToggledView] = useState(false);
   const userToggledViewRef = useRef(false);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialActiveSnap);
   const [refreshing, setRefreshing] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [adminMessage, setAdminMessage] = useState<DispatchMessage | null>(null);
@@ -772,22 +788,26 @@ export default function RiderActiveJobScreen() {
       return;
     }
     try {
-      if (!silent && activeOrders.length === 0 && laundryActiveLegs.length === 0) {
+      if (
+        !silent &&
+        activeOrders.length === 0 &&
+        laundryActiveLegs.length === 0 &&
+        !riderActiveJobCache.has(riderId)
+      ) {
         setLoading(true);
       }
       const requestedOrderId = options?.requestedOrderId ?? (params.orderId ? Number(params.orderId) : undefined);
       const forceDetail = Boolean(options?.forceDetail || params.view === 'detail' || params.acceptedAt);
 
-      LaundryService.listRiderActiveLegs(riderId)
-        .then((legs) => setLaundryActiveLegs(Array.isArray(legs) ? legs : []))
-        .catch(() => {});
-
-      let supabaseList: any[] = [];
-      let primaryQueryFailed = false;
-      try {
-        const { data, error } = await supabase
-          .from('orders')
-          .select(`
+      const [legsResult, ordersResult] = await Promise.all([
+        LaundryService.listRiderActiveLegs(riderId)
+          .then((legs) => (Array.isArray(legs) ? legs : []))
+          .catch(() => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>),
+        (async () => {
+          try {
+            return await supabase
+              .from('orders')
+              .select(`
             *,
             merchant_profiles (
               shop_name,
@@ -803,79 +823,86 @@ export default function RiderActiveJobScreen() {
               note
             )
           `)
-          .eq('rider_id', riderId)
-          .in('status', ['rider_assigned', 'picked_up', 'delivering'])
-          .order('placed_at', { ascending: true });
-
-        if (error) {
-          primaryQueryFailed = true;
-        } else if (data && data.length > 0) {
-          const orderIds = data.map((d: any) => Number(d.id)).filter((n: number) => Number.isFinite(n) && n > 0);
-          const metaMap = new Map<number, any>();
-          if (orderIds.length > 0) {
-            try {
-              const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
-                p_order_ids: orderIds,
-              });
-              if (Array.isArray(metaRows)) {
-                metaRows.forEach((m: any) => {
-                  const mid = Number(m?.order_id || 0);
-                  if (mid > 0) metaMap.set(mid, m);
-                });
-              }
-            } catch {}
+              .eq('rider_id', riderId)
+              .in('status', ['rider_assigned', 'picked_up', 'delivering'])
+              .order('placed_at', { ascending: true });
+          } catch (e: any) {
+            console.warn('Active jobs Supabase fallback:', e);
+            return { data: null, error: e };
           }
+        })(),
+      ]);
 
-          supabaseList = data.map((d: any) => {
-            const meta = metaMap.get(Number(d.id));
-            const svc = classifyRiderServiceType(d);
-            const fallbackPickupTitle =
-              svc === 'ride'
-                ? d.pickup_address || 'จุดรับผู้โดยสาร'
-                : svc === 'parcel'
-                ? d.pickup_address || 'จุดรับพัสดุ'
-                : 'ร้านค้า';
-            const resolvedShopName =
-              meta?.shop_name || d.merchant_profiles?.shop_name || d.shop_name || fallbackPickupTitle;
-            const resolvedShopAddress =
-              meta?.shop_address || d.merchant_profiles?.address_text || d.pickup_address || '';
-            const resolvedShopPhone =
-              meta?.shop_phone || d.merchant_profiles?.phone || d.shop_phone || '';
-            const resolvedPickupLat =
-              toCoord(d.pickup_lat) ?? toCoord(meta?.shop_lat) ?? toCoord(d.merchant_profiles?.lat);
-            const resolvedPickupLng =
-              toCoord(d.pickup_lng) ?? toCoord(meta?.shop_lng) ?? toCoord(d.merchant_profiles?.lng);
-            const normalizedOrderItems = resolveOrderItemsWithFallback(d);
-            return {
-              ...d,
-              order_type: d.order_type || svc,
-              order_items: normalizedOrderItems,
-              shop_name: resolvedShopName,
-              shop_address: resolvedShopAddress,
-              shop_phone: resolvedShopPhone,
-              customer_name: meta?.customer_name || d.customer_name || 'ลูกค้า Dumri',
-              customer_phone: d.contact_phone || meta?.customer_phone || '',
-              contact_phone: d.contact_phone || meta?.customer_phone || '',
-              pickup_lat: resolvedPickupLat,
-              pickup_lng: resolvedPickupLng,
-              drop_lat: toCoord(d.drop_lat),
-              drop_lng: toCoord(d.drop_lng),
-              merchant_profiles: {
-                ...(d.merchant_profiles || {}),
-                shop_name: resolvedShopName,
-                phone: resolvedShopPhone,
-                address_text: resolvedShopAddress,
-                lat: resolvedPickupLat,
-                lng: resolvedPickupLng,
-              },
-              is_approaching: Boolean(d.is_approaching),
-              approaching_at: d.approaching_at || null,
-            };
-          });
-        }
-      } catch (e) {
+      setLaundryActiveLegs(legsResult);
+
+      let supabaseList: any[] = [];
+      let primaryQueryFailed = false;
+      const { data, error } = ordersResult;
+      if (error) {
         primaryQueryFailed = true;
-        console.warn('Active jobs Supabase fallback:', e);
+      } else if (data && data.length > 0) {
+        const orderIds = data.map((d: any) => Number(d.id)).filter((n: number) => Number.isFinite(n) && n > 0);
+        const metaMap = new Map<number, any>();
+        if (orderIds.length > 0) {
+          try {
+            const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
+              p_order_ids: orderIds,
+            });
+            if (Array.isArray(metaRows)) {
+              metaRows.forEach((m: any) => {
+                const mid = Number(m?.order_id || 0);
+                if (mid > 0) metaMap.set(mid, m);
+              });
+            }
+          } catch {}
+        }
+
+        supabaseList = data.map((d: any) => {
+          const meta = metaMap.get(Number(d.id));
+          const svc = classifyRiderServiceType(d);
+          const fallbackPickupTitle =
+            svc === 'ride'
+              ? d.pickup_address || 'จุดรับผู้โดยสาร'
+              : svc === 'parcel'
+              ? d.pickup_address || 'จุดรับพัสดุ'
+              : 'ร้านค้า';
+          const resolvedShopName =
+            meta?.shop_name || d.merchant_profiles?.shop_name || d.shop_name || fallbackPickupTitle;
+          const resolvedShopAddress =
+            meta?.shop_address || d.merchant_profiles?.address_text || d.pickup_address || '';
+          const resolvedShopPhone =
+            meta?.shop_phone || d.merchant_profiles?.phone || d.shop_phone || '';
+          const resolvedPickupLat =
+            toCoord(d.pickup_lat) ?? toCoord(meta?.shop_lat) ?? toCoord(d.merchant_profiles?.lat);
+          const resolvedPickupLng =
+            toCoord(d.pickup_lng) ?? toCoord(meta?.shop_lng) ?? toCoord(d.merchant_profiles?.lng);
+          const normalizedOrderItems = resolveOrderItemsWithFallback(d);
+          return {
+            ...d,
+            order_type: d.order_type || svc,
+            order_items: normalizedOrderItems,
+            shop_name: resolvedShopName,
+            shop_address: resolvedShopAddress,
+            shop_phone: resolvedShopPhone,
+            customer_name: meta?.customer_name || d.customer_name || 'ลูกค้า Dumri',
+            customer_phone: d.contact_phone || meta?.customer_phone || '',
+            contact_phone: d.contact_phone || meta?.customer_phone || '',
+            pickup_lat: resolvedPickupLat,
+            pickup_lng: resolvedPickupLng,
+            drop_lat: toCoord(d.drop_lat),
+            drop_lng: toCoord(d.drop_lng),
+            merchant_profiles: {
+              ...(d.merchant_profiles || {}),
+              shop_name: resolvedShopName,
+              phone: resolvedShopPhone,
+              address_text: resolvedShopAddress,
+              lat: resolvedPickupLat,
+              lng: resolvedPickupLng,
+            },
+            is_approaching: Boolean(d.is_approaching),
+            approaching_at: d.approaching_at || null,
+          };
+        });
       }
 
       // Only read DemoStore when the primary Supabase query fails (offline fallback)
@@ -1013,6 +1040,12 @@ export default function RiderActiveJobScreen() {
         setActiveOrder(null);
         setSelectedOrderId(null);
         selectedOrderIdRef.current = null;
+        riderActiveJobCache.set(riderId, {
+          activeOrders: [],
+          laundryActiveLegs: legsResult,
+          selectedOrderId: null,
+          activeOrder: null,
+        });
       } else {
         // Resolve target order based on explicit requestedOrderId, URL params, or current selection
         let currentTarget = null;
@@ -1025,6 +1058,13 @@ export default function RiderActiveJobScreen() {
         if (!currentTarget) {
           currentTarget = activeList[0];
         }
+
+        riderActiveJobCache.set(riderId, {
+          activeOrders: activeList,
+          laundryActiveLegs: legsResult,
+          selectedOrderId: currentTarget.id,
+          activeOrder: currentTarget,
+        });
 
         setActiveOrder((prev: any) => {
           if (

@@ -222,7 +222,149 @@ function invalidateStorageUrlCache(bucket: StorageBucketName, path: string): voi
   }
 }
 
+/**
+ * Extracts and validates a clean bucket-relative object path for private signing.
+ * Matches the exact same safety rules as resolvePrivateSlipUrl / resolveKycPhotoUrl:
+ * - Rejects empty values, traversal (`..`), `blob:`, `file:`, `DMR-KYC-`, `data:image/`,
+ *   any other non-http(s) scheme, and untrusted external URLs.
+ * - For `kyc-documents`, also rejects `/menu-items/` public URLs since those do not need signing.
+ * - Enforces `<expectedOwnerUserId>/...` prefix when `expectedOwnerUserId > 0`
+ *   (and allows `admin-payouts/...` for `payment-slips`).
+ */
+export function extractCleanBucketPath(
+  bucket: StorageBucketName,
+  rawUrlOrPath?: string | null,
+  expectedOwnerUserId?: number | null
+): string {
+  const val = String(rawUrlOrPath || '').trim();
+  if (!val) return '';
+  if (
+    val.includes('..') ||
+    val.startsWith('blob:') ||
+    val.startsWith('file:') ||
+    val.startsWith('DMR-KYC-') ||
+    val.startsWith('data:image/') ||
+    val.startsWith('data:')
+  ) {
+    return '';
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(val) && !/^https?:\/\//i.test(val)) {
+    return '';
+  }
+
+  let relativePath = '';
+  if (/^https?:\/\//i.test(val)) {
+    if (
+      bucket === 'kyc-documents' &&
+      /\/storage\/v1\/object\/(?:public|sign|authenticated)\/menu-items\//i.test(val)
+    ) {
+      return '';
+    }
+    if (!isTrustedProjectStorageUrl(val, [bucket])) {
+      return '';
+    }
+    const escapedBucket = bucket.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const bucketRegex = new RegExp(
+      `\\/storage\\/v1\\/object\\/(?:public|sign|authenticated)\\/${escapedBucket}\\/([^?]+)`,
+      'i'
+    );
+    const match = val.match(bucketRegex);
+    if (!match) return '';
+    try {
+      relativePath = decodeURIComponent(match[1]).replace(/^\/+/, '');
+    } catch {
+      return '';
+    }
+  } else {
+    try {
+      relativePath = decodeURIComponent(val.split('?')[0]).replace(/^\/+/, '');
+    } catch {
+      return '';
+    }
+  }
+
+  if (!relativePath || relativePath.includes('..')) {
+    return '';
+  }
+
+  const ownerIdNum =
+    expectedOwnerUserId !== undefined && expectedOwnerUserId !== null
+      ? Number(expectedOwnerUserId)
+      : 0;
+  if (Number.isFinite(ownerIdNum) && ownerIdNum > 0) {
+    const firstSeg = relativePath.split('/')[0];
+    if (bucket === 'payment-slips') {
+      if (firstSeg !== String(ownerIdNum) && firstSeg !== 'admin-payouts') {
+        return '';
+      }
+    } else if (firstSeg !== String(ownerIdNum)) {
+      return '';
+    }
+  }
+
+  return relativePath;
+}
+
 export const StorageUploadService = {
+  /**
+   * Batch-signs unique private bucket object paths (chunked by 100 in parallel)
+   * and populates `signedUrlCache` so subsequent single-item resolvers hit memory in 0 ms.
+   * No-op for public buckets. Swallows per-chunk errors gracefully.
+   */
+  async primeBatchSignedUrls(
+    bucket: StorageBucketName,
+    items: Array<{ raw?: string | null; expectedOwnerUserId?: number | null } | string | null | undefined>,
+    expiresInSec: number = 3600
+  ): Promise<void> {
+    if (!PRIVATE_BUCKETS.has(bucket) || !Array.isArray(items) || items.length === 0) {
+      return;
+    }
+
+    const now = Date.now();
+    const uniquePaths = new Set<string>();
+    for (const item of items) {
+      const raw = typeof item === 'string' || item == null ? item : item.raw;
+      const expectedOwnerUserId =
+        item && typeof item === 'object' ? item.expectedOwnerUserId : undefined;
+      const cleanPath = extractCleanBucketPath(bucket, raw, expectedOwnerUserId);
+      if (!cleanPath) continue;
+      const cacheKey = `${bucket}:${cleanPath}:${expiresInSec}`;
+      const cached = signedUrlCache.get(cacheKey);
+      if (cached && now < cached.expiresAt) continue;
+      uniquePaths.add(cleanPath);
+    }
+
+    if (uniquePaths.size === 0) return;
+
+    const allPaths = Array.from(uniquePaths);
+    const chunks: string[][] = [];
+    for (let i = 0; i < allPaths.length; i += 100) {
+      chunks.push(allPaths.slice(i, i + 100));
+    }
+
+    const ttlMs = Math.min(Math.max(15_000, expiresInSec * 750), 45 * 60_000);
+    await Promise.all(
+      chunks.map(async (chunk) => {
+        try {
+          const { data, error } = await supabase.storage
+            .from(bucket)
+            .createSignedUrls(chunk, expiresInSec);
+          if (error || !Array.isArray(data)) return;
+          const expiresAt = Date.now() + ttlMs;
+          for (const entry of data) {
+            if (!entry || entry.error || !entry.signedUrl || !entry.path) continue;
+            const entryPath = String(entry.path).replace(/^\/+/, '');
+            signedUrlCache.set(`${bucket}:${entryPath}:${expiresInSec}`, {
+              url: entry.signedUrl,
+              expiresAt,
+            });
+          }
+        } catch {
+          // Swallow chunk errors gracefully so missing objects never crash the whole batch
+        }
+      })
+    );
+  },
   /**
    * Core binary uploader supporting Web + React Native (iOS/Android) against Supabase Storage.
    * Never silently returns dead local file:// or blob: URIs on upload failure.

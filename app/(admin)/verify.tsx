@@ -268,6 +268,12 @@ export default function AdminVerifyScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState<string | number | null>(null);
+  const hasLoadedSnapshotRef = React.useRef(false);
+  const lastLoadedScopeKeyRef = React.useRef<string | null>(null);
+  const laundryLoadedRef = React.useRef(false);
+  const activeTabRef = React.useRef<VerifyTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const [loadingPayoutSlipId, setLoadingPayoutSlipId] = useState<string | null>(null);
 
   // Transfer reference text map & uploaded transfer slip map for withdrawal approval
   const [transferRefs, setTransferRefs] = useState<Record<string, string>>({});
@@ -393,7 +399,7 @@ export default function AdminVerifyScreen() {
         return `${y}-${m}-${d}`;
       };
 
-      const [baseSummary, vatPolicy, ordersRes, opExRes, claimsRes, wdRes] = await Promise.all([
+      const [baseSummary, vatPolicy, ordersRes, claimsRes, completedWdRows] = await Promise.all([
         SystemExpenseService.getRealSystemExpenses(targetPeriod),
         PlatformFinanceService.getVatPolicy(),
         supabase
@@ -404,22 +410,16 @@ export default function AdminVerifyScreen() {
           .eq('status', 'delivered')
           .limit(5000),
         supabase
-          .from('system_operating_expenses')
-          .select('id, amount, status, expense_date')
-          .limit(2000),
-        supabase
           .from('platform_claim_payouts')
           .select('*')
           .eq('status', 'credited')
           .limit(2000),
-        supabase
-          .from('withdrawal_requests')
-          .select('id, amount, status, completed_at, created_at')
-          .eq('status', 'completed')
-          .limit(2000),
+        WithdrawalService.getAllRequests({ status: 'completed' }, { signSlips: false }).catch(
+          () => null
+        ),
       ]);
 
-      if (ordersRes.error || opExRes.error) {
+      if (ordersRes.error) {
         return baseSummary;
       }
 
@@ -477,9 +477,10 @@ export default function AdminVerifyScreen() {
         merchantFees += mFee;
       });
 
-      const periodOpEx = (opExRes.data || []).filter((e: any) =>
-        isDateInExpensePeriod(String(e.expense_date || ''), targetPeriod, nowDate)
-      );
+      const periodOpEx = (baseSummary.items || [])
+        .filter((it) => it.source === 'manual_operating' && it.rawOperatingRecord)
+        .map((it) => it.rawOperatingRecord!)
+        .filter((e) => isDateInExpensePeriod(String(e.expense_date || ''), targetPeriod, nowDate));
 
       let claimsLossTotal = 0;
       if (!claimsRes.error && Array.isArray(claimsRes.data)) {
@@ -495,13 +496,13 @@ export default function AdminVerifyScreen() {
       }
 
       let withdrawalsPaid = baseSummary.totalWithdrawalsPaid || 0;
-      if (!wdRes.error && Array.isArray(wdRes.data)) {
-        withdrawalsPaid = wdRes.data
-          .filter((w: any) => {
+      if (Array.isArray(completedWdRows)) {
+        withdrawalsPaid = completedWdRows
+          .filter((w) => {
             const ymd = toBangkokYmd(w.completed_at || w.created_at);
             return !ymd || isDateInExpensePeriod(ymd, targetPeriod, nowDate);
           })
-          .reduce((sum: number, w: any) => sum + Math.max(0, Number(w.amount) || 0), 0);
+          .reduce((sum, w) => sum + Math.max(0, Number(w.amount) || 0), 0);
       }
 
       const reconciled = computeSystemExpenseTotals({
@@ -753,24 +754,51 @@ export default function AdminVerifyScreen() {
   ]);
 
   const skipInitialFocusKeyRef = React.useRef<string | null>(null);
+  const adminScopeKey = `${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${adminAccess?.is_active ? '1' : '0'}|${zoneFilterKey}`;
 
   useEffect(() => {
-    const key = `${activeTab}|${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${adminAccess?.is_active ? '1' : '0'}|${zoneFilterKey}`;
-    skipInitialFocusKeyRef.current = key;
+    skipInitialFocusKeyRef.current = adminScopeKey;
+    if (lastLoadedScopeKeyRef.current !== adminScopeKey) {
+      hasLoadedSnapshotRef.current = false;
+      laundryLoadedRef.current = false;
+    }
     loadData();
   }, [
-    activeTab,
     adminAccess?.user_id,
     adminAccess?.sub_role,
     adminAccess?.is_active,
     zoneFilterKey,
   ]);
 
+  useEffect(() => {
+    if (!canSeeSlips || activeTab !== 'slips') return;
+    let cancelled = false;
+    LaundryService.adminListPendingPayments()
+      .then((rows) => {
+        if (!cancelled) {
+          laundryLoadedRef.current = true;
+          setPendingLaundrySlips(Array.isArray(rows) ? rows : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          laundryLoadedRef.current = true;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, canSeeSlips, adminScopeKey]);
+
+  useEffect(() => {
+    if (!canViewLedger || activeTab !== 'expenses') return;
+    void reloadExpenses(expensePeriod);
+  }, [activeTab, canViewLedger, expensePeriod, reloadExpenses]);
+
   useFocusEffect(
     useCallback(() => {
       setIsScreenFocused(true);
-      const key = `${activeTab}|${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${adminAccess?.is_active ? '1' : '0'}|${zoneFilterKey}`;
-      if (skipInitialFocusKeyRef.current === key) {
+      if (skipInitialFocusKeyRef.current === adminScopeKey) {
         skipInitialFocusKeyRef.current = null;
       } else {
         loadData();
@@ -779,7 +807,6 @@ export default function AdminVerifyScreen() {
         setIsScreenFocused(false);
       };
     }, [
-      activeTab,
       adminAccess?.user_id,
       adminAccess?.sub_role,
       adminAccess?.is_active,
@@ -929,39 +956,48 @@ export default function AdminVerifyScreen() {
       return;
     }
     try {
-      setLoading(true);
+      if (!hasLoadedSnapshotRef.current) {
+        setLoading(true);
+      }
       const effectiveZoneFilter =
         adminAccess?.sub_role === 'super_admin'
           ? await SuperAdminZoneFilterService.getFilter()
           : null;
 
+      const currentTab = activeTabRef.current;
+      const shouldFetchLaundry = canSeeSlips && currentTab === 'slips';
       const [snap, bankCfg, laundrySlips] = await Promise.all([
         AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter),
         canApproveWithdrawals
           ? AdminManagementService.getOwnerBankConfig()
           : Promise.resolve(null),
-        canSeeSlips
+        shouldFetchLaundry
           ? LaundryService.adminListPendingPayments().catch(() => [] as LaundryOrder[])
-          : Promise.resolve([] as LaundryOrder[]),
+          : Promise.resolve(null),
       ]);
 
+      hasLoadedSnapshotRef.current = true;
+      lastLoadedScopeKeyRef.current = adminScopeKey;
       setVerifySnapshot(snap);
       setPendingPayments(canSeeSlips ? snap.itemsByTab.slips : []);
-      setPendingLaundrySlips(laundrySlips);
+      if (shouldFetchLaundry && Array.isArray(laundrySlips)) {
+        laundryLoadedRef.current = true;
+        setPendingLaundrySlips(laundrySlips);
+      }
       setPendingUsers(snap.allScopedUsers);
       setPendingWithdrawals(snap.itemsByTab.withdrawals);
       setCompletedWithdrawals(snap.completedWithdrawals);
       setOwnerBank(bankCfg);
       setPendingMerchantEdits(canSeeEditRequests ? snap.itemsByTab.merchant_edits : []);
       setPendingRiderEdits(canSeeEditRequests ? snap.itemsByTab.rider_edits : []);
-      if (canViewLedger) {
+      if (canViewLedger && currentTab === 'expenses') {
         try {
           const expSummary = await fetchReconciledExpensesSummary(expensePeriod);
           setFinancialSummary(expSummary);
         } catch (e) {
           console.warn('Expense summary load note:', e);
         }
-      } else {
+      } else if (!canViewLedger) {
         setFinancialSummary(null);
       }
     } catch (err: any) {
@@ -981,6 +1017,28 @@ export default function AdminVerifyScreen() {
     setFullscreenPhotoUrl(url);
     setFullscreenPhotoTitle(title);
     setPhotoModalVisible(true);
+  };
+
+  const handleOpenWithdrawalSlip = async (w: WithdrawalRequest) => {
+    const raw = String(w.transfer_slip_url || '').trim();
+    if (!raw || loadingPayoutSlipId === w.id) return;
+    if (/^(https?:|data:)/i.test(raw)) {
+      handleOpenFullscreenPhoto(raw, `สลิปโอนเงิน ${w.transfer_ref || w.id}`);
+      return;
+    }
+    try {
+      setLoadingPayoutSlipId(w.id);
+      const resolvedUrl = await WithdrawalService.resolveTransferSlipUrl(raw);
+      if (!resolvedUrl) {
+        showAlert('ไม่พบรูปสลิป', 'ไม่สามารถเปิดดูรูปสลิปการโอนเงินรายการนี้ได้');
+        return;
+      }
+      handleOpenFullscreenPhoto(resolvedUrl, `สลิปโอนเงิน ${w.transfer_ref || w.id}`);
+    } catch (err: any) {
+      showAlert('ไม่สามารถเปิดรูปสลิปได้', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setLoadingPayoutSlipId(null);
+    }
   };
 
   // Open Google Maps coordinates
@@ -1931,10 +1989,7 @@ export default function AdminVerifyScreen() {
           {canViewLedger && (
             <TouchableOpacity
               style={[styles.tabBtn, activeTab === 'expenses' && styles.tabBtnActive]}
-              onPress={() => {
-                setActiveTab('expenses');
-                void reloadExpenses(expensePeriod);
-              }}
+              onPress={() => setActiveTab('expenses')}
               activeOpacity={0.8}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1942,7 +1997,7 @@ export default function AdminVerifyScreen() {
                 <Text
                   style={[styles.tabBtnText, activeTab === 'expenses' && styles.tabBtnTextActive]}
                 >
-                  รายจ่ายระบบ ({financialSummary?.items?.length || 0})
+                  รายจ่ายระบบ{financialSummary ? ` (${financialSummary.items?.length || 0})` : ''}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -1960,7 +2015,7 @@ export default function AdminVerifyScreen() {
                 <Text
                   style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActive]}
                 >
-                  สลิปโอนเงิน ({pendingPayments.length + pendingLaundrySlips.length})
+                  สลิปโอนเงิน ({activeTab === 'slips' && laundryLoadedRef.current ? pendingPayments.length + pendingLaundrySlips.length : verifySnapshot?.countsByTab?.slips ?? pendingPayments.length + pendingLaundrySlips.length})
                 </Text>
                 {renderTabUnseenBadge('slips')}
               </View>
@@ -3204,11 +3259,24 @@ export default function AdminVerifyScreen() {
                     {w.transfer_slip_url ? (
                       <TouchableOpacity
                         style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 10 }}
-                        onPress={() => handleOpenFullscreenPhoto(w.transfer_slip_url!, `สลิปโอนเงิน ${w.transfer_ref || w.id}`)}
+                        onPress={() => void handleOpenWithdrawalSlip(w)}
+                        disabled={loadingPayoutSlipId === w.id}
                       >
-                        <Image source={{ uri: w.transfer_slip_url }} style={{ width: 52, height: 64, borderRadius: 6 }} />
+                        {/^(https?:|data:)/i.test(w.transfer_slip_url) ? (
+                          <Image source={{ uri: w.transfer_slip_url }} style={{ width: 52, height: 64, borderRadius: 6 }} />
+                        ) : (
+                          <View style={{ width: 52, height: 64, borderRadius: 6, backgroundColor: '#E0F2FE', alignItems: 'center', justifyContent: 'center' }}>
+                            {loadingPayoutSlipId === w.id ? (
+                              <ActivityIndicator size="small" color="#0369A1" />
+                            ) : (
+                              <Text style={{ fontSize: 18 }}>🧾</Text>
+                            )}
+                          </View>
+                        )}
                         <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '700' }}>
-                          มีรูปสลิปการโอนแนบอยู่ — แตะเพื่อดูรูปขยาย →
+                          {loadingPayoutSlipId === w.id
+                            ? 'กำลังโหลดรูปสลิป...'
+                            : 'มีรูปสลิปการโอนแนบอยู่ — แตะเพื่อดูรูปขยาย →'}
                         </Text>
                       </TouchableOpacity>
                     ) : null}

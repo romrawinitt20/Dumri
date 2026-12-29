@@ -102,6 +102,53 @@ import { resolveAdminMapShopVisual } from '../../src/constants/storeCategories';
 import { getMerchantGpTier } from '../../src/utils/pricing';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
+type AdminDashboardSnapshot = {
+  stats: {
+    today_active_users: number;
+    today_orders: number;
+    today_gmv: number;
+    today_revenue: number;
+    month_orders: number;
+    month_gmv: number;
+    month_revenue: number;
+    year_orders: number;
+    year_gmv: number;
+    year_gross_revenue: number;
+    year_tax: number;
+    year_net: number;
+    online_riders: number;
+    open_merchants: number;
+    pending_approvals: number;
+    problem_orders: number;
+    unpaid_slips: number;
+  };
+  revenueOrders: RevenueOrderInput[];
+  recentOrders: any[];
+  pendingMerchantsCount: number;
+  pendingRidersCount: number;
+  pendingMerchantEditsCount: number;
+  pendingRiderEditsCount: number;
+  latestPendingMerchant: any | null;
+  latestPendingRider: any | null;
+  latestPendingMerchantEdit: any | null;
+  latestPendingRiderEdit: any | null;
+  openComplaintsCount: number;
+  latestOpenComplaint: ComplaintTicket | null;
+  pendingTopupsCount: number;
+  pendingRefundsCount: number;
+  openSosCount: number;
+  watchdogStatus: CloudWatchdogStatus | null;
+  scopedNotifications: AdminNotification[];
+  pendingWithdrawalSummary: {
+    count: number;
+    totalAmount: number;
+    riderCount: number;
+    merchantCount: number;
+  };
+};
+
+const adminDashboardCache = new Map<string, AdminDashboardSnapshot>();
+
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { signOut, profile, adminAccess } = useAuth();
@@ -110,6 +157,13 @@ export default function AdminDashboardScreen() {
   const sheetBottomPad = useSafeSheetPadding(16);
   const scrollRef = useRef<any>(null);
   const modalScrollRef = useRef<any>(null);
+  const hasLoadedDashboardOnceRef = useRef(false);
+  const hasCheckedExpiredDocsRef = useRef(false);
+  const lastDashboardScopeKeyRef = useRef<string | null>(null);
+  const lastBreakdownZoneKeyRef = useRef<string | null>(null);
+  const lastMonthlyZoneKeyRef = useRef<string | null>(null);
+  const [loadingBreakdown, setLoadingBreakdown] = useState(false);
+  const [loadingMonthly, setLoadingMonthly] = useState(false);
   const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
   const [latestPendingRider, setLatestPendingRider] = useState<any | null>(null);
   const [latestPendingMerchantEdit, setLatestPendingMerchantEdit] = useState<any | null>(null);
@@ -833,6 +887,73 @@ export default function AdminDashboardScreen() {
     };
   }, [showMapModal, isNotSuperAdmin, refreshFleetLive]);
 
+  useEffect(() => {
+    if (!showBreakdownModal || !canLedger || isNotSuperAdmin) return;
+    if (lastBreakdownZoneKeyRef.current === zoneFilterKey && breakdownData.length > 0) return;
+    let cancelled = false;
+    setLoadingBreakdown(true);
+    (async () => {
+      try {
+        const effectiveZoneFilter =
+          adminAccess?.sub_role === 'super_admin'
+            ? await SuperAdminZoneFilterService.getFilter()
+            : null;
+        const bd = await MerchantBreakdownService.getBreakdowns(effectiveZoneFilter);
+        if (!cancelled) {
+          setBreakdownData(bd);
+          lastBreakdownZoneKeyRef.current = zoneFilterKey;
+        }
+      } catch (e) {
+        console.warn('Breakdown data fallback:', e);
+      } finally {
+        if (!cancelled) setLoadingBreakdown(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showBreakdownModal, canLedger, isNotSuperAdmin, zoneFilterKey, adminAccess?.sub_role]);
+
+  useEffect(() => {
+    if (!showMonthlyModal || !canLedger || isNotSuperAdmin) return;
+    if (lastMonthlyZoneKeyRef.current === zoneFilterKey && annualSummary) return;
+    let cancelled = false;
+    setLoadingMonthly(true);
+    (async () => {
+      try {
+        const effectiveZoneFilter =
+          adminAccess?.sub_role === 'super_admin'
+            ? await SuperAdminZoneFilterService.getFilter()
+            : null;
+        const annualData = await MonthlyAnalyticsService.getAnnualData(effectiveZoneFilter);
+        if (!cancelled) {
+          setAnnualSummary(annualData);
+          lastMonthlyZoneKeyRef.current = zoneFilterKey;
+        }
+      } catch (e) {
+        console.warn('Annual analytics fallback:', e);
+      } finally {
+        if (!cancelled) setLoadingMonthly(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showMonthlyModal, canLedger, isNotSuperAdmin, zoneFilterKey, adminAccess?.sub_role]);
+
+  useEffect(() => {
+    if (isNotSuperAdmin || isInvestorOnly || hasCheckedExpiredDocsRef.current) return;
+    const timer = setTimeout(() => {
+      hasCheckedExpiredDocsRef.current = true;
+      void AdminNotificationService.checkAndNotifyExpiredRiderDocuments().catch((expErr) => {
+        console.warn('Error checking expired rider documents:', expErr);
+      });
+    }, 1500);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isNotSuperAdmin, isInvestorOnly]);
+
   const loadDashboard = async () => {
     if (adminAccess?.sub_role === 'investor') {
       setLoading(false);
@@ -844,7 +965,34 @@ export default function AdminDashboardScreen() {
     }
     dashboardInFlightRef.current = true;
     try {
-      setLoading(true);
+      const prelimCacheKey = `${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${zoneFilterKey}`;
+      const prelimCached = adminDashboardCache.get(prelimCacheKey);
+      if (prelimCached && lastDashboardScopeKeyRef.current !== prelimCacheKey) {
+        setStats(prelimCached.stats);
+        setRevenueOrders(prelimCached.revenueOrders);
+        setRecentOrders(prelimCached.recentOrders);
+        setPendingMerchantsCount(prelimCached.pendingMerchantsCount);
+        setPendingRidersCount(prelimCached.pendingRidersCount);
+        setPendingMerchantEditsCount(prelimCached.pendingMerchantEditsCount);
+        setPendingRiderEditsCount(prelimCached.pendingRiderEditsCount);
+        setLatestPendingMerchant(prelimCached.latestPendingMerchant);
+        setLatestPendingRider(prelimCached.latestPendingRider);
+        setLatestPendingMerchantEdit(prelimCached.latestPendingMerchantEdit);
+        setLatestPendingRiderEdit(prelimCached.latestPendingRiderEdit);
+        setOpenComplaintsCount(prelimCached.openComplaintsCount);
+        setLatestOpenComplaint(prelimCached.latestOpenComplaint);
+        setPendingTopupsCount(prelimCached.pendingTopupsCount);
+        setPendingRefundsCount(prelimCached.pendingRefundsCount);
+        setOpenSosCount(prelimCached.openSosCount);
+        setWatchdogStatus(prelimCached.watchdogStatus);
+        setScopedNotifications(prelimCached.scopedNotifications);
+        setPendingWithdrawalSummary(prelimCached.pendingWithdrawalSummary);
+        hasLoadedDashboardOnceRef.current = true;
+        lastDashboardScopeKeyRef.current = prelimCacheKey;
+        setLoading(false);
+      } else if (!hasLoadedDashboardOnceRef.current && !prelimCached) {
+        setLoading(true);
+      }
 
       // 0. Resolve active admin role, geographic scope, and Super Admin zone filter
       const activeAdmin =
@@ -862,11 +1010,26 @@ export default function AdminDashboardScreen() {
         activeAdmin,
         'handle_complaints'
       );
+      const adminCanLedger = AdminManagementService.hasCapability(activeAdmin, 'view_ledger');
+      const adminCanSos =
+        activeAdmin.sub_role === 'super_admin' ||
+        activeAdmin.sub_role === 'verifier' ||
+        activeAdmin.sub_role === 'support' ||
+        activeAdmin.sub_role === 'area_supervisor' ||
+        adminCanComplaints;
       const effectiveZoneFilter =
         activeAdmin?.sub_role === 'super_admin'
           ? await SuperAdminZoneFilterService.getFilter()
           : null;
       const hasZoneFilter = Boolean(effectiveZoneFilter && effectiveZoneFilter.mode !== 'all');
+      const resolvedZoneKey =
+        !effectiveZoneFilter || effectiveZoneFilter.mode === 'all'
+          ? 'all'
+          : effectiveZoneFilter.mode === 'province'
+            ? `p:${effectiveZoneFilter.province_code}`
+            : `d:${effectiveZoneFilter.district_code}`;
+      const snapshotKey = `${activeAdmin.user_id}|${activeAdmin.sub_role}|${resolvedZoneKey}`;
+      const needsLocationFilter = hasZoneFilter || activeAdmin.sub_role !== 'super_admin';
 
       const matchesAdminAndZoneScope = (loc: {
         province_code?: string | null;
@@ -892,61 +1055,173 @@ export default function AdminDashboardScreen() {
         );
       };
 
-      // 1. Load real orders from DemoStore + live Supabase `orders` (deduped by id, scoped by admin/zone)
-      const allDemoOrders = await DemoStore.getOrders();
-      const mergedOrdersMap = new Map<number, any>();
-      allDemoOrders.forEach((o) => mergedOrdersMap.set(Number(o.id), o));
-      try {
-        const { data: liveDbOrders } = await supabase
+      // 1. Single parallel Promise.all for Home-visible data ONLY
+      const [
+        liveOrdersRes,
+        openMerchantsRes,
+        onlineRidersRes,
+        verifySnap,
+        compSnap,
+        topupCountRes,
+        refundCountRes,
+        sosCountRes,
+        usageRepRes,
+        watchdogRes,
+        myNotifs,
+        withdrawalRes,
+      ] = await Promise.all([
+        supabase
           .from('orders')
           .select(
             'id, order_no, merchant_id, customer_id, rider_id, service_type, status, payment_method, payment_status, gp_excluded, gp_exclusion_reason, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, total_amount, placed_at, delivered_at, pickup_lat, pickup_lng, pickup_address, drop_address'
           )
           .order('placed_at', { ascending: false })
-          .limit(500);
-        if (Array.isArray(liveDbOrders)) {
-          liveDbOrders.forEach((dbo: any) => {
-            const existing = mergedOrdersMap.get(Number(dbo.id));
-            if (!existing) {
-              mergedOrdersMap.set(Number(dbo.id), {
-                ...dbo,
-                order_type: dbo.service_type || dbo.order_type || 'food',
-                shop_name: dbo.shop_name || (dbo.merchant_id ? `ร้านค้า #${dbo.merchant_id}` : 'บริการเรียกรถ / ส่งพัสดุ'),
-                shop_address: dbo.pickup_address || '',
-                delivery_address: dbo.drop_address || '',
-                placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
-                completed_at: dbo.delivered_at || null,
-              });
-            }
-          });
+          .limit(500),
+        needsLocationFilter
+          ? supabase
+              .from('merchant_profiles')
+              .select('user_id, shop_name, address_text, lat, lng, zone_id')
+              .eq('is_verified', true)
+              .eq('is_open', true)
+              .limit(1000)
+          : supabase
+              .from('merchant_profiles')
+              .select('user_id', { count: 'exact', head: true })
+              .eq('is_verified', true)
+              .eq('is_open', true),
+        needsLocationFilter
+          ? supabase
+              .from('rider_profiles')
+              .select('user_id, zone, last_lat, last_lng')
+              .eq('is_verified', true)
+              .eq('is_online', true)
+              .limit(1000)
+          : supabase
+              .from('rider_profiles')
+              .select('user_id', { count: 'exact', head: true })
+              .eq('is_verified', true)
+              .eq('is_online', true),
+        adminCanVerify
+          ? AdminAttentionService.getVerifySnapshot(activeAdmin, effectiveZoneFilter, {
+              countsOnly: true,
+            }).catch((err) => {
+              console.warn('Error loading unified verify snapshot in admin:', err);
+              return null;
+            })
+          : Promise.resolve(null),
+        adminCanComplaints
+          ? AdminAttentionService.getComplaintsSnapshot(activeAdmin, effectiveZoneFilter).catch(
+              (compErr) => {
+                console.warn('Error loading scoped complaints snapshot in admin:', compErr);
+                return null;
+              }
+            )
+          : Promise.resolve(null),
+        adminCanLedger
+          ? supabase
+              .from('rider_credit_topup_requests')
+              .select('id', { count: 'exact', head: true })
+              .eq('status', 'pending')
+          : Promise.resolve({ count: 0 }),
+        adminCanLedger
+          ? listAdminRefundRequests('requested', 200)
+              .then((rows) => ({ count: Array.isArray(rows) ? rows.length : 0 }))
+              .catch(() => ({ count: 0 }))
+          : Promise.resolve({ count: 0 }),
+        adminCanSos
+          ? supabase
+              .from('sos_incidents')
+              .select('id', { count: 'exact', head: true })
+              .in('status', ['open', 'accepted', 'arrived'])
+          : Promise.resolve({ count: 0 }),
+        supabase.rpc('fn_get_app_usage_report', { p_period: 'daily' }),
+        activeAdmin.sub_role === 'super_admin'
+          ? CloudWatchdogService.getStatus().catch(() => null)
+          : Promise.resolve(null),
+        AdminNotificationService.getNotificationsForAdmin(activeAdmin, effectiveZoneFilter).catch(
+          (notifErr) => {
+            console.warn('Error loading scoped notifications in admin:', notifErr);
+            return [] as AdminNotification[];
+          }
+        ),
+        adminCanWithdraw
+          ? hasZoneFilter
+            ? WithdrawalService.getAllRequests({ status: 'pending' }, { signSlips: false }).catch(
+                () => [] as WithdrawalRequest[]
+              )
+            : WithdrawalService.getPendingSummary().catch(() => ({
+                count: 0,
+                totalAmount: 0,
+                riderCount: 0,
+                merchantCount: 0,
+              }))
+          : Promise.resolve({
+              count: 0,
+              totalAmount: 0,
+              riderCount: 0,
+              merchantCount: 0,
+            }),
+      ]);
+
+      let combinedOrders: any[] = [];
+      if (!liveOrdersRes.error && Array.isArray(liveOrdersRes.data)) {
+        combinedOrders = liveOrdersRes.data.map((dbo: any) => ({
+          ...dbo,
+          order_type: dbo.service_type || dbo.order_type || 'food',
+          shop_name:
+            dbo.shop_name ||
+            (dbo.merchant_id ? `ร้านค้า #${dbo.merchant_id}` : 'บริการเรียกรถ / ส่งพัสดุ'),
+          shop_address: dbo.pickup_address || '',
+          delivery_address: dbo.drop_address || '',
+          placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+          completed_at: dbo.delivered_at || null,
+        }));
+      } else {
+        if (liveOrdersRes.error) {
+          console.warn('Admin live orders fetch note:', liveOrdersRes.error.message);
         }
-      } catch (dbOrdErr: any) {
-        console.warn('Admin live orders fetch note:', dbOrdErr?.message);
+        combinedOrders = await DemoStore.getOrders().catch(() => []);
       }
 
-      const combinedOrders = Array.from(mergedOrdersMap.values());
       const demoOrders = hasZoneFilter
         ? combinedOrders.filter((o) => doesOrderMatchZoneFilter(effectiveZoneFilter, o))
         : combinedOrders;
       setRevenueOrders(demoOrders);
 
-      const filterWithdrawalsByZone = (list: WithdrawalRequest[]) => {
-        if (!hasZoneFilter) return list;
-        return list.filter((w) => {
-          const matchedOrder = combinedOrders.find(
-            (o) =>
-              (w.shop_name && o.shop_name === w.shop_name) ||
-              (w.requester_type === 'merchant' && String(o.merchant_id) === String(w.requester_id))
-          );
-          return doesLocationMatchZoneFilter(effectiveZoneFilter, {
-            zone_id: w.requester_zone_id,
-            zone_name: w.requester_zone_name,
-            address: [w.requester_zone_name, w.shop_name, matchedOrder?.shop_address]
-              .filter(Boolean)
-              .join(' '),
-          });
-        });
-      };
+      // Lightweight open merchants & online riders counts
+      let openShopsLiveCount = 0;
+      if (needsLocationFilter) {
+        const mRows = Array.isArray((openMerchantsRes as any)?.data)
+          ? (openMerchantsRes as any).data
+          : [];
+        openShopsLiveCount = mRows.filter((m: any) =>
+          matchesAdminAndZoneScope({
+            zone_id: m.zone_id,
+            address: [m.address_text, m.shop_name].filter(Boolean).join(' '),
+            lat: m.lat !== null && m.lat !== undefined ? Number(m.lat) : null,
+            lng: m.lng !== null && m.lng !== undefined ? Number(m.lng) : null,
+          })
+        ).length;
+      } else {
+        openShopsLiveCount = Number((openMerchantsRes as any)?.count || 0);
+      }
+
+      let onlineCount = 0;
+      if (needsLocationFilter) {
+        const rRows = Array.isArray((onlineRidersRes as any)?.data)
+          ? (onlineRidersRes as any).data
+          : [];
+        onlineCount = rRows.filter((r: any) =>
+          matchesAdminAndZoneScope({
+            zone_name: r.zone,
+            address: r.zone,
+            lat: r.last_lat !== null && r.last_lat !== undefined ? Number(r.last_lat) : null,
+            lng: r.last_lng !== null && r.last_lng !== undefined ? Number(r.last_lng) : null,
+          })
+        ).length;
+      } else {
+        onlineCount = Number((onlineRidersRes as any)?.count || 0);
+      }
 
       // Authoritative Platform Revenue Breakdown (GP by % + Customer & Merchant System Fees — NO hardcoded 7%!)
       const todayRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'today');
@@ -967,207 +1242,81 @@ export default function AdminDashboardScreen() {
       const yearTax = Number(((yearGross * 7) / 100).toFixed(2));
       const yearNet = Number((yearGross - yearTax).toFixed(2));
 
-      // 2. Load live fleet riders and partner shops (store admin-scoped nationwide list + dashboard zone-filtered list)
-      const [rawRidersList, rawShopsList] = await Promise.all([
-        FleetService.getOnlineRiders(),
-        FleetService.getPartnerShops(),
-      ]);
-      const adminScopedRiders = rawRidersList.filter((r) =>
-        isLocationInAdminScope(activeAdmin, {
-          address: r.location_name,
-          lat: r.lat,
-          lng: r.lng,
-        })
-      );
-      const adminScopedShops = rawShopsList.filter((s) =>
-        isLocationInAdminScope(activeAdmin, {
-          address: s.address,
-          lat: s.lat,
-          lng: s.lng,
-        })
-      );
-      setAllScopedRiders(adminScopedRiders);
-      setAllScopedShops(adminScopedShops);
-      setLastFleetSyncText(
-        new Date().toLocaleTimeString('th-TH', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        }) + ' น.'
-      );
-      const ridersList = adminScopedRiders.filter((r) =>
-        matchesAdminAndZoneScope({
-          address: r.location_name,
-          lat: r.lat,
-          lng: r.lng,
-        })
-      );
-      const shopsList = adminScopedShops.filter((s) =>
-        matchesAdminAndZoneScope({
-          address: s.address,
-          lat: s.lat,
-          lng: s.lng,
-        })
-      );
-      setRiders(ridersList);
-      setShops(shopsList);
-      setSelectedRider((prev) => ridersList.find((r) => prev && r.id === prev.id) || ridersList[0] || null);
-      setSelectedShop((prev) => shopsList.find((s) => prev && s.id === prev.id) || shopsList[0] || null);
+      // Verify snapshot counts
+      const mCount = adminCanVerify && verifySnap ? verifySnap.countsByTab.merchants : 0;
+      const rCount = adminCanVerify && verifySnap ? verifySnap.countsByTab.riders : 0;
+      const localEditsCount =
+        adminCanVerify && verifySnap ? verifySnap.countsByTab.merchant_edits : 0;
+      const localRiderEditsCount =
+        adminCanVerify && verifySnap ? verifySnap.countsByTab.rider_edits : 0;
+      const unpaidSlipsCount = adminCanVerify && verifySnap ? verifySnap.countsByTab.slips : 0;
+      const nextLatestMerchant =
+        adminCanVerify && verifySnap ? verifySnap.itemsByTab.merchants[0] || null : null;
+      const nextLatestRider =
+        adminCanVerify && verifySnap ? verifySnap.itemsByTab.riders[0] || null : null;
+      const nextLatestMerchantEdit =
+        adminCanVerify && verifySnap ? verifySnap.itemsByTab.merchant_edits[0] || null : null;
+      const nextLatestRiderEdit =
+        adminCanVerify && verifySnap ? verifySnap.itemsByTab.rider_edits[0] || null : null;
 
-      const onlineCount = ridersList.filter((r) => r.status !== 'offline').length;
-      const openShopsLiveCount = shopsList.filter((s) => s.is_open).length;
+      setPendingMerchantsCount(mCount);
+      setLatestPendingMerchant(nextLatestMerchant);
+      setPendingRidersCount(rCount);
+      setLatestPendingRider(nextLatestRider);
+      setPendingMerchantEditsCount(localEditsCount);
+      setLatestPendingMerchantEdit(nextLatestMerchantEdit);
+      setPendingRiderEditsCount(localRiderEditsCount);
+      setLatestPendingRiderEdit(nextLatestRiderEdit);
 
-      // Load real-time pending merchants & riders for approval alerts (scoped by role & zone)
-      let mCount = 0;
-      let rCount = 0;
-      let localEditsCount = 0;
-      let localRiderEditsCount = 0;
-      let unpaidSlipsCount = 0;
-      try {
-        if (adminCanVerify) {
-          const verifySnap = await AdminAttentionService.getVerifySnapshot(
-            activeAdmin,
-            effectiveZoneFilter
-          );
-          mCount = verifySnap.countsByTab.merchants;
-          rCount = verifySnap.countsByTab.riders;
-          localEditsCount = verifySnap.countsByTab.merchant_edits;
-          localRiderEditsCount = verifySnap.countsByTab.rider_edits;
-          unpaidSlipsCount = verifySnap.countsByTab.slips;
+      // Complaints snapshot counts
+      const openList = adminCanComplaints && compSnap ? compSnap.activeTickets : [];
+      const openComplaintTicketsCount = openList.length;
+      const nextLatestComplaint = openList[0] || null;
+      setOpenComplaintsCount(openComplaintTicketsCount);
+      setLatestOpenComplaint(nextLatestComplaint);
 
-          setPendingMerchantsCount(mCount);
-          setLatestPendingMerchant(verifySnap.itemsByTab.merchants[0] || null);
-          setPendingRidersCount(rCount);
-          setLatestPendingRider(verifySnap.itemsByTab.riders[0] || null);
-          setPendingMerchantEditsCount(localEditsCount);
-          setLatestPendingMerchantEdit(verifySnap.itemsByTab.merchant_edits[0] || null);
-          setPendingRiderEditsCount(localRiderEditsCount);
-          setLatestPendingRiderEdit(verifySnap.itemsByTab.rider_edits[0] || null);
-        } else {
-          setPendingMerchantsCount(0);
-          setLatestPendingMerchant(null);
-          setPendingRidersCount(0);
-          setLatestPendingRider(null);
-          setPendingMerchantEditsCount(0);
-          setLatestPendingMerchantEdit(null);
-          setPendingRiderEditsCount(0);
-          setLatestPendingRiderEdit(null);
-        }
-      } catch (err) {
-        console.warn('Error loading unified verify snapshot in admin:', err);
+      // Ops counts & DAU
+      const nextPendingTopups = Number((topupCountRes as any)?.count || 0);
+      const nextPendingRefunds = Number((refundCountRes as any)?.count || 0);
+      const nextOpenSos = Number((sosCountRes as any)?.count || 0);
+      setPendingTopupsCount(nextPendingTopups);
+      setPendingRefundsCount(nextPendingRefunds);
+      setOpenSosCount(nextOpenSos);
+      if (watchdogRes) {
+        setWatchdogStatus(watchdogRes);
       }
 
-      // Load complaints & disputes scoped by role + zone (+ Super Admin zone filter)
-      let openComplaintTicketsCount = 0;
-      try {
-        if (adminCanComplaints) {
-          const scopedComplaints = await ComplaintService.getComplaintsForAdmin(
-            activeAdmin,
-            'all',
-            effectiveZoneFilter
-          );
-          const openList = scopedComplaints.filter(
-            (c) => c.status === 'open' || c.status === 'in_progress'
-          );
-          openComplaintTicketsCount = openList.length;
-          setOpenComplaintsCount(openList.length);
-          setLatestOpenComplaint(openList[0] || null);
-        } else {
-          setOpenComplaintsCount(0);
-          setLatestOpenComplaint(null);
-        }
-      } catch (compErr) {
-        console.warn('Error loading scoped complaints in admin:', compErr);
-      }
-
-      // Load pending rider credit top-ups, customer refunds, live SOS alerts, and Morning KPI #1 DAU
       let todayActiveUsersCount = 0;
-      try {
-        const adminCanLedger = AdminManagementService.hasCapability(activeAdmin, 'view_ledger');
-        const adminCanSos =
-          activeAdmin.sub_role === 'super_admin' ||
-          activeAdmin.sub_role === 'verifier' ||
-          activeAdmin.sub_role === 'support' ||
-          activeAdmin.sub_role === 'area_supervisor' ||
-          adminCanComplaints;
-        const [topupCountRes, refundCountRes, sosCountRes, usageRepRes, watchdogRes] = await Promise.all([
-          adminCanLedger
-            ? supabase
-                .from('rider_credit_topup_requests')
-                .select('id', { count: 'exact', head: true })
-                .eq('status', 'pending')
-            : Promise.resolve({ count: 0 }),
-          adminCanLedger
-            ? listAdminRefundRequests('requested', 200)
-                .then((rows) => ({ count: Array.isArray(rows) ? rows.length : 0 }))
-                .catch(() => ({ count: 0 }))
-            : Promise.resolve({ count: 0 }),
-          adminCanSos
-            ? supabase
-                .from('sos_incidents')
-                .select('id', { count: 'exact', head: true })
-                .in('status', ['open', 'accepted', 'arrived'])
-            : Promise.resolve({ count: 0 }),
-          supabase.rpc('fn_get_app_usage_report', { p_period: 'daily' }),
-          activeAdmin.sub_role === 'super_admin'
-            ? CloudWatchdogService.getStatus().catch(() => null)
-            : Promise.resolve(null),
-        ]);
-        setPendingTopupsCount(Number((topupCountRes as any)?.count || 0));
-        setPendingRefundsCount(Number((refundCountRes as any)?.count || 0));
-        setOpenSosCount(Number((sosCountRes as any)?.count || 0));
-        if (watchdogRes) {
-          setWatchdogStatus(watchdogRes);
+      const usageData: any = (usageRepRes as any)?.data;
+      if (usageData) {
+        const root: any = Array.isArray(usageData) ? usageData[0] || {} : usageData;
+        const sumObj: any = root?.summary || root?.totals || root;
+        const directTotal =
+          sumObj?.total_active_users ??
+          sumObj?.active_users_total ??
+          sumObj?.total_users ??
+          sumObj?.active_users ??
+          sumObj?.dau ??
+          root?.total_active_users ??
+          root?.active_users;
+        if (directTotal !== undefined && directTotal !== null && Number.isFinite(Number(directTotal))) {
+          todayActiveUsersCount = Math.max(0, Number(directTotal));
+        } else if (
+          sumObj?.customer_active !== undefined ||
+          sumObj?.merchant_active !== undefined ||
+          sumObj?.rider_active !== undefined
+        ) {
+          todayActiveUsersCount =
+            (Number(sumObj?.customer_active) || 0) +
+            (Number(sumObj?.merchant_active) || 0) +
+            (Number(sumObj?.rider_active) || 0);
         }
-
-        const usageData: any = (usageRepRes as any)?.data;
-        if (usageData) {
-          const root: any = Array.isArray(usageData) ? usageData[0] || {} : usageData;
-          const sumObj: any = root?.summary || root?.totals || root;
-          const directTotal =
-            sumObj?.total_active_users ??
-            sumObj?.active_users_total ??
-            sumObj?.total_users ??
-            sumObj?.active_users ??
-            sumObj?.dau ??
-            root?.total_active_users ??
-            root?.active_users;
-          if (directTotal !== undefined && directTotal !== null && Number.isFinite(Number(directTotal))) {
-            todayActiveUsersCount = Math.max(0, Number(directTotal));
-          } else if (
-            sumObj?.customer_active !== undefined ||
-            sumObj?.merchant_active !== undefined ||
-            sumObj?.rider_active !== undefined
-          ) {
-            todayActiveUsersCount =
-              (Number(sumObj?.customer_active) || 0) +
-              (Number(sumObj?.merchant_active) || 0) +
-              (Number(sumObj?.rider_active) || 0);
-          }
-        }
-      } catch (opsErr) {
-        console.warn('Error loading topup/refund/SOS/DAU counts in admin:', opsErr);
       }
 
-      // Check and trigger notifications for expired rider documents
-      try {
-        await AdminNotificationService.checkAndNotifyExpiredRiderDocuments();
-      } catch (expErr) {
-        console.warn('Error checking expired rider documents:', expErr);
-      }
+      const nextNotifs = Array.isArray(myNotifs) ? myNotifs : [];
+      setScopedNotifications(nextNotifs);
 
-      // Load zone-targeted notifications for this signed-in admin (+ Super Admin zone filter when active)
-      try {
-        const myNotifs = await AdminNotificationService.getNotificationsForAdmin(
-          activeAdmin,
-          effectiveZoneFilter
-        );
-        setScopedNotifications(myNotifs);
-      } catch (notifErr) {
-        console.warn('Error loading scoped notifications in admin:', notifErr);
-      }
-
-      setStats({
+      const nextStats = {
         today_active_users: todayActiveUsersCount,
         today_orders: todayOrders.length,
         today_gmv: todayGmv,
@@ -1185,12 +1334,13 @@ export default function AdminDashboardScreen() {
         pending_approvals: mCount + rCount + localEditsCount + localRiderEditsCount,
         problem_orders: openComplaintTicketsCount,
         unpaid_slips: unpaidSlipsCount,
-      });
+      };
+      setStats(nextStats);
 
-      // 3. Recent orders list (filtered by active Super Admin zone)
-      let ordersList = demoOrders.map((o) => {
+      // Recent orders list (filtered by active Super Admin zone)
+      const ordersList = demoOrders.map((o) => {
         const matchedRider = o.rider_id
-          ? ridersList.find((r) => Number(r.id) === Number(o.rider_id))
+          ? riders.find((r) => Number(r.id) === Number(o.rider_id))
           : null;
         return {
           id: o.id,
@@ -1204,49 +1354,69 @@ export default function AdminDashboardScreen() {
           created_at: o.placed_at,
         };
       });
-      setRecentOrders(ordersList.slice(0, 10));
+      const nextRecentOrders = ordersList.slice(0, 10);
+      setRecentOrders(nextRecentOrders);
 
-      // 4. Load merchant breakdown data dynamically from actual orders (filtered by Zone Filter)
-      try {
-        const bd = await MerchantBreakdownService.getBreakdowns(effectiveZoneFilter);
-        setBreakdownData(bd);
-      } catch (e) {
-        console.warn('Breakdown data fallback:', e);
-      }
-
-      // 5. Load Monthly & 1-Year Historical Analytics (filtered by Zone Filter)
-      try {
-        const annualData = await MonthlyAnalyticsService.getAnnualData(effectiveZoneFilter);
-        setAnnualSummary(annualData);
-      } catch (e) {
-        console.warn('Annual analytics fallback:', e);
-      }
-
-      // 6. Load Withdrawal Requests & Pending Summary (Strictly Super Admin only, filtered by Zone)
-      try {
-        if (adminCanWithdraw) {
-          const [rawWList, rawWSumm] = await Promise.all([
-            WithdrawalService.getAllRequests(),
-            WithdrawalService.getPendingSummary(),
-          ]);
-          const filteredWList = filterWithdrawalsByZone(rawWList);
-          if (!hasZoneFilter) {
-            setPendingWithdrawalSummary(rawWSumm);
-          } else {
-            const pendingZone = filteredWList.filter((w) => w.status === 'pending');
-            setPendingWithdrawalSummary({
-              count: pendingZone.length,
-              totalAmount: Number(pendingZone.reduce((s, w) => s + (w.amount || 0), 0).toFixed(2)),
-              riderCount: pendingZone.filter((w) => w.requester_type === 'rider').length,
-              merchantCount: pendingZone.filter((w) => w.requester_type === 'merchant').length,
+      // Pending withdrawal summary
+      let nextWithdrawalSummary = {
+        count: 0,
+        totalAmount: 0,
+        riderCount: 0,
+        merchantCount: 0,
+      };
+      if (adminCanWithdraw) {
+        if (Array.isArray(withdrawalRes)) {
+          const pendingZone = withdrawalRes.filter((w) => {
+            if (w.status !== 'pending') return false;
+            const matchedOrder = combinedOrders.find(
+              (o) =>
+                (w.shop_name && o.shop_name === w.shop_name) ||
+                (w.requester_type === 'merchant' &&
+                  String(o.merchant_id) === String(w.requester_id))
+            );
+            return doesLocationMatchZoneFilter(effectiveZoneFilter, {
+              zone_id: w.requester_zone_id,
+              zone_name: w.requester_zone_name,
+              address: [w.requester_zone_name, w.shop_name, matchedOrder?.shop_address]
+                .filter(Boolean)
+                .join(' '),
             });
-          }
-        } else {
-          setPendingWithdrawalSummary({ count: 0, totalAmount: 0, riderCount: 0, merchantCount: 0 });
+          });
+          nextWithdrawalSummary = {
+            count: pendingZone.length,
+            totalAmount: Number(pendingZone.reduce((s, w) => s + (w.amount || 0), 0).toFixed(2)),
+            riderCount: pendingZone.filter((w) => w.requester_type === 'rider').length,
+            merchantCount: pendingZone.filter((w) => w.requester_type === 'merchant').length,
+          };
+        } else if (withdrawalRes) {
+          nextWithdrawalSummary = withdrawalRes;
         }
-      } catch (e) {
-        console.warn('Withdrawals fallback:', e);
       }
+      setPendingWithdrawalSummary(nextWithdrawalSummary);
+
+      adminDashboardCache.set(snapshotKey, {
+        stats: nextStats,
+        revenueOrders: demoOrders,
+        recentOrders: nextRecentOrders,
+        pendingMerchantsCount: mCount,
+        pendingRidersCount: rCount,
+        pendingMerchantEditsCount: localEditsCount,
+        pendingRiderEditsCount: localRiderEditsCount,
+        latestPendingMerchant: nextLatestMerchant,
+        latestPendingRider: nextLatestRider,
+        latestPendingMerchantEdit: nextLatestMerchantEdit,
+        latestPendingRiderEdit: nextLatestRiderEdit,
+        openComplaintsCount: openComplaintTicketsCount,
+        latestOpenComplaint: nextLatestComplaint,
+        pendingTopupsCount: nextPendingTopups,
+        pendingRefundsCount: nextPendingRefunds,
+        openSosCount: nextOpenSos,
+        watchdogStatus: watchdogRes || watchdogStatus,
+        scopedNotifications: nextNotifs,
+        pendingWithdrawalSummary: nextWithdrawalSummary,
+      });
+      hasLoadedDashboardOnceRef.current = true;
+      lastDashboardScopeKeyRef.current = snapshotKey;
     } catch (err: any) {
       console.warn('Admin dashboard error:', err.message);
     } finally {
@@ -3415,6 +3585,13 @@ export default function AdminDashboardScreen() {
               </TouchableOpacity>
             </View>
 
+            {loadingBreakdown && breakdownData.length === 0 ? (
+              <View style={{ paddingVertical: 40, alignItems: 'center', gap: 10 }}>
+                <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+                <Text style={{ color: '#475569', fontSize: 13 }}>กำลังโหลดยอดขายแยกรายร้าน...</Text>
+              </View>
+            ) : null}
+
             {/* Platform KPI Banner */}
             <View style={styles.breakdownKpiBanner}>
               <View style={styles.breakdownKpiItem}>
@@ -3724,6 +3901,12 @@ export default function AdminDashboardScreen() {
             </View>
 
             <ScrollView style={styles.monthlyModalScroll} showsVerticalScrollIndicator={false}>
+              {loadingMonthly && !annualSummary ? (
+                <View style={{ paddingVertical: 40, alignItems: 'center', gap: 10 }}>
+                  <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+                  <Text style={{ color: '#475569', fontSize: 13 }}>กำลังโหลดรายงานรายเดือน &amp; รายปี...</Text>
+                </View>
+              ) : null}
               {/* 1-Year Annual Snapshot Hero Card */}
               {annualSummary && (
                 <View style={styles.annualHeroCard}>

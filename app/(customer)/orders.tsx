@@ -17,6 +17,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { makeFontStyle } from '../../src/theme/typography';
 import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { LaundryService } from '../../src/services/laundryService';
+import { MerchantProfileService } from '../../src/services/merchantProfileService';
 import { LAUNDRY_STATUS_META } from '../../src/utils/laundryPricing';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
@@ -51,17 +52,32 @@ type OrderListItem = {
   } | null;
 };
 
+// Module-level SWR cache keyed by customerId so revisiting Orders renders in 0 ms
+const customerOrdersCache = new Map<number, OrderListItem[]>();
+
 export default function CustomerOrdersScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
-  const [orders, setOrders] = useState<OrderListItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const currentCustomerId = Number(profile?.id || 0);
+  const [orders, setOrders] = useState<OrderListItem[]>(() =>
+    currentCustomerId > 0 ? customerOrdersCache.get(currentCustomerId) ?? [] : []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => currentCustomerId > 0 && !customerOrdersCache.has(currentCustomerId)
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'active' | 'completed' | 'cancelled'>('all');
 
   useEffect(() => {
+    if (currentCustomerId > 0 && customerOrdersCache.has(currentCustomerId)) {
+      setOrders(customerOrdersCache.get(currentCustomerId) ?? []);
+      setLoading(false);
+    } else if (currentCustomerId <= 0) {
+      setOrders([]);
+      setLoading(false);
+    }
     fetchOrders();
     const unsubscribe = DemoStore.subscribeOrders(() => {
       fetchOrders();
@@ -82,80 +98,122 @@ export default function CustomerOrdersScreen() {
 
   const fetchOrders = async () => {
     try {
-      setLoading(true);
       const customerId = profile?.id;
-      if (!customerId) {
+      const numericCustomerId = Number(customerId || 0);
+      if (!customerId || !Number.isFinite(numericCustomerId) || numericCustomerId <= 0) {
         setOrders([]);
+        setLoading(false);
         return;
       }
 
-      let fetched: OrderListItem[] = [];
-      const merchantNameById = new Map<number, string>();
+      if (!customerOrdersCache.has(numericCustomerId)) {
+        setLoading(true);
+      }
 
-      try {
-        const { data: pubMerchants } = await supabase.rpc('fn_list_public_merchants', {
-          p_limit: 200,
-          p_only_open: false,
-        });
-        if (Array.isArray(pubMerchants)) {
-          for (const m of pubMerchants) {
-            if (m?.user_id && m?.shop_name) {
-              merchantNameById.set(Number(m.user_id), String(m.shop_name));
-            }
-          }
-        }
-      } catch {}
-
-      try {
-        const { data, error } = await supabase
+      // Single parallel fetch: orders (with joined merchant_profiles.shop_name, capped at 80) + laundry orders
+      const [ordersResult, laundryList] = await Promise.all([
+        supabase
           .from('orders')
           .select(
-            'id, order_no, merchant_id, service_type, vehicle_type, delivery_mode, is_scheduled, status, total_amount, placed_at, payment_method, payment_status, pickup_address, bundle_group_id, bundle_sequence, bundle_shop_count'
+            'id, order_no, merchant_id, service_type, vehicle_type, delivery_mode, is_scheduled, status, total_amount, placed_at, payment_method, payment_status, pickup_address, bundle_group_id, bundle_sequence, bundle_shop_count, merchant_profiles(shop_name)'
           )
           .eq('customer_id', customerId)
-          .order('placed_at', { ascending: false });
+          .order('placed_at', { ascending: false })
+          .limit(80),
+        LaundryService.listCustomerOrders(customerId).catch(() => []),
+      ]);
 
-        if (!error && Array.isArray(data) && data.length > 0) {
-          fetched = data.map((row: any) => {
-            const mId = Number(row.merchant_id || 0);
-            const svcType = row.service_type || 'food';
-            const resolvedName =
-              (mId > 0 ? merchantNameById.get(mId) : null) ||
-              (svcType === 'parcel'
-                ? tr('บริการส่งพัสดุด่วน Dumri Express', 'Dumri Express Parcel')
-                : svcType === 'ride'
-                ? row.vehicle_type === 'car'
-                  ? tr('บริการเรียกรถยนต์ Dumri Car', 'Dumri Car Ride')
-                  : tr('บริการเรียกวิน Dumri Bike', 'Dumri Bike Ride')
-                : row.pickup_address || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant'));
-            return {
-              id: Number(row.id),
-              order_no: row.order_no,
-              status: row.status,
-              total_amount: Number(row.total_amount || 0),
-              placed_at: row.placed_at,
-              created_at: row.placed_at || new Date().toISOString(),
-              payment_method: row.payment_method,
-              payment_status: row.payment_status,
-              delivery_mode: row.delivery_mode || 'delivery',
-              is_scheduled: Boolean(row.is_scheduled),
-              order_type: svcType,
-              bundle_group_id: row.bundle_group_id || null,
-              bundle_sequence: row.bundle_sequence != null ? Number(row.bundle_sequence) : null,
-              bundle_shop_count: row.bundle_shop_count != null ? Number(row.bundle_shop_count) : null,
-              shop_name: resolvedName,
-              merchant_profiles: { shop_name: resolvedName },
-            };
+      const mapById = new Map<number, OrderListItem>();
+
+      if (!ordersResult.error && Array.isArray(ordersResult.data)) {
+        const missingMerchantIds = new Set<number>();
+        for (const row of ordersResult.data as any[]) {
+          const mId = Number(row.merchant_id || 0);
+          const svcType = row.service_type || 'food';
+          const joinedShopName = Array.isArray(row.merchant_profiles)
+            ? row.merchant_profiles[0]?.shop_name
+            : row.merchant_profiles?.shop_name;
+          const cachedShopName =
+            mId > 0 ? MerchantProfileService.getCachedPublicMerchantSync(mId)?.shop_name : null;
+          if (!joinedShopName && !cachedShopName && mId > 0 && svcType === 'food') {
+            missingMerchantIds.add(mId);
+          }
+        }
+        const resolvedShopNames = new Map<number, string>();
+        if (missingMerchantIds.size > 0) {
+          await Promise.all(
+            Array.from(missingMerchantIds).slice(0, 12).map(async (mId) => {
+              try {
+                const pub = await MerchantProfileService.getPublicMerchant(mId);
+                if (pub?.shop_name) resolvedShopNames.set(mId, String(pub.shop_name));
+              } catch {}
+            })
+          );
+        }
+
+        for (const row of ordersResult.data as any[]) {
+          const mId = Number(row.merchant_id || 0);
+          const svcType = row.service_type || 'food';
+          const joinedShopName = Array.isArray(row.merchant_profiles)
+            ? row.merchant_profiles[0]?.shop_name
+            : row.merchant_profiles?.shop_name;
+          const cachedShopName =
+            mId > 0 ? MerchantProfileService.getCachedPublicMerchantSync(mId)?.shop_name : null;
+          const resolvedName =
+            joinedShopName ||
+            cachedShopName ||
+            resolvedShopNames.get(mId) ||
+            (svcType === 'parcel'
+              ? tr('บริการส่งพัสดุด่วน Dumri Express', 'Dumri Express Parcel')
+              : svcType === 'ride'
+              ? row.vehicle_type === 'car'
+                ? tr('บริการเรียกรถยนต์ Dumri Car', 'Dumri Car Ride')
+                : tr('บริการเรียกวิน Dumri Bike', 'Dumri Bike Ride')
+              : row.pickup_address || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant'));
+          mapById.set(Number(row.id), {
+            id: Number(row.id),
+            order_no: row.order_no,
+            status: row.status,
+            total_amount: Number(row.total_amount || 0),
+            placed_at: row.placed_at,
+            created_at: row.placed_at || new Date().toISOString(),
+            payment_method: row.payment_method,
+            payment_status: row.payment_status,
+            delivery_mode: row.delivery_mode || 'delivery',
+            is_scheduled: Boolean(row.is_scheduled),
+            order_type: svcType,
+            bundle_group_id: row.bundle_group_id || null,
+            bundle_sequence: row.bundle_sequence != null ? Number(row.bundle_sequence) : null,
+            bundle_shop_count: row.bundle_shop_count != null ? Number(row.bundle_shop_count) : null,
+            shop_name: resolvedName,
+            merchant_profiles: { shop_name: resolvedName },
           });
         }
-      } catch {}
+      } else {
+        // Fallback to local DemoStore cache only when the Supabase orders query errors
+        const demoOrders = await DemoStore.getOrders();
+        demoOrders
+          .filter((d) => Number(d.customer_id) === numericCustomerId)
+          .forEach((d) => {
+            mapById.set(d.id, {
+              id: d.id,
+              order_no: d.order_no,
+              status: d.status,
+              total_amount: d.total_amount,
+              placed_at: d.placed_at,
+              created_at: d.placed_at || new Date().toISOString(),
+              payment_method: d.payment_method,
+              payment_status: d.payment_status,
+              delivery_mode: d.delivery_mode || 'delivery',
+              is_scheduled: Boolean(d.is_scheduled),
+              order_type: d.order_type,
+              shop_name: d.shop_name,
+              merchant_profiles: { shop_name: d.shop_name },
+            });
+          });
+      }
 
-      const demoOrders = await DemoStore.getOrders();
-      const mapById = new Map<number, OrderListItem>();
-      fetched.forEach((o) => mapById.set(o.id, o));
-
-      try {
-        const laundryList = await LaundryService.listCustomerOrders(customerId);
+      if (Array.isArray(laundryList) && laundryList.length > 0) {
         const laundryLedgerIds = new Set<number>();
         laundryList.forEach((l) => {
           if (l.ledger_order_id) laundryLedgerIds.add(Number(l.ledger_order_id));
@@ -192,28 +250,7 @@ export default function CustomerOrdersScreen() {
             merchant_profiles: { shop_name: l.shop_name },
           });
         });
-      } catch {}
-
-      demoOrders
-        .filter((d) => Number(d.customer_id) === Number(customerId))
-        .forEach((d) => {
-          if (mapById.has(d.id)) return;
-          mapById.set(d.id, {
-            id: d.id,
-            order_no: d.order_no,
-            status: d.status,
-            total_amount: d.total_amount,
-            placed_at: d.placed_at,
-            created_at: d.placed_at || new Date().toISOString(),
-            payment_method: d.payment_method,
-            payment_status: d.payment_status,
-            delivery_mode: d.delivery_mode || 'delivery',
-            is_scheduled: Boolean(d.is_scheduled),
-            order_type: d.order_type,
-            shop_name: d.shop_name,
-            merchant_profiles: { shop_name: d.shop_name },
-          });
-        });
+      }
 
       // Collapse sibling sub-orders sharing a Multi-Shop bundle_group_id into 1 unified bundle card
       const allItems = Array.from(mapById.values());
@@ -275,6 +312,7 @@ export default function CustomerOrdersScreen() {
       const merged = standaloneItems.sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
+      customerOrdersCache.set(numericCustomerId, merged);
       setOrders(merged);
     } finally {
       setLoading(false);

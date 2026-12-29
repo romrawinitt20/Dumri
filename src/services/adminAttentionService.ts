@@ -306,18 +306,41 @@ export function buildLaundrySlipSeenKey(lo: any): string {
     : `laundry_slip:${lo.id}:${phase}`;
 }
 
-const SNAPSHOT_TTL_MS = 4_000;
+const SNAPSHOT_TTL_MS = 12_000;
 const verifySnapshotCache = new Map<string, { data: VerifySnapshot; fetchedAt: number }>();
 const inFlightVerifySnapshot = new Map<string, Promise<VerifySnapshot>>();
 const complaintsSnapshotCache = new Map<string, { data: ComplaintsSnapshot; fetchedAt: number }>();
 const inFlightComplaintsSnapshot = new Map<string, Promise<ComplaintsSnapshot>>();
+let snapshotGeneration = 0;
 
 function buildSnapshotCacheKey(
   admin: AdminAccountRecord | null | undefined,
-  zoneFilter?: SuperAdminZoneFilter | null
+  zoneFilter?: SuperAdminZoneFilter | null,
+  countsOnly: boolean = false
 ): string {
   const z = zoneFilter ? JSON.stringify(zoneFilter) : 'all';
-  return `${admin?.user_id || 0}:${admin?.sub_role || 'none'}:${z}`;
+  return `${admin?.user_id || 0}:${admin?.sub_role || 'none'}:${z}:${countsOnly ? 'counts' : 'full'}`;
+}
+
+function getApplicantPhotoRaws(item: PendingUserItem) {
+  return {
+    storefront: item.storefront_image_url || item.merchant_profile?.storefront_image_url,
+    idCard:
+      item.id_card_photo_url ||
+      item.merchant_profile?.id_card_photo_url ||
+      item.rider_profile?.id_card_photo_url,
+    passbook:
+      item.passbook_photo_url ||
+      item.merchant_profile?.passbook_photo_url ||
+      item.rider_profile?.passbook_photo_url,
+    license: item.driver_license_photo_url || item.rider_profile?.driver_license_photo_url,
+    vehicle: item.vehicle_photo_url || item.rider_profile?.vehicle_photo_url,
+    motoPhoto: item.motorcycle_photo_url || item.rider_profile?.motorcycle_photo_url,
+    motoLicense:
+      item.motorcycle_license_photo_url || item.rider_profile?.motorcycle_license_photo_url,
+    carPhoto: item.car_photo_url || item.rider_profile?.car_photo_url,
+    carLicense: item.car_license_photo_url || item.rider_profile?.car_license_photo_url,
+  };
 }
 
 export class AdminAttentionService {
@@ -351,9 +374,16 @@ export class AdminAttentionService {
     };
   }
 
-  static emitChange() {
+  static clearMemoryCache(): void {
+    snapshotGeneration += 1;
     verifySnapshotCache.clear();
+    inFlightVerifySnapshot.clear();
     complaintsSnapshotCache.clear();
+    inFlightComplaintsSnapshot.clear();
+  }
+
+  static emitChange() {
+    this.clearMemoryCache();
     attentionListeners.forEach((fn) => {
       try {
         fn();
@@ -375,13 +405,15 @@ export class AdminAttentionService {
    */
   static async getVerifySnapshot(
     admin: AdminAccountRecord | null | undefined,
-    zoneFilter?: SuperAdminZoneFilter | null
+    zoneFilter?: SuperAdminZoneFilter | null,
+    options?: { countsOnly?: boolean }
   ): Promise<VerifySnapshot> {
     if (!admin || !admin.is_active || admin.account_status !== 'active') {
       return emptyVerifySnapshot();
     }
 
-    const cacheKey = buildSnapshotCacheKey(admin, zoneFilter);
+    const countsOnly = options?.countsOnly === true;
+    const cacheKey = buildSnapshotCacheKey(admin, zoneFilter, countsOnly);
     const cached = verifySnapshotCache.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAt < SNAPSHOT_TTL_MS) {
       return cached.data;
@@ -391,13 +423,18 @@ export class AdminAttentionService {
       return inFlight;
     }
 
-    const flight = this.fetchVerifySnapshotInternal(admin, zoneFilter)
+    const gen = snapshotGeneration;
+    const flight = this.fetchVerifySnapshotInternal(admin, zoneFilter, countsOnly)
       .then((snap) => {
-        verifySnapshotCache.set(cacheKey, { data: snap, fetchedAt: Date.now() });
+        if (gen === snapshotGeneration) {
+          verifySnapshotCache.set(cacheKey, { data: snap, fetchedAt: Date.now() });
+        }
         return snap;
       })
       .finally(() => {
-        inFlightVerifySnapshot.delete(cacheKey);
+        if (inFlightVerifySnapshot.get(cacheKey) === flight) {
+          inFlightVerifySnapshot.delete(cacheKey);
+        }
       });
     inFlightVerifySnapshot.set(cacheKey, flight);
     return flight;
@@ -405,7 +442,8 @@ export class AdminAttentionService {
 
   private static async fetchVerifySnapshotInternal(
     admin: AdminAccountRecord,
-    zoneFilter?: SuperAdminZoneFilter | null
+    zoneFilter?: SuperAdminZoneFilter | null,
+    countsOnly: boolean = false
   ): Promise<VerifySnapshot> {
 
     const canVerifyEntities = AdminManagementService.hasCapability(admin, 'verify_entities');
@@ -433,10 +471,88 @@ export class AdminAttentionService {
       );
     };
 
-    let allDemoOrders: DemoOrder[] = [];
-    try {
-      allDemoOrders = await DemoStore.getOrders();
-    } catch {}
+    const loadPendingUsers = async (): Promise<PendingUserItem[]> => {
+      try {
+        const { data: detailedData, error: detailedErr } = await supabase.rpc('fn_admin_pending_details');
+        if (!detailedErr && Array.isArray(detailedData)) {
+          return detailedData as PendingUserItem[];
+        }
+        const { data: usersData } = await supabase.rpc('fn_admin_pending');
+        if (Array.isArray(usersData)) {
+          return usersData as PendingUserItem[];
+        }
+      } catch {}
+      return [];
+    };
+
+    const loadPendingSlips = async (): Promise<PendingPaymentItem[]> => {
+      try {
+        const { data: slipsData, error: slipsErr } = await supabase.rpc(
+          'fn_admin_pending_payments',
+          { p_limit: 50 }
+        );
+        if (!slipsErr && Array.isArray(slipsData)) {
+          return slipsData as PendingPaymentItem[];
+        }
+      } catch {}
+      return [];
+    };
+
+    const loadPendingLaundrySlips = async (): Promise<any[]> => {
+      try {
+        const { data: laundrySlipsData, error: laundrySlipsErr } = await supabase.rpc(
+          'fn_admin_list_pending_laundry_payments',
+          { p_limit: 50 }
+        );
+        if (!laundrySlipsErr && Array.isArray(laundrySlipsData)) {
+          return laundrySlipsData;
+        }
+      } catch {}
+      return [];
+    };
+
+    // Run independent RPCs, service queries, and local AsyncStorage reads in parallel
+    const [
+      allDemoOrders,
+      seenKeys,
+      rawSlips,
+      rawLaundrySlips,
+      fetchedUsers,
+      localMerchants,
+      localRiders,
+      disqualifiedIds,
+      rawRejected,
+      rawMerchantEdits,
+      rawRiderEdits,
+      allWithdrawals,
+    ] = await Promise.all([
+      DemoStore.getOrders().catch(() => [] as DemoOrder[]),
+      getAdminSeenSet(STORAGE_KEY_SEEN_VERIFY, admin),
+      canVerifyPayments ? loadPendingSlips() : Promise.resolve([] as PendingPaymentItem[]),
+      canVerifyPayments ? loadPendingLaundrySlips() : Promise.resolve([] as any[]),
+      canVerifyEntities ? loadPendingUsers() : Promise.resolve([] as PendingUserItem[]),
+      canVerifyEntities
+        ? MerchantRegistrationService.getPendingMerchants().catch(() => [])
+        : Promise.resolve([]),
+      canVerifyEntities
+        ? RiderRegistrationService.getPendingRiders().catch(() => [])
+        : Promise.resolve([]),
+      canVerifyEntities
+        ? getDisqualifiedIdSet().catch(() => new Set<string>())
+        : Promise.resolve(new Set<string>()),
+      canVerifyEntities
+        ? AsyncStorage.getItem(STORAGE_KEY_REJECTED_APPS).catch(() => null)
+        : Promise.resolve(null),
+      canVerifyEntities && admin.sub_role !== 'investor'
+        ? MerchantProfileService.getPendingChangeRequests({ signPhotos: !countsOnly }).catch(() => [])
+        : Promise.resolve([] as MerchantProfileChangeRequest[]),
+      canVerifyEntities && admin.sub_role !== 'investor'
+        ? RiderProfileService.getPendingChangeRequests({ signPhotos: !countsOnly }).catch(() => [])
+        : Promise.resolve([] as RiderProfileChangeRequest[]),
+      canApproveWithdrawals
+        ? WithdrawalService.getAllRequests(undefined, { signSlips: false }).catch(() => [])
+        : Promise.resolve([] as WithdrawalRequest[]),
+    ]);
 
     let slips: PendingPaymentItem[] = [];
     let laundrySlipKeys: string[] = [];
@@ -450,242 +566,246 @@ export class AdminAttentionService {
 
     if (canVerifyPayments) {
       // 1. Pending payment slips (RPC — strictly gated on payments.verify)
-      try {
-        const { data: slipsData, error: slipsErr } = await supabase.rpc(
-          'fn_admin_pending_payments',
-          { p_limit: 50 }
+      slips = rawSlips.filter((p) => {
+        const matchedOrder = allDemoOrders.find(
+          (o) =>
+            String(o.id) === String(p.order_id) ||
+            (p.order_no && o.order_no === p.order_no)
         );
-        if (!slipsErr && Array.isArray(slipsData)) {
-          const rawSlips: PendingPaymentItem[] = slipsData;
-          slips = rawSlips.filter((p) => {
-            const matchedOrder = allDemoOrders.find(
-              (o) =>
-                String(o.id) === String(p.order_id) ||
-                (p.order_no && o.order_no === p.order_no)
-            );
-            if (useSuperAdminZoneFilter) {
-              if (matchedOrder) {
-                return doesOrderMatchZoneFilter(zoneFilter, matchedOrder);
-              }
-              return doesLocationMatchZoneFilter(zoneFilter, {
-                zone_id: normalizeZoneId(p.zone_id),
-                zone_name: p.zone_name ?? (p as any).zone ?? null,
-                address: [p.address, p.shop_address, p.shop_name, p.customer_name]
-                  .filter(Boolean)
-                  .join(' '),
-              });
-            }
-            if (admin.sub_role === 'super_admin') {
-              return true;
-            }
-            if (matchedOrder) {
-              return isLocationInAdminScope(admin, {
-                address: [matchedOrder.shop_address, matchedOrder.delivery_address, matchedOrder.shop_name]
-                  .filter(Boolean)
-                  .join(' '),
-              });
-            }
-            return isLocationInAdminScope(admin, {
-              zone_id: normalizeZoneId(p.zone_id),
-              zone_name: p.zone_name ?? (p as any).zone ?? null,
-              address: [p.address, p.shop_address, p.shop_name, p.customer_name]
-                .filter(Boolean)
-                .join(' '),
-            });
+        if (useSuperAdminZoneFilter) {
+          if (matchedOrder) {
+            return doesOrderMatchZoneFilter(zoneFilter, matchedOrder);
+          }
+          return doesLocationMatchZoneFilter(zoneFilter, {
+            zone_id: normalizeZoneId(p.zone_id),
+            zone_name: p.zone_name ?? (p as any).zone ?? null,
+            address: [p.address, p.shop_address, p.shop_name, p.customer_name]
+              .filter(Boolean)
+              .join(' '),
           });
         }
-      } catch {}
+        if (admin.sub_role === 'super_admin') {
+          return true;
+        }
+        if (matchedOrder) {
+          return isLocationInAdminScope(admin, {
+            address: [matchedOrder.shop_address, matchedOrder.delivery_address, matchedOrder.shop_name]
+              .filter(Boolean)
+              .join(' '),
+          });
+        }
+        return isLocationInAdminScope(admin, {
+          zone_id: normalizeZoneId(p.zone_id),
+          zone_name: p.zone_name ?? (p as any).zone ?? null,
+          address: [p.address, p.shop_address, p.shop_name, p.customer_name]
+            .filter(Boolean)
+            .join(' '),
+        });
+      });
 
       // 1b. Pending DUMRI Laundry PromptPay slips (Confirm-Before-Wash) so Tab Bar & Overview badges count them too
-      try {
-        const { data: laundrySlipsData, error: laundrySlipsErr } = await supabase.rpc(
-          'fn_admin_list_pending_laundry_payments',
-          { p_limit: 50 }
-        );
-        if (!laundrySlipsErr && Array.isArray(laundrySlipsData)) {
-          const scopedLaundrySlips = laundrySlipsData.filter((lo: any) =>
-            matchesAdminAndZone({
-              address: [lo?.shop_address, lo?.pickup_address, lo?.shop_name, lo?.customer_name]
-                .filter(Boolean)
-                .join(' '),
-              lat: lo?.shop_lat ?? lo?.pickup_lat,
-              lng: lo?.shop_lng ?? lo?.pickup_lng,
-            })
-          );
-          laundrySlipKeys = scopedLaundrySlips
-            .map((lo: any) => buildLaundrySlipSeenKey(lo))
-            .filter(Boolean);
-        }
-      } catch {}
+      const scopedLaundrySlips = rawLaundrySlips.filter((lo: any) =>
+        matchesAdminAndZone({
+          address: [lo?.shop_address, lo?.pickup_address, lo?.shop_name, lo?.customer_name]
+            .filter(Boolean)
+            .join(' '),
+          lat: lo?.shop_lat ?? lo?.pickup_lat,
+          lng: lo?.shop_lng ?? lo?.pickup_lng,
+        })
+      );
+      laundrySlipKeys = scopedLaundrySlips
+        .map((lo: any) => buildLaundrySlipSeenKey(lo))
+        .filter(Boolean);
     }
 
     if (canVerifyEntities) {
-      // 2. Pending registrations (Full DB details via fn_admin_pending_details + fallback + signed KYC photo URLs)
-      let userList: PendingUserItem[] = [];
-      try {
-        const { data: detailedData, error: detailedErr } = await supabase.rpc('fn_admin_pending_details');
-        if (!detailedErr && Array.isArray(detailedData)) {
-          userList = detailedData as PendingUserItem[];
-        } else {
-          const { data: usersData } = await supabase.rpc('fn_admin_pending');
-          if (Array.isArray(usersData)) {
-            userList = usersData;
+      // 2. Pending registrations (Full DB details via fn_admin_pending_details + fallback + batch-signed KYC photo URLs)
+      let userList: PendingUserItem[] = fetchedUsers.slice();
+
+      if (countsOnly) {
+        userList = userList.map((item) => ({
+          ...item,
+          storefront_image_url: null,
+          id_card_photo_url: undefined,
+          passbook_photo_url: undefined,
+          driver_license_photo_url: undefined,
+          vehicle_photo_url: undefined,
+          motorcycle_photo_url: undefined,
+          motorcycle_license_photo_url: undefined,
+          car_photo_url: undefined,
+          car_license_photo_url: undefined,
+          merchant_profile: item.merchant_profile
+            ? {
+                ...item.merchant_profile,
+                storefront_image_url: null,
+                id_card_photo_url: null,
+                passbook_photo_url: null,
+              }
+            : item.merchant_profile,
+          rider_profile: item.rider_profile
+            ? {
+                ...item.rider_profile,
+                id_card_photo_url: null,
+                passbook_photo_url: null,
+                driver_license_photo_url: null,
+                vehicle_photo_url: null,
+                motorcycle_photo_url: null,
+                motorcycle_license_photo_url: null,
+                car_photo_url: null,
+                car_license_photo_url: null,
+              }
+            : item.rider_profile,
+        }));
+      } else {
+        const batchItems: Array<{ raw?: string | null; expectedOwnerUserId?: number | null }> = [];
+        for (const item of userList) {
+          const raws = getApplicantPhotoRaws(item);
+          for (const raw of Object.values(raws)) {
+            if (raw) {
+              batchItems.push({ raw, expectedOwnerUserId: item.user_id });
+            }
           }
         }
-      } catch {}
+        if (batchItems.length > 0) {
+          await StorageUploadService.primeBatchSignedUrls('kyc-documents', batchItems, 3600);
+        }
 
-      userList = await Promise.all(
-        userList.map(async (item) => {
-          const resolvePhoto = async (raw?: string | null): Promise<string | undefined> => {
-            if (!raw) return undefined;
-            const resolved = await StorageUploadService.resolveKycPhotoUrl(raw, 3600, item.user_id);
-            return resolved || undefined;
-          };
-          const [
-            storefrontUrl,
-            idCardUrl,
-            passbookUrl,
-            licenseUrl,
-            vehicleUrl,
-            motoPhotoUrl,
-            motoLicenseUrl,
-            carPhotoUrl,
-            carLicenseUrl,
-          ] = await Promise.all([
-            resolvePhoto(item.storefront_image_url || item.merchant_profile?.storefront_image_url),
-            resolvePhoto(
-              item.id_card_photo_url ||
-                item.merchant_profile?.id_card_photo_url ||
-                item.rider_profile?.id_card_photo_url
-            ),
-            resolvePhoto(
-              item.passbook_photo_url ||
-                item.merchant_profile?.passbook_photo_url ||
-                item.rider_profile?.passbook_photo_url
-            ),
-            resolvePhoto(item.driver_license_photo_url || item.rider_profile?.driver_license_photo_url),
-            resolvePhoto(item.vehicle_photo_url || item.rider_profile?.vehicle_photo_url),
-            resolvePhoto(item.motorcycle_photo_url || item.rider_profile?.motorcycle_photo_url),
-            resolvePhoto(item.motorcycle_license_photo_url || item.rider_profile?.motorcycle_license_photo_url),
-            resolvePhoto(item.car_photo_url || item.rider_profile?.car_photo_url),
-            resolvePhoto(item.car_license_photo_url || item.rider_profile?.car_license_photo_url),
-          ]);
+        userList = await Promise.all(
+          userList.map(async (item) => {
+            const resolvePhoto = async (raw?: string | null): Promise<string | undefined> => {
+              if (!raw) return undefined;
+              const resolved = await StorageUploadService.resolveKycPhotoUrl(raw, 3600, item.user_id);
+              return resolved || undefined;
+            };
+            const raws = getApplicantPhotoRaws(item);
+            const [
+              storefrontUrl,
+              idCardUrl,
+              passbookUrl,
+              licenseUrl,
+              vehicleUrl,
+              motoPhotoUrl,
+              motoLicenseUrl,
+              carPhotoUrl,
+              carLicenseUrl,
+            ] = await Promise.all([
+              resolvePhoto(raws.storefront),
+              resolvePhoto(raws.idCard),
+              resolvePhoto(raws.passbook),
+              resolvePhoto(raws.license),
+              resolvePhoto(raws.vehicle),
+              resolvePhoto(raws.motoPhoto),
+              resolvePhoto(raws.motoLicense),
+              resolvePhoto(raws.carPhoto),
+              resolvePhoto(raws.carLicense),
+            ]);
 
-          return {
-            ...item,
-            storefront_image_url: storefrontUrl || null,
-            id_card_photo_url: idCardUrl,
-            passbook_photo_url: passbookUrl,
-            driver_license_photo_url: licenseUrl,
-            vehicle_photo_url: vehicleUrl,
-            motorcycle_photo_url: motoPhotoUrl,
-            motorcycle_license_photo_url: motoLicenseUrl,
-            car_photo_url: carPhotoUrl,
-            car_license_photo_url: carLicenseUrl,
-            merchant_profile: item.merchant_profile
-              ? {
-                  ...item.merchant_profile,
-                  storefront_image_url: storefrontUrl || null,
-                  id_card_photo_url: idCardUrl || null,
-                  passbook_photo_url: passbookUrl || null,
-                }
-              : item.merchant_profile,
-            rider_profile: item.rider_profile
-              ? {
-                  ...item.rider_profile,
-                  id_card_photo_url: idCardUrl || null,
-                  passbook_photo_url: passbookUrl || null,
-                  driver_license_photo_url: licenseUrl || null,
-                  vehicle_photo_url: vehicleUrl || null,
-                  motorcycle_photo_url: motoPhotoUrl || null,
-                  motorcycle_license_photo_url: motoLicenseUrl || null,
-                  car_photo_url: carPhotoUrl || null,
-                  car_license_photo_url: carLicenseUrl || null,
-                }
-              : item.rider_profile,
-          };
-        })
-      );
+            return {
+              ...item,
+              storefront_image_url: storefrontUrl || null,
+              id_card_photo_url: idCardUrl,
+              passbook_photo_url: passbookUrl,
+              driver_license_photo_url: licenseUrl,
+              vehicle_photo_url: vehicleUrl,
+              motorcycle_photo_url: motoPhotoUrl,
+              motorcycle_license_photo_url: motoLicenseUrl,
+              car_photo_url: carPhotoUrl,
+              car_license_photo_url: carLicenseUrl,
+              merchant_profile: item.merchant_profile
+                ? {
+                    ...item.merchant_profile,
+                    storefront_image_url: storefrontUrl || null,
+                    id_card_photo_url: idCardUrl || null,
+                    passbook_photo_url: passbookUrl || null,
+                  }
+                : item.merchant_profile,
+              rider_profile: item.rider_profile
+                ? {
+                    ...item.rider_profile,
+                    id_card_photo_url: idCardUrl || null,
+                    passbook_photo_url: passbookUrl || null,
+                    driver_license_photo_url: licenseUrl || null,
+                    vehicle_photo_url: vehicleUrl || null,
+                    motorcycle_photo_url: motoPhotoUrl || null,
+                    motorcycle_license_photo_url: motoLicenseUrl || null,
+                    car_photo_url: carPhotoUrl || null,
+                    car_license_photo_url: carLicenseUrl || null,
+                  }
+                : item.rider_profile,
+            };
+          })
+        );
+      }
 
       const existingIds = new Set<string>(
         userList.map((u) => extractUidKey(u.user_id)).filter(Boolean)
       );
 
-      try {
-        const localMerchants = await MerchantRegistrationService.getPendingMerchants();
-        for (const m of localMerchants) {
-          const uidKey = extractUidKey(m.user_id);
-          if (uidKey && !existingIds.has(uidKey)) {
-            userList.push({
-              user_id: m.user_id,
-              full_name: m.full_name,
-              phone: m.phone,
-              email: m.email || m.merchant_profile?.email || `${m.phone}@dumri.app`,
-              role: 'merchant',
-              status: m.status || 'pending',
-              rejection_reason: m.rejection_reason,
-              rejected_at: m.rejected_at,
-              resubmitted_at: m.resubmitted_at,
-              created_at: m.created_at,
-              title: m.title,
-              info: m.info,
-              bank: m.bank,
-              storefront_image_url:
-                m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
-              merchant_profile: m.merchant_profile,
-              contract: m.contract,
-            });
-            existingIds.add(uidKey);
-          }
+      for (const m of localMerchants) {
+        const uidKey = extractUidKey(m.user_id);
+        if (uidKey && !existingIds.has(uidKey)) {
+          userList.push({
+            user_id: m.user_id,
+            full_name: m.full_name,
+            phone: m.phone,
+            email: m.email || m.merchant_profile?.email || `${m.phone}@dumri.app`,
+            role: 'merchant',
+            status: m.status || 'pending',
+            rejection_reason: m.rejection_reason,
+            rejected_at: m.rejected_at,
+            resubmitted_at: m.resubmitted_at,
+            created_at: m.created_at,
+            title: m.title,
+            info: m.info,
+            bank: m.bank,
+            storefront_image_url:
+              m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
+            merchant_profile: m.merchant_profile,
+            contract: m.contract,
+          });
+          existingIds.add(uidKey);
         }
-      } catch {}
+      }
 
-      try {
-        const localRiders = await RiderRegistrationService.getPendingRiders();
-        for (const r of localRiders) {
-          const uidKey = extractUidKey(r.user_id);
-          if (uidKey && !existingIds.has(uidKey)) {
-            userList.push({
-              user_id: r.user_id,
-              full_name: r.full_name,
-              phone: r.phone,
-              email: r.email || `${r.phone}@dumri.app`,
-              role: 'rider',
-              status: r.status || 'pending',
-              rejection_reason: r.rejection_reason,
-              rejected_at: r.rejected_at,
-              resubmitted_at: r.resubmitted_at,
-              created_at: r.created_at,
-              title: r.title,
-              info: r.info,
-              bank: r.bank,
-              id_card: r.id_card,
-              vehicle_plate: r.vehicle_plate,
-              vehicle_type: r.vehicle_type,
-              vehicle_model: r.vehicle_model,
-              zone: r.zone,
-              zone_id: r.zone_id,
-              license_no: r.license_no,
-              gps_lat: r.gps_lat,
-              gps_lng: r.gps_lng,
-              detected_address: r.detected_address,
-              id_card_photo_url: r.id_card_photo_url,
-              driver_license_photo_url: r.driver_license_photo_url,
-              vehicle_photo_url: r.vehicle_photo_url,
-              rider_profile: r.rider_profile,
-              contract: r.contract,
-            });
-            existingIds.add(uidKey);
-          }
+      for (const r of localRiders) {
+        const uidKey = extractUidKey(r.user_id);
+        if (uidKey && !existingIds.has(uidKey)) {
+          userList.push({
+            user_id: r.user_id,
+            full_name: r.full_name,
+            phone: r.phone,
+            email: r.email || `${r.phone}@dumri.app`,
+            role: 'rider',
+            status: r.status || 'pending',
+            rejection_reason: r.rejection_reason,
+            rejected_at: r.rejected_at,
+            resubmitted_at: r.resubmitted_at,
+            created_at: r.created_at,
+            title: r.title,
+            info: r.info,
+            bank: r.bank,
+            id_card: r.id_card,
+            vehicle_plate: r.vehicle_plate,
+            vehicle_type: r.vehicle_type,
+            vehicle_model: r.vehicle_model,
+            zone: r.zone,
+            zone_id: r.zone_id,
+            license_no: r.license_no,
+            gps_lat: r.gps_lat,
+            gps_lng: r.gps_lng,
+            detected_address: r.detected_address,
+            id_card_photo_url: r.id_card_photo_url,
+            driver_license_photo_url: r.driver_license_photo_url,
+            vehicle_photo_url: r.vehicle_photo_url,
+            rider_profile: r.rider_profile,
+            contract: r.contract,
+          });
+          existingIds.add(uidKey);
         }
-      } catch {}
-
-      // Exclude all disqualified / permanently-rejected entries consistently
-      const disqualifiedIds = await getDisqualifiedIdSet();
+      }
 
       // Enrich audit status from dumri_rejected_applications & filter disqualified
       try {
-        const rawRejected = await AsyncStorage.getItem(STORAGE_KEY_REJECTED_APPS);
         if (rawRejected) {
           const rejectedList = JSON.parse(rawRejected);
           if (Array.isArray(rejectedList)) {
@@ -738,54 +858,45 @@ export class AdminAttentionService {
 
       if (admin.sub_role !== 'investor') {
         // 3. Pending merchant profile change requests
-        try {
-          const edits = await MerchantProfileService.getPendingChangeRequests();
-          merchantEdits = edits.filter((e: any) =>
-            matchesAdminAndZone({
-              zone_id: e.zone_id,
-              address: `${e.address_text || ''} ${e.shop_name || ''} ${e.requested_data?.address_text || ''}`,
-            })
-          );
-        } catch {}
+        merchantEdits = rawMerchantEdits.filter((e: any) =>
+          matchesAdminAndZone({
+            zone_id: e.zone_id,
+            address: `${e.address_text || ''} ${e.shop_name || ''} ${e.requested_data?.address_text || ''}`,
+          })
+        );
 
         // 4. Pending rider profile change requests
-        try {
-          const rEdits = await RiderProfileService.getPendingChangeRequests();
-          riderEdits = rEdits.filter((e: any) =>
-            matchesAdminAndZone({
-              zone_id: e.zone_id,
-              zone_name: e.zone || e.requested_data?.zone,
-              address: `${e.rider_name || ''} ${e.zone || ''} ${e.requested_data?.zone || ''}`,
-            })
-          );
-        } catch {}
+        riderEdits = rawRiderEdits.filter((e: any) =>
+          matchesAdminAndZone({
+            zone_id: e.zone_id,
+            zone_name: e.zone || e.requested_data?.zone,
+            address: `${e.rider_name || ''} ${e.zone || ''} ${e.requested_data?.zone || ''}`,
+          })
+        );
       }
     }
 
     // 5. Pending withdrawal requests (Super Admin only)
     if (canApproveWithdrawals) {
-      try {
-        const allWithdrawals = await WithdrawalService.getAllRequests();
-        const scopedWithdrawals = useSuperAdminZoneFilter
-          ? allWithdrawals.filter((w) => {
-              const matchedOrder = allDemoOrders.find(
-                (o) =>
-                  (w.shop_name && o.shop_name === w.shop_name) ||
-                  (w.requester_type === 'merchant' &&
-                    String(o.merchant_id) === String(w.requester_id))
-              );
-              return doesLocationMatchZoneFilter(zoneFilter, {
-                zone_id: w.requester_zone_id,
-                zone_name: w.requester_zone_name,
-                address: [w.requester_zone_name, w.shop_name, matchedOrder?.shop_address]
-                  .filter(Boolean)
-                  .join(' '),
-              });
-            })
-          : allWithdrawals;
-        pendingWithdrawals = scopedWithdrawals.filter((w) => w.status === 'pending');
-        completedWithdrawals = scopedWithdrawals.filter((w) => w.status === 'completed');
-      } catch {}
+      const scopedWithdrawals = useSuperAdminZoneFilter
+        ? allWithdrawals.filter((w) => {
+            const matchedOrder = allDemoOrders.find(
+              (o) =>
+                (w.shop_name && o.shop_name === w.shop_name) ||
+                (w.requester_type === 'merchant' &&
+                  String(o.merchant_id) === String(w.requester_id))
+            );
+            return doesLocationMatchZoneFilter(zoneFilter, {
+              zone_id: w.requester_zone_id,
+              zone_name: w.requester_zone_name,
+              address: [w.requester_zone_name, w.shop_name, matchedOrder?.shop_address]
+                .filter(Boolean)
+                .join(' '),
+            });
+          })
+        : allWithdrawals;
+      pendingWithdrawals = scopedWithdrawals.filter((w) => w.status === 'pending');
+      completedWithdrawals = scopedWithdrawals.filter((w) => w.status === 'completed');
     }
 
     const itemsByTab = {
@@ -796,8 +907,6 @@ export class AdminAttentionService {
       withdrawals: pendingWithdrawals,
       slips,
     };
-
-    const seenKeys = await getAdminSeenSet(STORAGE_KEY_SEEN_VERIFY, admin);
 
     const tabs: VerifyCategoryKey[] = [
       'merchants',
@@ -866,7 +975,7 @@ export class AdminAttentionService {
     snapshot?: VerifySnapshot | null
   ): Promise<number> {
     if (!admin) return 0;
-    const snap = snapshot || (await this.getVerifySnapshot(admin));
+    const snap = snapshot || (await this.getVerifySnapshot(admin, undefined, { countsOnly: true }));
     const allKeys: string[] = [];
     if (snap && snap.keysByTab) {
       Object.values(snap.keysByTab).forEach((keyList) => {
@@ -911,6 +1020,7 @@ export class AdminAttentionService {
       return inFlight;
     }
 
+    const gen = snapshotGeneration;
     const flight = (async (): Promise<ComplaintsSnapshot> => {
       const tickets = await ComplaintService.getComplaintsForAdmin(admin, 'all', zoneFilter);
       const activeTickets = tickets.filter(
@@ -940,10 +1050,14 @@ export class AdminAttentionService {
         unseenKeys,
         seenKeys,
       };
-      complaintsSnapshotCache.set(cacheKey, { data: snap, fetchedAt: Date.now() });
+      if (gen === snapshotGeneration) {
+        complaintsSnapshotCache.set(cacheKey, { data: snap, fetchedAt: Date.now() });
+      }
       return snap;
     })().finally(() => {
-      inFlightComplaintsSnapshot.delete(cacheKey);
+      if (inFlightComplaintsSnapshot.get(cacheKey) === flight) {
+        inFlightComplaintsSnapshot.delete(cacheKey);
+      }
     });
     inFlightComplaintsSnapshot.set(cacheKey, flight);
     return flight;

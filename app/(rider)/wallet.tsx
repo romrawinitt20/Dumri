@@ -46,35 +46,99 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 type PeriodType = 'today' | 'month' | 'all';
 
+type RiderBonusWalletState = {
+  total_earned: number;
+  converted_to_credit: number;
+  paid_monthly: number;
+  available_balance: number;
+  qualifying_single_count: number;
+  unpaired_single_count: number;
+  multishop_jobs_count: number;
+  events: Array<{
+    id: number;
+    event_type: string;
+    amount: number;
+    balance_after: number;
+    description: string;
+    created_at: string;
+  }>;
+};
+
+type RiderWalletCacheSnapshot = {
+  riderProfileMeta: {
+    vehiclePlate: string;
+    bankName: string;
+    bankAccount: string;
+    bankAccountName: string;
+  };
+  balance: number;
+  withdrawableBalance: number;
+  lockedTodayBalance: number;
+  completedJobs: DemoOrder[];
+  activeJobs: DemoOrder[];
+  riderWithdrawals: WithdrawalRequest[];
+  riderReview: { average: number; count: number; newCount: number };
+  creditBalance: number;
+  creditPolicy: RiderCreditWalletSnapshot | null;
+  creditTransactions: RiderCreditTransaction[];
+  topupRequests: RiderCreditTopupRequest[];
+  claimPayouts: ClaimPayoutItem[];
+  platformPromptPay: PlatformPromptPayTarget;
+  bonusWallet: RiderBonusWalletState | null;
+};
+
+const riderWalletCache = new Map<number, RiderWalletCacheSnapshot>();
+
+const DEFAULT_PLATFORM_PROMPTPAY: PlatformPromptPayTarget = {
+  bankName: 'พร้อมเพย์บัญชีกลาง DUMRI',
+  promptPayId: '0637249191',
+  accountName: 'บริษัท ดำริ เดลิเวอรี (DUMRI Platform)',
+};
+
 export default function RiderWalletScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(16);
   const riderId = Number(profile?.id || 0);
+  const initialWalletSnap = riderId > 0 ? riderWalletCache.get(riderId) : undefined;
   const [period, setPeriod] = useState<PeriodType>('today');
   const [riderProfileMeta, setRiderProfileMeta] = useState<{
     vehiclePlate: string;
     bankName: string;
     bankAccount: string;
     bankAccountName: string;
-  }>({
-    vehiclePlate: '',
-    bankName: 'พร้อมเพย์ (PromptPay)',
-    bankAccount: '',
-    bankAccountName: '',
-  });
-  const [balance, setBalance] = useState(0);
-  const [withdrawableBalance, setWithdrawableBalance] = useState(0);
-  const [lockedTodayBalance, setLockedTodayBalance] = useState(0);
-  const [completedJobs, setCompletedJobs] = useState<DemoOrder[]>([]);
-  const [activeJobs, setActiveJobs] = useState<DemoOrder[]>([]);
-  const [riderWithdrawals, setRiderWithdrawals] = useState<WithdrawalRequest[]>([]);
-  const [riderReview, setRiderReview] = useState<{ average: number; count: number; newCount: number }>({
-    average: 0,
-    count: 0,
-    newCount: 0,
-  });
-  const [loading, setLoading] = useState(true);
+  }>(
+    initialWalletSnap?.riderProfileMeta ?? {
+      vehiclePlate: '',
+      bankName: 'พร้อมเพย์ (PromptPay)',
+      bankAccount: '',
+      bankAccountName: '',
+    }
+  );
+  const [balance, setBalance] = useState(initialWalletSnap?.balance ?? 0);
+  const [withdrawableBalance, setWithdrawableBalance] = useState(
+    initialWalletSnap?.withdrawableBalance ?? 0
+  );
+  const [lockedTodayBalance, setLockedTodayBalance] = useState(
+    initialWalletSnap?.lockedTodayBalance ?? 0
+  );
+  const [completedJobs, setCompletedJobs] = useState<DemoOrder[]>(
+    initialWalletSnap?.completedJobs ?? []
+  );
+  const [activeJobs, setActiveJobs] = useState<DemoOrder[]>(
+    initialWalletSnap?.activeJobs ?? []
+  );
+  const [riderWithdrawals, setRiderWithdrawals] = useState<WithdrawalRequest[]>(
+    initialWalletSnap?.riderWithdrawals ?? []
+  );
+  const [riderReview, setRiderReview] = useState<{ average: number; count: number; newCount: number }>(
+    initialWalletSnap?.riderReview ?? {
+      average: 0,
+      count: 0,
+      newCount: 0,
+    }
+  );
+  const [loading, setLoading] = useState(!initialWalletSnap);
   const [refreshing, setRefreshing] = useState(false);
 
   // Withdraw & Top-up modal state
@@ -82,6 +146,8 @@ export default function RiderWalletScreen() {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
   const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
+  const [previewSlipModalVisible, setPreviewSlipModalVisible] = useState(false);
+  const [resolvingSlip, setResolvingSlip] = useState(false);
 
   const [showTopUpModal, setShowTopUpModal] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('300');
@@ -91,16 +157,22 @@ export default function RiderWalletScreen() {
   const [submittingTopUp, setSubmittingTopUp] = useState(false);
 
   // Dual-Wallet State (Option 1 Hybrid Credit Wallet: float + today transfer + auto-offset + 24h lock)
-  const [creditBalance, setCreditBalance] = useState(0);
-  const [creditPolicy, setCreditPolicy] = useState<RiderCreditWalletSnapshot | null>(null);
-  const [creditTransactions, setCreditTransactions] = useState<RiderCreditTransaction[]>([]);
-  const [topupRequests, setTopupRequests] = useState<RiderCreditTopupRequest[]>([]);
-  const [claimPayouts, setClaimPayouts] = useState<ClaimPayoutItem[]>([]);
-  const [platformPromptPay, setPlatformPromptPay] = useState<PlatformPromptPayTarget>({
-    bankName: 'พร้อมเพย์บัญชีกลาง DUMRI',
-    promptPayId: '0637249191',
-    accountName: 'บริษัท ดำริ เดลิเวอรี (DUMRI Platform)',
-  });
+  const [creditBalance, setCreditBalance] = useState(initialWalletSnap?.creditBalance ?? 0);
+  const [creditPolicy, setCreditPolicy] = useState<RiderCreditWalletSnapshot | null>(
+    initialWalletSnap?.creditPolicy ?? null
+  );
+  const [creditTransactions, setCreditTransactions] = useState<RiderCreditTransaction[]>(
+    initialWalletSnap?.creditTransactions ?? []
+  );
+  const [topupRequests, setTopupRequests] = useState<RiderCreditTopupRequest[]>(
+    initialWalletSnap?.topupRequests ?? []
+  );
+  const [claimPayouts, setClaimPayouts] = useState<ClaimPayoutItem[]>(
+    initialWalletSnap?.claimPayouts ?? []
+  );
+  const [platformPromptPay, setPlatformPromptPay] = useState<PlatformPromptPayTarget>(
+    initialWalletSnap?.platformPromptPay ?? DEFAULT_PLATFORM_PROMPTPAY
+  );
 
   // Instant 0฿ Earnings -> Credit Transfer Modal
   const [showTransferModal, setShowTransferModal] = useState(false);
@@ -108,23 +180,9 @@ export default function RiderWalletScreen() {
   const [transferring, setTransferring] = useState(false);
 
   // v7.48 Live DB Rider Bonus Wallet (Month-end Bank Payout OR Instant 0฿ Prepaid Cash-Job Credit Conversion)
-  const [bonusWallet, setBonusWallet] = useState<{
-    total_earned: number;
-    converted_to_credit: number;
-    paid_monthly: number;
-    available_balance: number;
-    qualifying_single_count: number;
-    unpaired_single_count: number;
-    multishop_jobs_count: number;
-    events: Array<{
-      id: number;
-      event_type: string;
-      amount: number;
-      balance_after: number;
-      description: string;
-      created_at: string;
-    }>;
-  } | null>(null);
+  const [bonusWallet, setBonusWallet] = useState<RiderBonusWalletState | null>(
+    initialWalletSnap?.bonusWallet ?? null
+  );
   const [convertingBonus, setConvertingBonus] = useState(false);
 
   const skipInitialFocusRef = useRef<number>(0);
@@ -167,6 +225,34 @@ export default function RiderWalletScreen() {
     }, [riderId])
   );
 
+  const handlePreviewTransferSlip = async (rawUrl?: string | null) => {
+    const cleaned = String(rawUrl || '').trim();
+    if (!cleaned) return;
+    if (/^https?:\/\//i.test(cleaned)) {
+      setPreviewSlipUrl(cleaned);
+      setResolvingSlip(false);
+      setPreviewSlipModalVisible(true);
+      return;
+    }
+    setPreviewSlipUrl(null);
+    setResolvingSlip(true);
+    setPreviewSlipModalVisible(true);
+    try {
+      const resolved = await WithdrawalService.resolveTransferSlipUrl(cleaned);
+      if (!resolved) {
+        setPreviewSlipModalVisible(false);
+        showAlert('ไม่พบภาพสลิป', 'ไม่สามารถเปิดหลักฐานสลิปโอนเงินรายการนี้ได้ในขณะนี้');
+        return;
+      }
+      setPreviewSlipUrl(resolved);
+    } catch {
+      setPreviewSlipModalVisible(false);
+      showAlert('โหลดภาพสลิปไม่สำเร็จ', 'กรุณาลองแตะเปิดใหม่อีกครั้ง');
+    } finally {
+      setResolvingSlip(false);
+    }
+  };
+
   const loadWalletData = async () => {
     if (!riderId) {
       setBalance(0);
@@ -179,233 +265,291 @@ export default function RiderWalletScreen() {
       setRefreshing(false);
       return;
     }
+    const prevSnap = riderWalletCache.get(riderId);
     try {
-      setLoading(true);
+      if (!prevSnap) {
+        setLoading(true);
+      }
 
-      // 0. Load real rider plate & bank profile from Supabase
-      try {
-        const { data: rp } = await supabase
-          .from('rider_profiles')
-          .select('vehicle_plate, bank_name, bank_account, bank_account_name')
-          .eq('user_id', riderId)
-          .maybeSingle();
-        if (rp) {
-          setRiderProfileMeta({
-            vehiclePlate: rp.vehicle_plate || '',
-            bankName: rp.bank_name || 'พร้อมเพย์ (PromptPay)',
-            bankAccount: rp.bank_account || '',
-            bankAccountName: rp.bank_account_name || '',
-          });
-        }
-      } catch {}
+      const [
+        rpRes,
+        tPlusOneRes,
+        ordersRes,
+        laundryRes,
+        wListRes,
+        reviewRes,
+        creditRes,
+        claimsRes,
+        bonusRes,
+      ] = await Promise.all([
+        (async () => {
+          try {
+            return await supabase
+              .from('rider_profiles')
+              .select('vehicle_plate, bank_name, bank_account, bank_account_name')
+              .eq('user_id', riderId)
+              .maybeSingle();
+          } catch {
+            return { data: null, error: true };
+          }
+        })(),
+        WithdrawalService.getWithdrawableSummary('rider', riderId).catch(() => null),
+        (async () => {
+          try {
+            return await supabase
+              .from('orders')
+              .select(
+                'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, total_amount, payment_method, payment_status, placed_at, created_at, delivered_at, merchant_profiles(shop_name, address_text)'
+              )
+              .eq('rider_id', riderId)
+              .in('status', ['delivered', 'rider_assigned', 'picked_up', 'delivering'])
+              .order('placed_at', { ascending: false })
+              .limit(300);
+          } catch (ordFetchErr) {
+            console.warn('Rider wallet orders query note:', ordFetchErr);
+            return { data: null, error: ordFetchErr };
+          }
+        })(),
+        (async () => {
+          try {
+            return await supabase
+              .from('laundry_orders')
+              .select('*')
+              .or(`leg1_rider_id.eq.${riderId},leg2_rider_id.eq.${riderId}`)
+              .order('created_at', { ascending: false })
+              .limit(200);
+          } catch (laundryFetchErr) {
+            console.warn('Rider wallet laundry query note:', laundryFetchErr);
+            return { data: null, error: laundryFetchErr };
+          }
+        })(),
+        WithdrawalService.getAllRequests(
+          {
+            requester_type: 'rider',
+            requester_id: riderId,
+          },
+          { signSlips: false }
+        ).catch(() => null),
+        DemoStore.getRiderReviewSummary(riderId).catch(() => null),
+        RiderCreditWalletService.getCreditWallet(riderId).catch((creditErr: any) => {
+          console.warn('Credit wallet cloud sync warning:', creditErr?.message || creditErr);
+          return null;
+        }),
+        ClaimsAccountingService.getMyPartnerClaims('rider', riderId).catch(() => null),
+        (async () => {
+          try {
+            return await supabase.rpc('fn_get_my_rider_bonus_wallet');
+          } catch (bonusLoadErr: any) {
+            console.warn('Rider bonus wallet load warning:', bonusLoadErr?.message || bonusLoadErr);
+            return { data: null, error: bonusLoadErr };
+          }
+        })(),
+      ]);
 
-      // 1. Load Balance & T+1 Settlement Breakdown (Rule #24) for THIS Rider
-      const tPlusOne = await WithdrawalService.getWithdrawableSummary('rider', riderId);
-      setBalance(tPlusOne.totalBalance);
-      setWithdrawableBalance(tPlusOne.withdrawableAmount);
-      setLockedTodayBalance(tPlusOne.lockedTodayAmount);
+      // 0. Rider plate & bank profile
+      const nextMeta = rpRes?.data
+        ? {
+            vehiclePlate: rpRes.data.vehicle_plate || '',
+            bankName: rpRes.data.bank_name || 'พร้อมเพย์ (PromptPay)',
+            bankAccount: rpRes.data.bank_account || '',
+            bankAccountName: rpRes.data.bank_account_name || '',
+          }
+        : prevSnap?.riderProfileMeta ?? {
+            vehiclePlate: '',
+            bankName: 'พร้อมเพย์ (PromptPay)',
+            bankAccount: '',
+            bankAccountName: '',
+          };
+      if (rpRes?.data) {
+        setRiderProfileMeta(nextMeta);
+      }
 
-      // 2. Load Completed & Active Jobs directly for THIS Rider from Supabase `orders` (.eq('rider_id', riderId))
-      //    AND `laundry_orders` (leg1_rider_id = riderId OR leg2_rider_id = riderId) + DemoStore fallback
-      const allDemoOrders = await DemoStore.getOrders();
+      // 1. Balance & T+1 Settlement Breakdown (Rule #24)
+      const nextBalance = tPlusOneRes ? tPlusOneRes.totalBalance : prevSnap?.balance ?? 0;
+      const nextWithdrawable = tPlusOneRes
+        ? tPlusOneRes.withdrawableAmount
+        : prevSnap?.withdrawableBalance ?? 0;
+      const nextLocked = tPlusOneRes
+        ? tPlusOneRes.lockedTodayAmount
+        : prevSnap?.lockedTodayBalance ?? 0;
+      if (tPlusOneRes) {
+        setBalance(nextBalance);
+        setWithdrawableBalance(nextWithdrawable);
+        setLockedTodayBalance(nextLocked);
+      }
+
+      // 2. Completed & Active Jobs directly from Supabase `orders` + `laundry_orders` (no redundant DemoStore.getOrders())
       const completedMap = new Map<string, DemoOrder>();
       const activeMap = new Map<string, DemoOrder>();
 
-      // Seed local DemoStore fallback first so live Supabase rows overwrite cleanly
-      allDemoOrders.forEach((o) => {
-        if (Number(o.rider_id) !== Number(riderId)) return;
-        if (o.status === 'delivered') {
-          completedMap.set(`order_${o.id}`, o);
-        } else if (['rider_assigned', 'picked_up', 'delivering'].includes(o.status)) {
-          activeMap.set(`order_${o.id}`, o);
-        }
-      });
-
-      try {
-        const { data: liveRiderOrders, error: ordErr } = await supabase
-          .from('orders')
-          .select(
-            'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, total_amount, payment_method, payment_status, placed_at, created_at, delivered_at, merchant_profiles(shop_name, address_text)'
-          )
-          .eq('rider_id', riderId)
-          .in('status', ['delivered', 'rider_assigned', 'picked_up', 'delivering'])
-          .order('placed_at', { ascending: false })
-          .limit(300);
-
-        if (!ordErr && Array.isArray(liveRiderOrders)) {
-          for (const row of liveRiderOrders as any[]) {
-            const existing = completedMap.get(`order_${row.id}`) || activeMap.get(`order_${row.id}`);
-            const mp = Array.isArray(row.merchant_profiles)
-              ? row.merchant_profiles[0]
-              : row.merchant_profiles;
-            const mappedOrder: DemoOrder = {
-              ...(existing || ({} as DemoOrder)),
-              id: Number(row.id),
-              order_no: String(row.order_no || `#${row.id}`),
-              order_type: (row.service_type || existing?.order_type || 'food') as any,
-              delivery_mode: row.delivery_mode || existing?.delivery_mode || 'delivery',
-              merchant_id: Number(row.merchant_id || existing?.merchant_id || 0),
-              shop_name:
-                mp?.shop_name ||
-                existing?.shop_name ||
-                (row.service_type === 'ride'
-                  ? 'บริการเรียกรถ Dumri Ride'
-                  : row.service_type === 'parcel'
-                  ? 'ส่งพัสดุด่วน Dumri Express'
-                  : 'ร้านค้า DUMRI'),
-              shop_address: mp?.address_text || row.pickup_address || existing?.shop_address || '',
-              customer_id: Number(row.customer_id || existing?.customer_id || 0),
-              customer_name: existing?.customer_name || 'ลูกค้า DUMRI',
-              customer_phone: existing?.customer_phone || '',
-              delivery_address: row.drop_address || existing?.delivery_address || 'จุดส่งลูกค้า',
-              distance_km: Number(row.distance_km ?? existing?.distance_km ?? 0),
-              subtotal: Number(row.subtotal ?? existing?.subtotal ?? 0),
-              delivery_fee: Number(row.delivery_fee ?? existing?.delivery_fee ?? 0),
-              rider_payout: Number(
-                row.rider_payout ?? row.delivery_fee ?? existing?.rider_payout ?? 0
-              ),
-              platform_fee: Number(row.platform_fee ?? existing?.platform_fee ?? 2),
-              gp_percent: Number(existing?.gp_percent ?? 0),
-              gp_amount: Number(existing?.gp_amount ?? 0),
-              merchant_payout: Number(existing?.merchant_payout ?? 0),
-              total_amount: Number(row.total_amount ?? existing?.total_amount ?? 0),
-              payment_method: (row.payment_method || existing?.payment_method || 'promptpay') as any,
-              payment_status: (row.payment_status || existing?.payment_status || 'paid') as any,
-              status: row.status,
-              rider_id: Number(row.rider_id || riderId),
-              items: existing?.items || [],
-              placed_at: String(row.placed_at || row.created_at || existing?.placed_at || new Date().toISOString()),
-              completed_at: row.delivered_at
-                ? String(row.delivered_at)
-                : existing?.completed_at,
-            };
-            if (row.status === 'delivered') {
-              completedMap.set(`order_${row.id}`, mappedOrder);
-              activeMap.delete(`order_${row.id}`);
-            } else if (['rider_assigned', 'picked_up', 'delivering'].includes(row.status)) {
-              activeMap.set(`order_${row.id}`, mappedOrder);
-            }
+      const { data: liveRiderOrders, error: ordErr } = ordersRes;
+      if (!ordErr && Array.isArray(liveRiderOrders)) {
+        for (const row of liveRiderOrders as any[]) {
+          const mp = Array.isArray(row.merchant_profiles)
+            ? row.merchant_profiles[0]
+            : row.merchant_profiles;
+          const mappedOrder: DemoOrder = {
+            id: Number(row.id),
+            order_no: String(row.order_no || `#${row.id}`),
+            order_type: (row.service_type || 'food') as any,
+            delivery_mode: row.delivery_mode || 'delivery',
+            merchant_id: Number(row.merchant_id || 0),
+            shop_name:
+              mp?.shop_name ||
+              (row.service_type === 'ride'
+                ? 'บริการเรียกรถ Dumri Ride'
+                : row.service_type === 'parcel'
+                ? 'ส่งพัสดุด่วน Dumri Express'
+                : 'ร้านค้า DUMRI'),
+            shop_address: mp?.address_text || row.pickup_address || '',
+            customer_id: Number(row.customer_id || 0),
+            customer_name: 'ลูกค้า DUMRI',
+            customer_phone: '',
+            delivery_address: row.drop_address || 'จุดส่งลูกค้า',
+            distance_km: Number(row.distance_km ?? 0),
+            subtotal: Number(row.subtotal ?? 0),
+            delivery_fee: Number(row.delivery_fee ?? 0),
+            rider_payout: Number(row.rider_payout ?? row.delivery_fee ?? 0),
+            platform_fee: Number(row.platform_fee ?? 2),
+            gp_percent: 0,
+            gp_amount: 0,
+            merchant_payout: 0,
+            total_amount: Number(row.total_amount ?? 0),
+            payment_method: (row.payment_method || 'promptpay') as any,
+            payment_status: (row.payment_status || 'paid') as any,
+            status: row.status,
+            rider_id: Number(row.rider_id || riderId),
+            items: [],
+            placed_at: String(row.placed_at || row.created_at || new Date().toISOString()),
+            completed_at: row.delivered_at ? String(row.delivered_at) : undefined,
+          };
+          if (row.status === 'delivered') {
+            completedMap.set(`order_${row.id}`, mappedOrder);
+          } else if (['rider_assigned', 'picked_up', 'delivering'].includes(row.status)) {
+            activeMap.set(`order_${row.id}`, mappedOrder);
           }
         }
-      } catch (ordFetchErr) {
-        console.warn('Rider wallet orders query note:', ordFetchErr);
+      } else if (prevSnap) {
+        prevSnap.completedJobs
+          .filter((o) => !String(o.order_no || '').includes('(ซัก-อบ'))
+          .forEach((o) => completedMap.set(`order_${o.id}`, o));
+        prevSnap.activeJobs
+          .filter((o) => !String(o.order_no || '').includes('(ซัก-อบ'))
+          .forEach((o) => activeMap.set(`order_${o.id}`, o));
       }
 
-      try {
-        const { data: liveLaundryRows, error: laundryErr } = await supabase
-          .from('laundry_orders')
-          .select('*')
-          .or(`leg1_rider_id.eq.${riderId},leg2_rider_id.eq.${riderId}`)
-          .order('created_at', { ascending: false })
-          .limit(200);
+      const { data: liveLaundryRows, error: laundryErr } = laundryRes;
+      if (!laundryErr && Array.isArray(liveLaundryRows)) {
+        for (const lo of liveLaundryRows as any[]) {
+          if (lo.status === 'cancelled') continue;
+          const postLeg1Statuses = new Set([
+            'received_inspecting_payment',
+            'waiting_machine',
+            'washing',
+            'drying',
+            'ready_for_return',
+            'returning_to_customer',
+            'completed',
+            'delivered',
+          ]);
 
-        if (!laundryErr && Array.isArray(liveLaundryRows)) {
-          for (const lo of liveLaundryRows as any[]) {
-            if (lo.status === 'cancelled') continue;
-            const postLeg1Statuses = new Set([
-              'received_inspecting_payment',
-              'waiting_machine',
-              'washing',
-              'drying',
-              'ready_for_return',
-              'returning_to_customer',
-              'completed',
-              'delivered',
-            ]);
-
-            if (Number(lo.leg1_rider_id) === Number(riderId)) {
-              const leg1Done =
-                ['dropped_at_shop', 'completed', 'delivered'].includes(String(lo.leg1_status || '')) ||
-                (postLeg1Statuses.has(String(lo.status || '')) &&
-                  !['assigned', 'picked_up'].includes(String(lo.leg1_status || '')));
-              const leg1Active =
-                !leg1Done && ['assigned', 'picked_up'].includes(String(lo.leg1_status || ''));
-              const leg1Fee = Number(lo.leg1_delivery_fee ?? 0);
-              const leg1Entry: DemoOrder = {
-                id: Number(lo.id) * 10 + 1,
-                order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 1)`,
-                order_type: 'parcel' as any,
-                merchant_id: Number(lo.merchant_id || 0),
-                shop_name: `${lo.customer_name || 'ลูกค้า'} → ${lo.shop_name || 'ร้านซัก-อบ'}`,
-                shop_address: lo.pickup_address || '',
-                customer_id: Number(lo.customer_id || 0),
-                customer_name: lo.shop_name || 'ร้านซัก-อบ',
-                customer_phone: lo.customer_phone || '',
-                delivery_address: lo.shop_address || 'ร้านซัก-อบผ้า',
-                distance_km: Number(lo.distance_km ?? 0),
-                subtotal: 0,
-                delivery_fee: leg1Fee,
-                rider_payout: leg1Fee,
-                platform_fee: 0,
-                gp_percent: 0,
-                gp_amount: 0,
-                merchant_payout: 0,
-                total_amount: leg1Fee,
-                payment_method: 'promptpay' as any,
-                payment_status: 'paid' as any,
-                status: leg1Done ? 'delivered' : 'delivering',
-                rider_id: riderId,
-                items: [],
-                placed_at: String(lo.created_at || new Date().toISOString()),
-                completed_at: String(
-                  lo.leg1_dropped_at || lo.updated_at || lo.created_at || new Date().toISOString()
-                ),
-              };
-              if (leg1Done) {
-                completedMap.set(`laundry_leg1_${lo.id}`, leg1Entry);
-              } else if (leg1Active) {
-                activeMap.set(`laundry_leg1_${lo.id}`, leg1Entry);
-              }
+          if (Number(lo.leg1_rider_id) === Number(riderId)) {
+            const leg1Done =
+              ['dropped_at_shop', 'completed', 'delivered'].includes(String(lo.leg1_status || '')) ||
+              (postLeg1Statuses.has(String(lo.status || '')) &&
+                !['assigned', 'picked_up'].includes(String(lo.leg1_status || '')));
+            const leg1Active =
+              !leg1Done && ['assigned', 'picked_up'].includes(String(lo.leg1_status || ''));
+            const leg1Fee = Number(lo.leg1_delivery_fee ?? 0);
+            const leg1Entry: DemoOrder = {
+              id: Number(lo.id) * 10 + 1,
+              order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 1)`,
+              order_type: 'parcel' as any,
+              merchant_id: Number(lo.merchant_id || 0),
+              shop_name: `${lo.customer_name || 'ลูกค้า'} → ${lo.shop_name || 'ร้านซัก-อบ'}`,
+              shop_address: lo.pickup_address || '',
+              customer_id: Number(lo.customer_id || 0),
+              customer_name: lo.shop_name || 'ร้านซัก-อบ',
+              customer_phone: lo.customer_phone || '',
+              delivery_address: lo.shop_address || 'ร้านซัก-อบผ้า',
+              distance_km: Number(lo.distance_km ?? 0),
+              subtotal: 0,
+              delivery_fee: leg1Fee,
+              rider_payout: leg1Fee,
+              platform_fee: 0,
+              gp_percent: 0,
+              gp_amount: 0,
+              merchant_payout: 0,
+              total_amount: leg1Fee,
+              payment_method: 'promptpay' as any,
+              payment_status: 'paid' as any,
+              status: leg1Done ? 'delivered' : 'delivering',
+              rider_id: riderId,
+              items: [],
+              placed_at: String(lo.created_at || new Date().toISOString()),
+              completed_at: String(
+                lo.leg1_dropped_at || lo.updated_at || lo.created_at || new Date().toISOString()
+              ),
+            };
+            if (leg1Done) {
+              completedMap.set(`laundry_leg1_${lo.id}`, leg1Entry);
+            } else if (leg1Active) {
+              activeMap.set(`laundry_leg1_${lo.id}`, leg1Entry);
             }
+          }
 
-            if (Number(lo.leg2_rider_id) === Number(riderId)) {
-              const leg2Done =
-                ['delivered', 'completed'].includes(String(lo.leg2_status || '')) ||
-                ['completed', 'delivered'].includes(String(lo.status || ''));
-              const leg2Active =
-                !leg2Done &&
-                ['assigned', 'picked_up', 'delivering'].includes(String(lo.leg2_status || ''));
-              const leg2Fee = Number(lo.leg2_delivery_fee ?? 0);
-              const leg2Entry: DemoOrder = {
-                id: Number(lo.id) * 10 + 2,
-                order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 2)`,
-                order_type: 'parcel' as any,
-                merchant_id: Number(lo.merchant_id || 0),
-                shop_name: lo.shop_name || 'ร้านซัก-อบผ้า',
-                shop_address: lo.shop_address || '',
-                customer_id: Number(lo.customer_id || 0),
-                customer_name: lo.customer_name || 'ลูกค้า DUMRI',
-                customer_phone: lo.customer_phone || '',
-                delivery_address: lo.pickup_address || 'บ้านลูกค้า',
-                distance_km: Number(lo.distance_km ?? 0),
-                subtotal: 0,
-                delivery_fee: leg2Fee,
-                rider_payout: leg2Fee,
-                platform_fee: 0,
-                gp_percent: 0,
-                gp_amount: 0,
-                merchant_payout: 0,
-                total_amount: leg2Fee,
-                payment_method: 'promptpay' as any,
-                payment_status: 'paid' as any,
-                status: leg2Done ? 'delivered' : 'delivering',
-                rider_id: riderId,
-                items: [],
-                placed_at: String(lo.created_at || new Date().toISOString()),
-                completed_at: String(
-                  lo.leg2_delivered_at || lo.completed_at || lo.updated_at || lo.created_at || new Date().toISOString()
-                ),
-              };
-              if (leg2Done) {
-                completedMap.set(`laundry_leg2_${lo.id}`, leg2Entry);
-              } else if (leg2Active) {
-                activeMap.set(`laundry_leg2_${lo.id}`, leg2Entry);
-              }
+          if (Number(lo.leg2_rider_id) === Number(riderId)) {
+            const leg2Done =
+              ['delivered', 'completed'].includes(String(lo.leg2_status || '')) ||
+              ['completed', 'delivered'].includes(String(lo.status || ''));
+            const leg2Active =
+              !leg2Done &&
+              ['assigned', 'picked_up', 'delivering'].includes(String(lo.leg2_status || ''));
+            const leg2Fee = Number(lo.leg2_delivery_fee ?? 0);
+            const leg2Entry: DemoOrder = {
+              id: Number(lo.id) * 10 + 2,
+              order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 2)`,
+              order_type: 'parcel' as any,
+              merchant_id: Number(lo.merchant_id || 0),
+              shop_name: lo.shop_name || 'ร้านซัก-อบผ้า',
+              shop_address: lo.shop_address || '',
+              customer_id: Number(lo.customer_id || 0),
+              customer_name: lo.customer_name || 'ลูกค้า DUMRI',
+              customer_phone: lo.customer_phone || '',
+              delivery_address: lo.pickup_address || 'บ้านลูกค้า',
+              distance_km: Number(lo.distance_km ?? 0),
+              subtotal: 0,
+              delivery_fee: leg2Fee,
+              rider_payout: leg2Fee,
+              platform_fee: 0,
+              gp_percent: 0,
+              gp_amount: 0,
+              merchant_payout: 0,
+              total_amount: leg2Fee,
+              payment_method: 'promptpay' as any,
+              payment_status: 'paid' as any,
+              status: leg2Done ? 'delivered' : 'delivering',
+              rider_id: riderId,
+              items: [],
+              placed_at: String(lo.created_at || new Date().toISOString()),
+              completed_at: String(
+                lo.leg2_delivered_at || lo.completed_at || lo.updated_at || lo.created_at || new Date().toISOString()
+              ),
+            };
+            if (leg2Done) {
+              completedMap.set(`laundry_leg2_${lo.id}`, leg2Entry);
+            } else if (leg2Active) {
+              activeMap.set(`laundry_leg2_${lo.id}`, leg2Entry);
             }
           }
         }
-      } catch (laundryFetchErr) {
-        console.warn('Rider wallet laundry query note:', laundryFetchErr);
+      } else if (prevSnap) {
+        prevSnap.completedJobs
+          .filter((o) => String(o.order_no || '').includes('(ซัก-อบ'))
+          .forEach((o, i) => completedMap.set(`laundry_prev_done_${o.id}_${i}`, o));
+        prevSnap.activeJobs
+          .filter((o) => String(o.order_no || '').includes('(ซัก-อบ'))
+          .forEach((o, i) => activeMap.set(`laundry_prev_act_${o.id}_${i}`, o));
       }
 
       const sortedCompleted = Array.from(completedMap.values()).sort(
@@ -413,60 +557,80 @@ export default function RiderWalletScreen() {
           new Date(b.completed_at || b.placed_at).getTime() -
           new Date(a.completed_at || a.placed_at).getTime()
       );
+      const nextActiveJobs = Array.from(activeMap.values());
       setCompletedJobs(sortedCompleted);
-      setActiveJobs(Array.from(activeMap.values()));
+      setActiveJobs(nextActiveJobs);
 
-      // 3. Load Withdrawal Requests for THIS Rider
-      const wList = await WithdrawalService.getAllRequests({
-        requester_type: 'rider',
-        requester_id: riderId,
+      // 3. Withdrawal Requests (lazy slip signing on tap!)
+      const nextWithdrawals = wListRes ?? prevSnap?.riderWithdrawals ?? [];
+      if (wListRes) {
+        setRiderWithdrawals(wListRes);
+      }
+
+      // 4. Customer review score
+      const nextReview = reviewRes ?? prevSnap?.riderReview ?? { average: 0, count: 0, newCount: 0 };
+      if (reviewRes) {
+        setRiderReview(reviewRes);
+      }
+
+      // 5. Dual-Wallet Credit Balance, Policy, Transactions & Top-Up Requests
+      const nextCreditBalance = creditRes ? creditRes.creditBalance || 0 : prevSnap?.creditBalance ?? 0;
+      const nextCreditPolicy = creditRes ?? prevSnap?.creditPolicy ?? null;
+      const nextCreditTxs = creditRes ? creditRes.transactions || [] : prevSnap?.creditTransactions ?? [];
+      const nextTopups = creditRes ? creditRes.topupRequests || [] : prevSnap?.topupRequests ?? [];
+      const nextPromptPay = creditRes?.platformPromptPay ?? prevSnap?.platformPromptPay ?? DEFAULT_PLATFORM_PROMPTPAY;
+      if (creditRes) {
+        setCreditBalance(nextCreditBalance);
+        setCreditPolicy(nextCreditPolicy);
+        setCreditTransactions(nextCreditTxs);
+        setTopupRequests(nextTopups);
+        if (creditRes.platformPromptPay) {
+          setPlatformPromptPay(creditRes.platformPromptPay);
+        }
+      }
+
+      // 6. Claim payouts
+      const nextClaims = claimsRes ?? prevSnap?.claimPayouts ?? [];
+      if (claimsRes) {
+        setClaimPayouts(claimsRes);
+      }
+
+      // 7. Authoritative Rider Bonus Wallet (`fn_get_my_rider_bonus_wallet`)
+      let nextBonusWallet = prevSnap?.bonusWallet ?? null;
+      if (!bonusRes?.error && bonusRes?.data) {
+        const bRow: any = Array.isArray(bonusRes.data) ? bonusRes.data[0] : bonusRes.data;
+        if (bRow) {
+          nextBonusWallet = {
+            total_earned: Number(bRow.total_earned || 0),
+            converted_to_credit: Number(bRow.converted_to_credit || 0),
+            paid_monthly: Number(bRow.paid_monthly || 0),
+            available_balance: Number(bRow.available_balance || 0),
+            qualifying_single_count: Number(bRow.qualifying_single_count || 0),
+            unpaired_single_count: Number(bRow.unpaired_single_count || 0),
+            multishop_jobs_count: Number(bRow.multishop_jobs_count || 0),
+            events: Array.isArray(bRow.events) ? bRow.events : [],
+          };
+          setBonusWallet(nextBonusWallet);
+        }
+      }
+
+      riderWalletCache.set(riderId, {
+        riderProfileMeta: nextMeta,
+        balance: nextBalance,
+        withdrawableBalance: nextWithdrawable,
+        lockedTodayBalance: nextLocked,
+        completedJobs: sortedCompleted,
+        activeJobs: nextActiveJobs,
+        riderWithdrawals: nextWithdrawals,
+        riderReview: nextReview,
+        creditBalance: nextCreditBalance,
+        creditPolicy: nextCreditPolicy,
+        creditTransactions: nextCreditTxs,
+        topupRequests: nextTopups,
+        claimPayouts: nextClaims,
+        platformPromptPay: nextPromptPay,
+        bonusWallet: nextBonusWallet,
       });
-      setRiderWithdrawals(wList);
-
-      // 4. Load customer review score for THIS Rider
-      const reviewSummary = await DemoStore.getRiderReviewSummary(riderId);
-      setRiderReview(reviewSummary);
-
-      // 5. Load Dual-Wallet Credit Balance, Policy, Transactions & Top-Up Requests from Supabase Cloud
-      try {
-        const creditSnap = await RiderCreditWalletService.getCreditWallet(riderId);
-        setCreditBalance(creditSnap.creditBalance || 0);
-        setCreditPolicy(creditSnap);
-        setCreditTransactions(creditSnap.transactions || []);
-        setTopupRequests(creditSnap.topupRequests || []);
-        if (creditSnap.platformPromptPay) {
-          setPlatformPromptPay(creditSnap.platformPromptPay);
-        }
-      } catch (creditErr: any) {
-        console.warn('Credit wallet cloud sync warning:', creditErr?.message || creditErr);
-      }
-
-      try {
-        const claims = await ClaimsAccountingService.getMyPartnerClaims('rider', riderId);
-        setClaimPayouts(claims);
-      } catch {}
-
-      // 6. Load Authoritative Rider Bonus Wallet (`fn_get_my_rider_bonus_wallet`)
-      try {
-        const { data: bonusData, error: bonusErr } = await supabase.rpc('fn_get_my_rider_bonus_wallet');
-        if (!bonusErr && bonusData) {
-          const bRow: any = Array.isArray(bonusData) ? bonusData[0] : bonusData;
-          if (bRow) {
-            setBonusWallet({
-              total_earned: Number(bRow.total_earned || 0),
-              converted_to_credit: Number(bRow.converted_to_credit || 0),
-              paid_monthly: Number(bRow.paid_monthly || 0),
-              available_balance: Number(bRow.available_balance || 0),
-              qualifying_single_count: Number(bRow.qualifying_single_count || 0),
-              unpaired_single_count: Number(bRow.unpaired_single_count || 0),
-              multishop_jobs_count: Number(bRow.multishop_jobs_count || 0),
-              events: Array.isArray(bRow.events) ? bRow.events : [],
-            });
-          }
-        }
-      } catch (bonusLoadErr: any) {
-        console.warn('Rider bonus wallet load warning:', bonusLoadErr?.message || bonusLoadErr);
-      }
     } catch (err: any) {
       console.warn('Error loading rider wallet:', err.message);
     } finally {
@@ -581,11 +745,16 @@ export default function RiderWalletScreen() {
         account_holder_name: riderProfileMeta.bankAccountName || riderName,
       });
 
-      const updatedSummary = await WithdrawalService.getWithdrawableSummary('rider', riderId);
-      const updatedList = await WithdrawalService.getAllRequests({
-        requester_type: 'rider',
-        requester_id: riderId,
-      });
+      const [updatedSummary, updatedList] = await Promise.all([
+        WithdrawalService.getWithdrawableSummary('rider', riderId),
+        WithdrawalService.getAllRequests(
+          {
+            requester_type: 'rider',
+            requester_id: riderId,
+          },
+          { signSlips: false }
+        ),
+      ]);
       setBalance(updatedSummary.totalBalance);
       setWithdrawableBalance(updatedSummary.withdrawableAmount);
       setLockedTodayBalance(updatedSummary.lockedTodayAmount);
@@ -798,6 +967,22 @@ export default function RiderWalletScreen() {
           />
         }
       >
+        {loading && !riderWalletCache.has(riderId) ? (
+          <View
+            style={{
+              paddingVertical: 64,
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 10,
+            }}
+          >
+            <ActivityIndicator size="large" color="#FACC15" />
+            <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#475569' }}>
+              กำลังโหลดข้อมูลกระเป๋าเงิน...
+            </Text>
+          </View>
+        ) : (
+          <>
         {claimPayouts.length > 0 && (
           <View
             style={{
@@ -1032,7 +1217,7 @@ export default function RiderWalletScreen() {
                     </Text>
                   </View>
                   <TouchableOpacity
-                    onPress={() => setPreviewSlipUrl(req.slip_url)}
+                    onPress={() => void handlePreviewTransferSlip(req.slip_url)}
                     style={{ paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#334155', borderRadius: 6 }}
                   >
                     <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FDE047' }}>ดูสลิป</Text>
@@ -1631,13 +1816,24 @@ export default function RiderWalletScreen() {
                     {req.transfer_slip_url && (
                       <TouchableOpacity
                         style={styles.riderSlipThumbRow}
-                        onPress={() => setPreviewSlipUrl(req.transfer_slip_url || null)}
+                        onPress={() => void handlePreviewTransferSlip(req.transfer_slip_url)}
                         activeOpacity={0.8}
                       >
-                        <Image
-                          source={{ uri: req.transfer_slip_url }}
-                          style={styles.riderSlipThumbImg}
-                        />
+                        {/^https?:\/\//i.test(req.transfer_slip_url) ? (
+                          <Image
+                            source={{ uri: req.transfer_slip_url }}
+                            style={styles.riderSlipThumbImg}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.riderSlipThumbImg,
+                              { alignItems: 'center', justifyContent: 'center' },
+                            ]}
+                          >
+                            <Text style={{ fontSize: 16 }}>🧾</Text>
+                          </View>
+                        )}
                         <Text style={styles.riderSlipThumbLabel}>🖼️ ดูภาพสลิปโอนเงินจาก Super Admin ↗</Text>
                       </TouchableOpacity>
                     )}
@@ -1660,6 +1856,8 @@ export default function RiderWalletScreen() {
         <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
           <Text style={styles.logoutText}>ออกจากระบบ</Text>
         </TouchableOpacity>
+          </>
+        )}
       </ScrollView>
 
       {/* Withdrawal Modal */}
@@ -1937,15 +2135,31 @@ export default function RiderWalletScreen() {
 
       {/* Slip Proof Fullscreen Viewer Modal */}
       <Modal
-        visible={!!previewSlipUrl}
+        visible={previewSlipModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setPreviewSlipUrl(null)}
+        onRequestClose={() => {
+          setPreviewSlipModalVisible(false);
+          setPreviewSlipUrl(null);
+          setResolvingSlip(false);
+        }}
       >
         <View style={styles.riderSlipModalOverlay}>
           <View style={styles.riderSlipModalCard}>
             <Text style={styles.riderSlipModalTitle}>🖼️ หลักฐานสลิปโอนเงินจาก Super Admin</Text>
-            {previewSlipUrl ? (
+            {resolvingSlip ? (
+              <View
+                style={[
+                  styles.riderSlipModalImage,
+                  { alignItems: 'center', justifyContent: 'center', gap: 8 },
+                ]}
+              >
+                <ActivityIndicator size="large" color="#FACC15" />
+                <Text style={{ fontSize: 12.5, color: '#475569', fontWeight: '700' }}>
+                  กำลังเปิดภาพสลิป...
+                </Text>
+              </View>
+            ) : previewSlipUrl ? (
               <Image
                 source={{ uri: previewSlipUrl }}
                 style={styles.riderSlipModalImage}
@@ -1954,7 +2168,11 @@ export default function RiderWalletScreen() {
             ) : null}
             <TouchableOpacity
               style={styles.riderSlipModalCloseBtn}
-              onPress={() => setPreviewSlipUrl(null)}
+              onPress={() => {
+                setPreviewSlipModalVisible(false);
+                setPreviewSlipUrl(null);
+                setResolvingSlip(false);
+              }}
             >
               <Text style={styles.riderSlipModalCloseText}>ปิดภาพสลิป</Text>
             </TouchableOpacity>

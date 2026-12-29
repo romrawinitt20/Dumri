@@ -14,8 +14,10 @@ const activePromoCache = new Map<number, { items: StorePromotion[]; fetchedAt: n
 const inFlightActivePromos = new Map<number, Promise<StorePromotion[]>>();
 let allActivePromoCache: { map: Record<number, StorePromotion[]>; fetchedAt: number } | null = null;
 let inFlightAllActivePromos: Promise<Record<number, StorePromotion[]>> | null = null;
+let promoCacheVersion = 0;
 
 function invalidatePromotionCaches(merchantId?: number) {
+  promoCacheVersion += 1;
   if (merchantId) {
     promoFetchedAt.delete(merchantId);
     activePromoCache.delete(merchantId);
@@ -162,6 +164,17 @@ export function getPromotionSummaryText(p: StorePromotion, lang: AppLanguage = '
 }
 
 export class PromotionService {
+  static clearMemoryCache(): void {
+    promoCacheVersion += 1;
+    cacheByMerchant.clear();
+    promoFetchedAt.clear();
+    inFlightPromos.clear();
+    activePromoCache.clear();
+    inFlightActivePromos.clear();
+    allActivePromoCache = null;
+    inFlightAllActivePromos = null;
+  }
+
   static subscribe(listener: PromotionListener): () => void {
     listeners.add(listener);
     return () => {
@@ -196,6 +209,7 @@ export class PromotionService {
       return inFlight;
     }
 
+    const startVersion = promoCacheVersion;
     const flight = (async () => {
       const { data, error } = await supabase
         .from('merchant_promotions')
@@ -211,11 +225,15 @@ export class PromotionService {
         return cacheByMerchant.get(merchantId) || [];
       }
       const mapped = (data || []).map(mapRow);
-      cacheByMerchant.set(merchantId, mapped);
-      promoFetchedAt.set(merchantId, Date.now());
+      if (promoCacheVersion === startVersion) {
+        cacheByMerchant.set(merchantId, mapped);
+        promoFetchedAt.set(merchantId, Date.now());
+      }
       return mapped;
     })().finally(() => {
-      inFlightPromos.delete(merchantId);
+      if (inFlightPromos.get(merchantId) === flight) {
+        inFlightPromos.delete(merchantId);
+      }
     });
     inFlightPromos.set(merchantId, flight);
     return flight;
@@ -235,6 +253,7 @@ export class PromotionService {
       return inFlight;
     }
 
+    const startVersion = promoCacheVersion;
     const flight = (async () => {
       const { data, error } = await supabase
         .from('merchant_promotions')
@@ -250,10 +269,14 @@ export class PromotionService {
       }
       const nowMs = Date.now();
       const filtered = (data || []).map(mapRow).filter((p) => isPromotionWithinWindow(p, nowMs));
-      activePromoCache.set(merchantId, { items: filtered, fetchedAt: nowMs });
+      if (promoCacheVersion === startVersion) {
+        activePromoCache.set(merchantId, { items: filtered, fetchedAt: nowMs });
+      }
       return filtered;
     })().finally(() => {
-      inFlightActivePromos.delete(merchantId);
+      if (inFlightActivePromos.get(merchantId) === flight) {
+        inFlightActivePromos.delete(merchantId);
+      }
     });
     inFlightActivePromos.set(merchantId, flight);
     return flight;
@@ -286,6 +309,7 @@ export class PromotionService {
       return result;
     }
 
+    const startVersion = promoCacheVersion;
     const { data, error } = await supabase
       .from('merchant_promotions')
       .select(
@@ -307,7 +331,9 @@ export class PromotionService {
         grouped[p.merchant_id].push(p);
       }
       for (const id of missingIds) {
-        activePromoCache.set(id, { items: grouped[id], fetchedAt: checkMs });
+        if (promoCacheVersion === startVersion) {
+          activePromoCache.set(id, { items: grouped[id], fetchedAt: checkMs });
+        }
         result[id] = grouped[id];
       }
     } else {
@@ -330,7 +356,8 @@ export class PromotionService {
       return inFlightAllActivePromos;
     }
 
-    inFlightAllActivePromos = (async () => {
+    const startVersion = promoCacheVersion;
+    const flight = (async () => {
       const map: Record<number, StorePromotion[]> = {};
       const { data, error } = await supabase
         .from('merchant_promotions')
@@ -349,12 +376,23 @@ export class PromotionService {
         if (!map[p.merchant_id]) map[p.merchant_id] = [];
         map[p.merchant_id].push(p);
       }
-      allActivePromoCache = { map, fetchedAt: nowMs };
+      if (promoCacheVersion === startVersion) {
+        for (const [merchantIdKey, items] of Object.entries(map)) {
+          const mid = Number(merchantIdKey);
+          if (Number.isFinite(mid) && mid > 0) {
+            activePromoCache.set(mid, { items, fetchedAt: nowMs });
+          }
+        }
+        allActivePromoCache = { map, fetchedAt: nowMs };
+      }
       return map;
     })().finally(() => {
-      inFlightAllActivePromos = null;
+      if (inFlightAllActivePromos === flight) {
+        inFlightAllActivePromos = null;
+      }
     });
-    return inFlightAllActivePromos;
+    inFlightAllActivePromos = flight;
+    return flight;
   }
 
   /**

@@ -153,6 +153,14 @@ let settingsFetchedAt = 0;
 let inFlightGetSettings: Promise<PlatformFinancialSettings> | null = null;
 const SETTINGS_CACHE_TTL_MS = 60_000;
 
+const EFFECTIVE_TIER_CACHE_TTL_MS = 30_000;
+const effectiveTierCache = new Map<
+  number,
+  { data: MerchantEffectiveTierInfo; fetchedAt: number }
+>();
+const inFlightEffectiveTier = new Map<number, Promise<MerchantEffectiveTierInfo>>();
+let effectiveTierCacheEpoch = 0;
+
 export type PlatformSettingsListener = (settings: PlatformFinancialSettings) => void;
 const listeners: Set<PlatformSettingsListener> = new Set();
 
@@ -180,6 +188,14 @@ export interface MerchantEffectiveTierInfo extends MerchantGpTierInfo {
 }
 
 export class PlatformSettingsService {
+  static clearMemoryCache(): void {
+    settingsFetchedAt = 0;
+    inFlightGetSettings = null;
+    effectiveTierCacheEpoch += 1;
+    effectiveTierCache.clear();
+    inFlightEffectiveTier.clear();
+  }
+
   /**
    * Initializes / loads settings from AsyncStorage into memory cache (60s TTL + in-flight dedup).
    */
@@ -297,120 +313,143 @@ export class PlatformSettingsService {
   static async resolveMerchantEffectiveTier(
     merchantId?: number | null
   ): Promise<MerchantEffectiveTierInfo> {
-    const settings = await this.getSettings();
-    const t1Max = sanitizeNumber(settings.gp_tier_1_max_orders, 500, 1, 1000000);
-    const t2Max = Math.max(t1Max + 1, sanitizeNumber(settings.gp_tier_2_max_orders, 1000, 2, 1000000));
-    const merchantFeeAmount =
-      settings.merchant_fee_enabled && settings.merchant_fee_type !== 'none'
-        ? this.calculateMerchantPlatformFee(100)
-        : 0;
+    const mId = merchantId && Number(merchantId) > 0 ? Number(merchantId) : 0;
+    const cached = effectiveTierCache.get(mId);
+    if (cached && Date.now() - cached.fetchedAt < EFFECTIVE_TIER_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const inFlight = inFlightEffectiveTier.get(mId);
+    if (inFlight) {
+      return inFlight;
+    }
 
-    let monthlyOrders = 0;
-    let assignedTierRow: {
-      id: number;
-      name: string;
-      min_monthly_orders: number;
-      gp_percent: number;
-    } | null = null;
+    const startEpoch = effectiveTierCacheEpoch;
+    const flight = (async (): Promise<MerchantEffectiveTierInfo> => {
+      const settings = await this.getSettings();
+      const t1Max = sanitizeNumber(settings.gp_tier_1_max_orders, 500, 1, 1000000);
+      const t2Max = Math.max(t1Max + 1, sanitizeNumber(settings.gp_tier_2_max_orders, 1000, 2, 1000000));
+      const merchantFeeAmount =
+        settings.merchant_fee_enabled && settings.merchant_fee_type !== 'none'
+          ? this.calculateMerchantPlatformFee(100)
+          : 0;
 
-    if (merchantId && merchantId > 0) {
-      try {
-        const startOfMonth = new Date();
-        startOfMonth.setDate(1);
-        startOfMonth.setHours(0, 0, 0, 0);
+      let monthlyOrders = 0;
+      let assignedTierRow: {
+        id: number;
+        name: string;
+        min_monthly_orders: number;
+        gp_percent: number;
+      } | null = null;
 
-        const [profRes, ordersRes] = await Promise.all([
-          supabase
-            .from('merchant_profiles')
-            .select('gp_tier_id')
-            .eq('user_id', merchantId)
-            .maybeSingle(),
-          supabase
-            .from('orders')
-            .select('id', { count: 'exact', head: true })
-            .eq('merchant_id', merchantId)
-            .gte('placed_at', startOfMonth.toISOString())
-            .not('status', 'in', '(pending_payment,cancelled,merchant_rejected)'),
-        ]);
+      if (mId > 0) {
+        try {
+          const startOfMonth = new Date();
+          startOfMonth.setDate(1);
+          startOfMonth.setHours(0, 0, 0, 0);
 
-        if (typeof ordersRes.count === 'number') {
-          monthlyOrders = Math.max(0, ordersRes.count);
-        }
+          const [profRes, ordersRes] = await Promise.all([
+            supabase
+              .from('merchant_profiles')
+              .select('gp_tier_id')
+              .eq('user_id', mId)
+              .maybeSingle(),
+            supabase
+              .from('orders')
+              .select('id', { count: 'exact', head: true })
+              .eq('merchant_id', mId)
+              .gte('placed_at', startOfMonth.toISOString())
+              .not('status', 'in', '(pending_payment,cancelled,merchant_rejected)'),
+          ]);
 
-        const tierId = Number(profRes.data?.gp_tier_id || 0);
-        if (tierId > 0) {
-          const { data: tierData } = await supabase
-            .from('gp_tiers')
-            .select('id, name, min_monthly_orders, gp_percent')
-            .eq('id', tierId)
-            .maybeSingle();
-          if (tierData) {
-            assignedTierRow = {
-              id: Number(tierData.id),
-              name: String(tierData.name || 'ระดับที่กำหนด'),
-              min_monthly_orders: Number(tierData.min_monthly_orders || 0),
-              gp_percent: Number(tierData.gp_percent ?? settings.gp_tier_1_percent ?? 5),
-            };
+          if (typeof ordersRes.count === 'number') {
+            monthlyOrders = Math.max(0, ordersRes.count);
           }
+
+          const tierId = Number(profRes.data?.gp_tier_id || 0);
+          if (tierId > 0) {
+            const { data: tierData } = await supabase
+              .from('gp_tiers')
+              .select('id, name, min_monthly_orders, gp_percent')
+              .eq('id', tierId)
+              .maybeSingle();
+            if (tierData) {
+              assignedTierRow = {
+                id: Number(tierData.id),
+                name: String(tierData.name || 'ระดับที่กำหนด'),
+                min_monthly_orders: Number(tierData.min_monthly_orders || 0),
+                gp_percent: Number(tierData.gp_percent ?? settings.gp_tier_1_percent ?? 5),
+              };
+            }
+          }
+        } catch {
+          // Fallback cleanly to cached live platform settings
         }
-      } catch {
-        // Fallback cleanly to cached live platform settings
       }
-    }
 
-    const baseTier = this.getMerchantGpTier(monthlyOrders);
-    let activeTierNum: 1 | 2 | 3 = baseTier.tier;
-    let tierName = baseTier.tierName;
-    let gpPercent = baseTier.gpPercent;
-    let source: 'assigned_tier' | 'monthly_orders' = 'monthly_orders';
+      const baseTier = this.getMerchantGpTier(monthlyOrders);
+      let activeTierNum: 1 | 2 | 3 = baseTier.tier;
+      let tierName = baseTier.tierName;
+      let gpPercent = baseTier.gpPercent;
+      let source: 'assigned_tier' | 'monthly_orders' = 'monthly_orders';
 
-    if (assignedTierRow) {
-      source = 'assigned_tier';
-      tierName = assignedTierRow.name;
-      gpPercent = assignedTierRow.gp_percent;
-      if (assignedTierRow.min_monthly_orders >= t2Max || tierName.includes('ยอดนิยม')) {
-        activeTierNum = 3;
-      } else if (assignedTierRow.min_monthly_orders >= t1Max || tierName.includes('ทั่วไป')) {
-        activeTierNum = 2;
-      } else {
-        activeTierNum = 1;
+      if (assignedTierRow) {
+        source = 'assigned_tier';
+        tierName = assignedTierRow.name;
+        gpPercent = assignedTierRow.gp_percent;
+        if (assignedTierRow.min_monthly_orders >= t2Max || tierName.includes('ยอดนิยม')) {
+          activeTierNum = 3;
+        } else if (assignedTierRow.min_monthly_orders >= t1Max || tierName.includes('ทั่วไป')) {
+          activeTierNum = 2;
+        } else {
+          activeTierNum = 1;
+        }
       }
-    }
 
-    const tierLadder = [
-      {
-        tier: 1 as const,
-        label: 'ขั้น 1: ร้านใหม่',
-        rangeText: `0 - ${t1Max - 1} ออเดอร์/เดือน`,
-        gpPercent: sanitizeNumber(settings.gp_tier_1_percent, 5, 0, 100),
-        isCurrent: activeTierNum === 1,
-      },
-      {
-        tier: 2 as const,
-        label: 'ขั้น 2: ร้านทั่วไป',
-        rangeText: `${t1Max} - ${t2Max - 1} ออเดอร์/เดือน`,
-        gpPercent: sanitizeNumber(settings.gp_tier_2_percent, 7, 0, 100),
-        isCurrent: activeTierNum === 2,
-      },
-      {
-        tier: 3 as const,
-        label: 'ขั้น 3: ร้านยอดนิยม',
-        rangeText: `${t2Max}+ ออเดอร์/เดือน`,
-        gpPercent: sanitizeNumber(settings.gp_tier_3_percent, 10, 0, 100),
-        isCurrent: activeTierNum === 3,
-      },
-    ];
+      const tierLadder = [
+        {
+          tier: 1 as const,
+          label: 'ขั้น 1: ร้านใหม่',
+          rangeText: `0 - ${t1Max - 1} ออเดอร์/เดือน`,
+          gpPercent: sanitizeNumber(settings.gp_tier_1_percent, 5, 0, 100),
+          isCurrent: activeTierNum === 1,
+        },
+        {
+          tier: 2 as const,
+          label: 'ขั้น 2: ร้านทั่วไป',
+          rangeText: `${t1Max} - ${t2Max - 1} ออเดอร์/เดือน`,
+          gpPercent: sanitizeNumber(settings.gp_tier_2_percent, 7, 0, 100),
+          isCurrent: activeTierNum === 2,
+        },
+        {
+          tier: 3 as const,
+          label: 'ขั้น 3: ร้านยอดนิยม',
+          rangeText: `${t2Max}+ ออเดอร์/เดือน`,
+          gpPercent: sanitizeNumber(settings.gp_tier_3_percent, 10, 0, 100),
+          isCurrent: activeTierNum === 3,
+        },
+      ];
 
-    return {
-      ...baseTier,
-      tier: activeTierNum,
-      tierName,
-      gpPercent,
-      monthlyOrders,
-      source,
-      merchantFeeAmount,
-      tierLadder,
-    };
+      const result: MerchantEffectiveTierInfo = {
+        ...baseTier,
+        tier: activeTierNum,
+        tierName,
+        gpPercent,
+        monthlyOrders,
+        source,
+        merchantFeeAmount,
+        tierLadder,
+      };
+      if (effectiveTierCacheEpoch === startEpoch) {
+        effectiveTierCache.set(mId, { data: result, fetchedAt: Date.now() });
+      }
+      return result;
+    })().finally(() => {
+      if (inFlightEffectiveTier.get(mId) === flight) {
+        inFlightEffectiveTier.delete(mId);
+      }
+    });
+    inFlightEffectiveTier.set(mId, flight);
+    return flight;
   }
 
 
@@ -485,6 +524,9 @@ export class PlatformSettingsService {
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(updated));
     cachedSettings = updated;
     settingsFetchedAt = 0;
+    effectiveTierCacheEpoch += 1;
+    effectiveTierCache.clear();
+    inFlightEffectiveTier.clear();
     // Sync directly to Supabase Cloud (public.app_settings via Super Admin RLS) so every device uses the exact same GP & fees
     try {
       await supabase.from('app_settings').upsert(
@@ -535,6 +577,9 @@ export class PlatformSettingsService {
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(reset));
     cachedSettings = reset;
     settingsFetchedAt = 0;
+    effectiveTierCacheEpoch += 1;
+    effectiveTierCache.clear();
+    inFlightEffectiveTier.clear();
     try {
       await supabase.from('app_settings').upsert(
         {

@@ -123,20 +123,72 @@ function formatReviewDateThai(dateStr?: string, lang: AppLanguage = 'th'): strin
   }
 }
 
+function mapPublicMerchantRowToLiveShop(row: any): { shop: LiveShopInfo; vat: MerchantVatConfig } | null {
+  if (!row || !row.shop_name || row.shop_name === '[ร้านค้าถูกลบแล้ว]') return null;
+  const uid = Number(row.user_id);
+  if (!Number.isFinite(uid) || uid <= 0) return null;
+  const mLat = Number(row.lat);
+  const mLng = Number(row.lng);
+  const hasLatLng =
+    Number.isFinite(mLat) && mLat !== 0 && Number.isFinite(mLng) && mLng !== 0;
+  const reviewCount = Number(row.rating_count ?? row.review_count ?? 0);
+  const ratingNum = Number(row.rating_avg ?? 0);
+  return {
+    shop: {
+      id: uid,
+      name: String(row.shop_name),
+      category: String(row.category || 'ร้านอาหารพาร์ทเนอร์ DUMRI'),
+      description: String(row.description || ''),
+      address: String(row.address_text || ''),
+      prepTime: `${Number(row.prep_time_min) || 15} นาที`,
+      rating: reviewCount > 0 && ratingNum > 0 ? ratingNum.toFixed(1) : 'ใหม่',
+      reviewCount,
+      isOpen: row.is_open !== false,
+      isVerified: Boolean(row.is_verified),
+      coverImage:
+        sanitizeRemoteImageUrl(row.cover_url) ||
+        sanitizeRemoteImageUrl(row.storefront_image_url) ||
+        '',
+      lat: hasLatLng ? mLat : undefined,
+      lng: hasLatLng ? mLng : undefined,
+    },
+    vat: {
+      vatEnabled: Boolean(row.vat_enabled),
+      vatRate: Number(row.vat_rate) || 7,
+      vatMode: row.vat_mode === 'inclusive' ? 'inclusive' : 'exclusive',
+      taxId: String(row.tax_id || ''),
+      taxRegisteredName: String(row.tax_registered_name || ''),
+      taxBranchCode: String(row.tax_branch_code || 'สำนักงานใหญ่'),
+    },
+  };
+}
+
 export default function ShopDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const numericShopId = Number(id);
   const hasValidShopId = Number.isFinite(numericShopId) && numericShopId > 0;
 
-  const [liveMerchant, setLiveMerchant] = useState<LiveShopInfo | null>(null);
-  const [loadingShop, setLoadingShop] = useState<boolean>(true);
+  const initialSeededShop = hasValidShopId
+    ? mapPublicMerchantRowToLiveShop(MerchantProfileService.getCachedPublicMerchantSync(numericShopId))
+    : null;
+
+  const [liveMerchant, setLiveMerchant] = useState<LiveShopInfo | null>(
+    () => initialSeededShop?.shop ?? null
+  );
+  const [loadingShop, setLoadingShop] = useState<boolean>(
+    () => hasValidShopId && !initialSeededShop
+  );
+  const [activeTab, setActiveTab] = useState<'menu' | 'reviews' | 'about'>('menu');
   const [reviews, setReviews] = useState<LiveShopReview[]>([]);
   const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
+  const reviewsLoadedShopIdRef = useRef<number | null>(null);
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [shopRefreshTick, setShopRefreshTick] = useState(0);
-  const loadedShopIdRef = useRef<number | null>(null);
-  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
+  const loadedShopIdRef = useRef<number | null>(initialSeededShop ? numericShopId : null);
+  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(
+    () => initialSeededShop?.vat ?? DEFAULT_MERCHANT_VAT_CONFIG
+  );
   const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
   const [hoursLoadedShopId, setHoursLoadedShopId] = useState<number | null>(null);
   const autoScheduleAppliedKeyRef = useRef<string>('');
@@ -167,71 +219,47 @@ export default function ShopDetailScreen() {
     }
 
     if (loadedShopIdRef.current !== numericShopId) {
-      setLoadingShop(true);
+      const cachedMapped = mapPublicMerchantRowToLiveShop(
+        MerchantProfileService.getCachedPublicMerchantSync(numericShopId)
+      );
+      if (cachedMapped) {
+        setLiveMerchant(cachedMapped.shop);
+        setMerchantVat(cachedMapped.vat);
+        setLoadingShop(false);
+        loadedShopIdRef.current = numericShopId;
+      } else {
+        setLoadingShop(true);
+      }
     }
+
     (async () => {
       try {
-        const hrs = await MerchantHoursService.getHours(numericShopId);
-        if (mounted) setMerchantHours(hrs);
-      } catch {
-      } finally {
-        if (mounted) setHoursLoadedShopId(numericShopId);
-      }
-
-      try {
-        const { data, error } = await supabase.rpc('fn_get_public_merchant', {
-          p_merchant_id: numericShopId,
-        });
-
-        const row = Array.isArray(data) ? data[0] : data;
+        const [hrsResult, merchantRowResult] = await Promise.all([
+          MerchantHoursService.getHours(numericShopId).catch(() => null),
+          MerchantProfileService.getPublicMerchant(numericShopId).catch(() => null),
+        ]);
         if (!mounted) return;
 
-        if (!error && row && row.shop_name && row.shop_name !== '[ร้านค้าถูกลบแล้ว]') {
-          MerchantProfileService.primePublicMerchantCache([row]);
-          const mLat = Number(row.lat);
-          const mLng = Number(row.lng);
-          const hasLatLng =
-            Number.isFinite(mLat) && mLat !== 0 && Number.isFinite(mLng) && mLng !== 0;
-          if (hasLatLng) {
-            MerchantProfileService.primeMerchantCoordinatesCache(Number(row.user_id), mLat, mLng);
-          }
+        if (hrsResult) {
+          setMerchantHours(hrsResult);
+        }
+        setHoursLoadedShopId(numericShopId);
 
-          const reviewCount = Number(row.rating_count ?? row.review_count ?? 0);
-          const ratingNum = Number(row.rating_avg ?? 0);
-
-          setLiveMerchant({
-            id: Number(row.user_id),
-            name: String(row.shop_name),
-            category: String(row.category || 'ร้านอาหารพาร์ทเนอร์ DUMRI'),
-            description: String(row.description || ''),
-            address: String(row.address_text || ''),
-            prepTime: `${Number(row.prep_time_min) || 15} นาที`,
-            rating: reviewCount > 0 && ratingNum > 0 ? ratingNum.toFixed(1) : 'ใหม่',
-            reviewCount,
-            isOpen: row.is_open !== false,
-            isVerified: Boolean(row.is_verified),
-            coverImage:
-              sanitizeRemoteImageUrl(row.cover_url) ||
-              sanitizeRemoteImageUrl(row.storefront_image_url) ||
-              '',
-            lat: hasLatLng ? mLat : undefined,
-            lng: hasLatLng ? mLng : undefined,
-          });
-
-          setMerchantVat({
-            vatEnabled: Boolean(row.vat_enabled),
-            vatRate: Number(row.vat_rate) || 7,
-            vatMode: row.vat_mode === 'inclusive' ? 'inclusive' : 'exclusive',
-            taxId: String(row.tax_id || ''),
-            taxRegisteredName: String(row.tax_registered_name || ''),
-            taxBranchCode: String(row.tax_branch_code || 'สำนักงานใหญ่'),
-          });
+        if (merchantRowResult) {
+          MerchantProfileService.primePublicMerchantCache([merchantRowResult]);
+        }
+        const mapped = mapPublicMerchantRowToLiveShop(merchantRowResult);
+        if (mapped) {
+          setLiveMerchant(mapped.shop);
+          setMerchantVat(mapped.vat);
           loadedShopIdRef.current = numericShopId;
-        } else {
+        } else if (!loadedShopIdRef.current || loadedShopIdRef.current !== numericShopId) {
           setLiveMerchant(null);
         }
       } catch {
-        if (mounted) setLiveMerchant(null);
+        if (mounted && loadedShopIdRef.current !== numericShopId) {
+          setLiveMerchant(null);
+        }
       } finally {
         if (mounted) setLoadingShop(false);
       }
@@ -242,11 +270,24 @@ export default function ShopDetailScreen() {
     };
   }, [hasValidShopId, numericShopId, shopRefreshTick]);
 
-  // Load live reviews from Supabase
+  // Reset cached reviews when switching shops
+  useEffect(() => {
+    reviewsLoadedShopIdRef.current = null;
+    setReviews([]);
+  }, [numericShopId]);
+
+  // Lazy-load live reviews from Supabase only when the Reviews tab is opened
   useEffect(() => {
     let mounted = true;
     if (!hasValidShopId) {
       setReviews([]);
+      reviewsLoadedShopIdRef.current = null;
+      return;
+    }
+    if (activeTab !== 'reviews') {
+      return;
+    }
+    if (reviewsLoadedShopIdRef.current === numericShopId) {
       return;
     }
 
@@ -270,6 +311,7 @@ export default function ShopDetailScreen() {
               createdAt: String(r.created_at || ''),
             }))
           );
+          reviewsLoadedShopIdRef.current = numericShopId;
           setLoadingReviews(false);
           return;
         }
@@ -294,6 +336,7 @@ export default function ShopDetailScreen() {
               createdAt: String(r.created_at || ''),
             }))
           );
+          reviewsLoadedShopIdRef.current = numericShopId;
         } else if (mounted) {
           setReviews([]);
         }
@@ -307,7 +350,7 @@ export default function ShopDetailScreen() {
     return () => {
       mounted = false;
     };
-  }, [hasValidShopId, numericShopId]);
+  }, [hasValidShopId, numericShopId, activeTab]);
 
   const { language, tr } = useLanguage();
   const {
@@ -413,7 +456,6 @@ export default function ShopDetailScreen() {
   const isOutOfRange = distQuote.isOutOfRange;
   void settingsVersion;
 
-  const [activeTab, setActiveTab] = useState<'menu' | 'reviews' | 'about'>('menu');
   const [isFavorite, setIsFavorite] = useState(false);
 
   useEffect(() => {
@@ -455,7 +497,9 @@ export default function ShopDetailScreen() {
   const [selectedOptions, setSelectedOptions] = useState<CartItemOption[]>([]);
   const [selectedOptionsByGroup, setSelectedOptionsByGroup] = useState<Record<number, CartItemOption[]>>({});
   const [itemNote, setItemNote] = useState('');
-  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(
+    () => (hasValidShopId ? MenuService.getCachedMenuItemsSync(numericShopId) ?? [] : [])
+  );
   const [activePromotions, setActivePromotions] = useState<StorePromotion[]>([]);
   const [selectedPromo, setSelectedPromo] = useState<StorePromotion | null>(null);
   const [shopSearch, setShopSearch] = useState('');
@@ -498,6 +542,11 @@ export default function ShopDetailScreen() {
     if (!hasValidShopId) {
       setMenuItems([]);
       return;
+    }
+
+    const cachedMenu = MenuService.getCachedMenuItemsSync(numericShopId);
+    if (cachedMenu) {
+      setMenuItems(cachedMenu);
     }
 
     (async () => {

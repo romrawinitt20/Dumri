@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -104,19 +104,35 @@ export default function MerchantSettingsScreen() {
   });
   const merchantId = Number(profile?.id || 0);
   const ownerName = profile?.full_name || 'เจ้าของร้าน';
+  const cachedProf = merchantId
+    ? MerchantProfileService.getCachedMerchantProfileSync(merchantId)
+    : null;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
 
-  const [loading, setLoading] = useState(true);
-  const [shopName, setShopName] = useState(ownerName);
-  const [shopAddress, setShopAddress] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!cachedProf);
+  const [shopName, setShopName] = useState(cachedProf?.profile.shop_name || ownerName);
+  const [shopAddress, setShopAddress] = useState(cachedProf?.profile.address_text || '');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(
+    cachedProf?.avatarUrl || cachedProf?.profile.cover_url || null
+  );
   const [branches, setBranches] = useState<MerchantBranch[]>([]);
   const [staffList, setStaffList] = useState<MerchantStaffMember[]>([]);
   const [myChangeRequests, setMyChangeRequests] = useState<MerchantProfileChangeRequest[]>([]);
 
   // Modals
   const [orderSettingsVisible, setOrderSettingsVisible] = useState(false);
-  const [autoAccept, setAutoAccept] = useState(false);
-  const [prepMinInput, setPrepMinInput] = useState(String(DEFAULT_MERCHANT_PREP_MIN));
+  const [autoAccept, setAutoAccept] = useState(() => {
+    const raw = (cachedProf?.profile as any)?.auto_accept_orders;
+    return typeof raw === 'boolean' ? raw : false;
+  });
+  const [prepMinInput, setPrepMinInput] = useState(() =>
+    String(
+      cachedProf?.profile.prep_time_min
+        ? clampMerchantPrepMinutes(cachedProf.profile.prep_time_min)
+        : DEFAULT_MERCHANT_PREP_MIN
+    )
+  );
   const [savingOrderSettings, setSavingOrderSettings] = useState(false);
 
   const [notifModalVisible, setNotifModalVisible] = useState(false);
@@ -157,25 +173,26 @@ export default function MerchantSettingsScreen() {
       setLoading(false);
       return;
     }
+    const warm = MerchantProfileService.getCachedMerchantProfileSync(merchantId);
+    const fallbackName = warm?.profile.shop_name || ownerName;
+    const fallbackAddr = warm?.profile.address_text || '';
     try {
-      const profRes = await MerchantProfileService.getMerchantProfile(merchantId);
+      // Run core profile + branch + staff + voice reads in parallel instead of awaiting profile first
+      const [profRes, branchRows, staffRows, savedVoiceOn] = await Promise.all([
+        MerchantProfileService.getMerchantProfile(merchantId),
+        MerchantStaffService.getBranches(merchantId, fallbackName, fallbackAddr),
+        MerchantStaffService.getStaffList(merchantId),
+        OrderVoiceAlertService.isMerchantVoiceEnabled(),
+      ]);
+      if (mountedMerchantRef.current !== merchantId) return;
+
       const resolvedName = profRes.profile.shop_name || ownerName;
       const resolvedAddr = profRes.profile.address_text || '';
       setShopName(resolvedName);
       setShopAddress(resolvedAddr);
       setAvatarUrl(profRes.avatarUrl || profRes.profile.cover_url || null);
-
-      const [branchRows, staffRows, resolvedTier, changeReqs, savedVoiceOn] = await Promise.all([
-        MerchantStaffService.getBranches(merchantId, resolvedName, resolvedAddr),
-        MerchantStaffService.getStaffList(merchantId),
-        PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
-        MerchantProfileService.getMyChangeRequests(merchantId).catch(() => []),
-        OrderVoiceAlertService.isMerchantVoiceEnabled(),
-      ]);
       setBranches(branchRows);
       setStaffList(staffRows);
-      setEffectiveTier(resolvedTier);
-      setMyChangeRequests(changeReqs);
       setVoiceEnabled(savedVoiceOn);
 
       const curBranch =
@@ -201,10 +218,21 @@ export default function MerchantSettingsScreen() {
           setPrepMinInput(String(clampMerchantPrepMinutes(curBranch.prep_time_min)));
         }
       }
+
+      // Defer non-critical tier resolution to background so Settings renders immediately
+      void PlatformSettingsService.resolveMerchantEffectiveTier(merchantId)
+        .then((resolvedTier) => {
+          if (mountedMerchantRef.current === merchantId) {
+            setEffectiveTier(resolvedTier);
+          }
+        })
+        .catch(() => {});
     } catch (e) {
       console.warn('Settings load warning:', e);
     } finally {
-      setLoading(false);
+      if (mountedMerchantRef.current === merchantId) {
+        setLoading(false);
+      }
     }
   }, [merchantId, ownerName, session.activeBranchId]);
 

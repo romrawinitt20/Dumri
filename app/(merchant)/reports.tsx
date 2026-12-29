@@ -308,6 +308,36 @@ function isConfirmedMerchantSale(o: any): boolean {
   );
 }
 
+interface MerchantReportsSnapshot {
+  orders: DemoOrder[];
+  businessType: 'food' | 'laundry';
+  shopViews: any;
+  merchantVat: MerchantVatConfig;
+  merchantBalance: number;
+  merchantWithdrawable: number;
+  merchantLockedToday: number;
+  withdrawals: WithdrawalRequest[];
+  effectiveTier: MerchantEffectiveTierInfo;
+  hasLoadedWallet: boolean;
+  hasLoadedInsights: boolean;
+}
+
+const merchantReportsSnapshotCache = new Map<number, MerchantReportsSnapshot>();
+
+function buildDefaultEffectiveTier(): MerchantEffectiveTierInfo {
+  const base = PlatformSettingsService.getMerchantGpTier(0);
+  const syncS = PlatformSettingsService.getSettingsSync();
+  return {
+    ...base,
+    source: 'monthly_orders',
+    merchantFeeAmount:
+      syncS.merchant_fee_enabled && syncS.merchant_fee_type !== 'none'
+        ? syncS.merchant_flat_fee ?? 2
+        : 0,
+    tierLadder: [],
+  };
+}
+
 export default function MerchantReportsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
@@ -316,27 +346,49 @@ export default function MerchantReportsScreen() {
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
   const shopName = profile?.full_name || 'ร้านค้า DUMRI';
+  const initialSnap = merchantId ? merchantReportsSnapshotCache.get(merchantId) : undefined;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
+  const lastHydratedMerchantRef = useRef<number>(merchantId);
+  const hasLoadedWalletRef = useRef<boolean>(Boolean(initialSnap?.hasLoadedWallet));
+  const hasLoadedInsightsRef = useRef<boolean>(Boolean(initialSnap?.hasLoadedInsights));
+  const insightsInFlightRef = useRef<boolean>(false);
 
   const [mode, setMode] = useState<ScreenMode>(
     params.mode === 'insights' ? 'insights' : 'wallet'
   );
+  const modeRef = useRef<ScreenMode>(mode);
+  modeRef.current = mode;
   const [insightsTab, setInsightsTab] = useState<InsightsTab>('overview');
   const [period, setPeriod] = useState<InsightsPeriod>('today');
   const [trafficMetric, setTrafficMetric] = useState<'visitors' | 'orders'>('visitors');
   const [customerTrendTab, setCustomerTrendTab] = useState<'new' | 'regular' | 'returning'>('new');
 
-  const [orders, setOrders] = useState<DemoOrder[]>([]);
-  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
-  const [shopViews, setShopViews] = useState<any>({ today: 0, yesterday: 0, last7Days: 0, days30: 0, days90: 0 });
-  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
-  const [loading, setLoading] = useState(true);
+  const [orders, setOrders] = useState<DemoOrder[]>(initialSnap?.orders ?? []);
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>(
+    initialSnap?.businessType || 'food'
+  );
+  const [shopViews, setShopViews] = useState<any>(
+    initialSnap?.shopViews || { today: 0, yesterday: 0, last7Days: 0, days30: 0, days90: 0 }
+  );
+  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(
+    initialSnap?.merchantVat || DEFAULT_MERCHANT_VAT_CONFIG
+  );
+  const [loading, setLoading] = useState(!initialSnap?.hasLoadedWallet && !initialSnap?.hasLoadedInsights);
+  const [insightsLoading, setInsightsLoading] = useState(!initialSnap?.hasLoadedInsights);
   const [refreshing, setRefreshing] = useState(false);
 
   // Wallet & T+1 Withdrawal State
-  const [merchantBalance, setMerchantBalance] = useState(0);
-  const [merchantWithdrawable, setMerchantWithdrawable] = useState(0);
-  const [merchantLockedToday, setMerchantLockedToday] = useState(0);
-  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [merchantBalance, setMerchantBalance] = useState(initialSnap?.merchantBalance ?? 0);
+  const [merchantWithdrawable, setMerchantWithdrawable] = useState(
+    initialSnap?.merchantWithdrawable ?? 0
+  );
+  const [merchantLockedToday, setMerchantLockedToday] = useState(
+    initialSnap?.merchantLockedToday ?? 0
+  );
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>(
+    initialSnap?.withdrawals ?? []
+  );
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
@@ -344,19 +396,30 @@ export default function MerchantReportsScreen() {
   const [showAllWithdrawalsModal, setShowAllWithdrawalsModal] = useState(false);
   const [allWithdrawalsFilter, setAllWithdrawalsFilter] = useState<'all' | 'pending' | 'completed' | 'rejected'>('all');
   const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
-  const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(() => {
-    const base = PlatformSettingsService.getMerchantGpTier(0);
-    const syncS = PlatformSettingsService.getSettingsSync();
-    return {
-      ...base,
-      source: 'monthly_orders',
-      merchantFeeAmount:
-        syncS.merchant_fee_enabled && syncS.merchant_fee_type !== 'none'
-          ? syncS.merchant_flat_fee ?? 2
-          : 0,
-      tierLadder: [],
-    };
-  });
+  const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(
+    () => initialSnap?.effectiveTier || buildDefaultEffectiveTier()
+  );
+
+  const updateSnapshot = useCallback(
+    (patch: Partial<MerchantReportsSnapshot>) => {
+      if (!merchantId) return;
+      const prev = merchantReportsSnapshotCache.get(merchantId) || {
+        orders: [],
+        businessType: 'food' as const,
+        shopViews: { today: 0, yesterday: 0, last7Days: 0, days30: 0, days90: 0 },
+        merchantVat: DEFAULT_MERCHANT_VAT_CONFIG,
+        merchantBalance: 0,
+        merchantWithdrawable: 0,
+        merchantLockedToday: 0,
+        withdrawals: [],
+        effectiveTier: buildDefaultEffectiveTier(),
+        hasLoadedWallet: false,
+        hasLoadedInsights: false,
+      };
+      merchantReportsSnapshotCache.set(merchantId, { ...prev, ...patch });
+    },
+    [merchantId]
+  );
 
   useEffect(() => {
     if (!sessionLoaded) return;
@@ -367,27 +430,85 @@ export default function MerchantReportsScreen() {
     setMode(params.mode === 'insights' ? 'insights' : 'wallet');
   }, [params.mode, isStaff, sessionLoaded]);
 
-  const loadData = useCallback(async () => {
-    if (!merchantId) {
-      setOrders([]);
-      setWithdrawals([]);
-      setLoading(false);
-      setRefreshing(false);
-      return;
-    }
-    try {
-      let sourceOrders: DemoOrder[] = [];
+  const loadWalletFast = useCallback(
+    async (forceRefresh = false) => {
+      if (!merchantId) {
+        setWithdrawals([]);
+        setLoading(false);
+        return;
+      }
       try {
-        const { data: liveRows, error: liveErr } = await supabase
-          .from('orders')
-          .select(
-            'id, order_no, customer_id, merchant_id, rider_id, status, delivery_mode, payment_method, payment_status, subtotal, delivery_fee, platform_fee, total_amount, gp_percent, gp_amount, merchant_payout, rider_payout, placed_at, accepted_at, delivered_at, contact_phone, order_items(item_name, quantity, unit_price, line_total)'
-          )
-          .eq('merchant_id', merchantId)
-          .order('placed_at', { ascending: false })
-          .limit(300);
-        if (!liveErr && Array.isArray(liveRows)) {
-          sourceOrders = liveRows.map((row: any) => ({
+        const [tPlusOne, wList, resolvedTier] = await Promise.all([
+          WithdrawalService.getWithdrawableSummary('merchant', merchantId),
+          WithdrawalService.getAllRequests(
+            {
+              requester_type: 'merchant',
+              requester_id: merchantId,
+            },
+            { signSlips: false, forceRefresh }
+          ),
+          PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
+        ]);
+        if (mountedMerchantRef.current !== merchantId) return;
+        const filteredW = wList.filter((w) => w.requester_id === merchantId);
+        setMerchantBalance(tPlusOne.totalBalance);
+        setMerchantWithdrawable(tPlusOne.withdrawableAmount);
+        setMerchantLockedToday(tPlusOne.lockedTodayAmount);
+        setWithdrawals(filteredW);
+        setEffectiveTier(resolvedTier);
+        hasLoadedWalletRef.current = true;
+        updateSnapshot({
+          merchantBalance: tPlusOne.totalBalance,
+          merchantWithdrawable: tPlusOne.withdrawableAmount,
+          merchantLockedToday: tPlusOne.lockedTodayAmount,
+          withdrawals: filteredW,
+          effectiveTier: resolvedTier,
+          hasLoadedWallet: true,
+        });
+      } catch (e) {
+        console.warn('Wallet fast load warning:', e);
+      } finally {
+        if (mountedMerchantRef.current === merchantId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [merchantId, updateSnapshot]
+  );
+
+  const loadInsightsData = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!merchantId || insightsInFlightRef.current) return;
+      insightsInFlightRef.current = true;
+      if (!opts?.silent && !hasLoadedInsightsRef.current) {
+        setInsightsLoading(true);
+      }
+      try {
+        const [liveOrdersRes, mpBizRes, liveViewsRes, vatRes] = await Promise.all([
+          supabase
+            .from('orders')
+            .select(
+              'id, order_no, customer_id, merchant_id, rider_id, status, delivery_mode, payment_method, payment_status, subtotal, delivery_fee, platform_fee, total_amount, gp_percent, gp_amount, merchant_payout, rider_payout, placed_at, accepted_at, delivered_at, contact_phone, order_items(item_name, quantity, unit_price, line_total)'
+            )
+            .eq('merchant_id', merchantId)
+            .order('placed_at', { ascending: false })
+            .limit(300),
+          supabase
+            .from('merchant_profiles')
+            .select('business_type')
+            .eq('user_id', merchantId)
+            .maybeSingle(),
+          DemoStore.fetchShopViewStats(merchantId).catch(() =>
+            DemoStore.getShopViewStats(merchantId)
+          ),
+          MerchantProfileService.getMerchantVatConfig(merchantId).catch(() => null),
+        ]);
+        if (mountedMerchantRef.current !== merchantId) return;
+
+        let sourceOrders: DemoOrder[] = [];
+        if (!liveOrdersRes?.error && Array.isArray(liveOrdersRes?.data)) {
+          sourceOrders = liveOrdersRes.data.map((row: any) => ({
             id: Number(row.id),
             order_no: String(row.order_no || row.id),
             customer_id: Number(row.customer_id || 0),
@@ -432,147 +553,198 @@ export default function MerchantReportsScreen() {
         } else {
           sourceOrders = await DemoStore.getOrders();
         }
-      } catch {
-        sourceOrders = await DemoStore.getOrders();
-      }
-      let resolvedBizType: 'food' | 'laundry' = 'food';
-      try {
-        const { data: mpBiz } = await supabase
-          .from('merchant_profiles')
-          .select('business_type')
-          .eq('user_id', merchantId)
-          .maybeSingle();
-        if (mpBiz) {
-          resolvedBizType = mpBiz.business_type === 'laundry' ? 'laundry' : 'food';
+
+        const resolvedBizType: 'food' | 'laundry' =
+          mpBizRes?.data?.business_type === 'laundry' ? 'laundry' : 'food';
+        if (mpBizRes?.data) {
           setBusinessType(resolvedBizType);
         }
-      } catch {}
 
-      let validOrders = sourceOrders.filter(
-        (o) => Number(o.merchant_id) === merchantId && isConfirmedMerchantSale(o)
-      );
+        let validOrders = sourceOrders.filter(
+          (o) => Number(o.merchant_id) === merchantId && isConfirmedMerchantSale(o)
+        );
 
-      if (resolvedBizType === 'laundry') {
-        try {
-          const laundryRows = await LaundryService.listMerchantOrders(merchantId);
-          const seenOrderIds = new Set(validOrders.map((o) => Number(o.id)));
-          const seenOrderNos = new Set(validOrders.map((o) => String(o.order_no || '')));
-          const activePaidLaundryStatuses = new Set([
-            'waiting_machine',
-            'washing',
-            'drying',
-            'ready_for_return',
-            'returning',
-            'completed',
-          ]);
-          for (const lo of laundryRows as any[]) {
-            const ledgerOid = Number(lo.ledger_order_id || 0);
-            const ordNo = String(lo.order_no || `LDR-${lo.id}`);
-            const isPaidOrDone =
-              lo.payment_status === 'paid' || activePaidLaundryStatuses.has(String(lo.status || ''));
-            if (!isPaidOrDone) continue;
-            if ((ledgerOid > 0 && seenOrderIds.has(ledgerOid)) || seenOrderNos.has(ordNo)) {
-              continue;
+        if (resolvedBizType === 'laundry') {
+          try {
+            const laundryRows = await LaundryService.listMerchantOrders(merchantId);
+            const seenOrderIds = new Set(validOrders.map((o) => Number(o.id)));
+            const seenOrderNos = new Set(validOrders.map((o) => String(o.order_no || '')));
+            const activePaidLaundryStatuses = new Set([
+              'waiting_machine',
+              'washing',
+              'drying',
+              'ready_for_return',
+              'returning',
+              'completed',
+            ]);
+            for (const lo of laundryRows as any[]) {
+              const ledgerOid = Number(lo.ledger_order_id || 0);
+              const ordNo = String(lo.order_no || `LDR-${lo.id}`);
+              const isPaidOrDone =
+                lo.payment_status === 'paid' || activePaidLaundryStatuses.has(String(lo.status || ''));
+              if (!isPaidOrDone) continue;
+              if ((ledgerOid > 0 && seenOrderIds.has(ledgerOid)) || seenOrderNos.has(ordNo)) {
+                continue;
+              }
+              const computedLaundrySub =
+                Number(lo.wash_coin_fee || 0) +
+                Number(lo.dry_coin_fee || 0) +
+                Number(lo.sachet_total || 0) +
+                Number(lo.service_fee || 0);
+              const sub = Number(
+                (
+                  computedLaundrySub > 0
+                    ? computedLaundrySub
+                    : Number(lo.merchant_payout ?? lo.total_amount ?? 0)
+                ).toFixed(2)
+              );
+              const total = Number(lo.total_amount ?? sub);
+              const tierLabel = String(
+                lo.actual_tier_code || lo.estimated_tier_code || '14kg'
+              );
+              validOrders.push({
+                id: ledgerOid > 0 ? ledgerOid : 900_000_000 + Number(lo.id || 0),
+                order_no: ordNo,
+                customer_id: Number(lo.customer_id || 0),
+                customer_name: lo.customer_name || (lo.customer_id ? `ลูกค้า #${lo.customer_id}` : 'ลูกค้าซักอบ'),
+                customer_phone: String(lo.customer_phone || ''),
+                merchant_id: merchantId,
+                rider_id: lo.leg2_rider_id || lo.leg1_rider_id || null,
+                order_type: 'food',
+                delivery_mode: 'delivery',
+                shop_name: shopName,
+                shop_address: String(lo.shop_address || ''),
+                delivery_address: String(lo.pickup_address || ''),
+                distance_km: Number(lo.distance_km || 0),
+                status: lo.status === 'completed' ? 'delivered' : 'preparing',
+                payment_method: 'promptpay',
+                payment_status: 'paid',
+                subtotal: sub,
+                delivery_fee: Number(lo.leg1_delivery_fee || 0) + Number(lo.leg2_delivery_fee || 0),
+                platform_fee: Number(lo.customer_platform_fee ?? 2),
+                total_amount: total,
+                merchant_payout:
+                  lo.merchant_payout !== null && lo.merchant_payout !== undefined
+                    ? Number(lo.merchant_payout)
+                    : undefined,
+                placed_at: lo.created_at || new Date().toISOString(),
+                completed_at: lo.completed_at || undefined,
+                items: [
+                  {
+                    name: `บริการซัก-อบผ้า (${tierLabel})`,
+                    quantity: 1,
+                    price: sub,
+                  },
+                ],
+              } as DemoOrder);
             }
-            const computedLaundrySub =
-              Number(lo.wash_coin_fee || 0) +
-              Number(lo.dry_coin_fee || 0) +
-              Number(lo.sachet_total || 0) +
-              Number(lo.service_fee || 0);
-            const sub = Number(
-              (
-                computedLaundrySub > 0
-                  ? computedLaundrySub
-                  : Number(lo.merchant_payout ?? lo.total_amount ?? 0)
-              ).toFixed(2)
+            validOrders.sort(
+              (a, b) => new Date(b.placed_at).getTime() - new Date(a.placed_at).getTime()
             );
-            const total = Number(lo.total_amount ?? sub);
-            const tierLabel = String(
-              lo.actual_tier_code || lo.estimated_tier_code || '14kg'
-            );
-            validOrders.push({
-              id: ledgerOid > 0 ? ledgerOid : 900_000_000 + Number(lo.id || 0),
-              order_no: ordNo,
-              customer_id: Number(lo.customer_id || 0),
-              customer_name: lo.customer_name || (lo.customer_id ? `ลูกค้า #${lo.customer_id}` : 'ลูกค้าซักอบ'),
-              customer_phone: String(lo.customer_phone || ''),
-              merchant_id: merchantId,
-              rider_id: lo.leg2_rider_id || lo.leg1_rider_id || null,
-              order_type: 'food',
-              delivery_mode: 'delivery',
-              shop_name: shopName,
-              shop_address: String(lo.shop_address || ''),
-              delivery_address: String(lo.pickup_address || ''),
-              distance_km: Number(lo.distance_km || 0),
-              status: lo.status === 'completed' ? 'delivered' : 'preparing',
-              payment_method: 'promptpay',
-              payment_status: 'paid',
-              subtotal: sub,
-              delivery_fee: Number(lo.leg1_delivery_fee || 0) + Number(lo.leg2_delivery_fee || 0),
-              platform_fee: Number(lo.customer_platform_fee ?? 2),
-              total_amount: total,
-              merchant_payout:
-                lo.merchant_payout !== null && lo.merchant_payout !== undefined
-                  ? Number(lo.merchant_payout)
-                  : undefined,
-              placed_at: lo.created_at || new Date().toISOString(),
-              completed_at: lo.completed_at || undefined,
-              items: [
-                {
-                  name: `บริการซัก-อบผ้า (${tierLabel})`,
-                  quantity: 1,
-                  price: sub,
-                },
-              ],
-            } as DemoOrder);
-          }
-          validOrders.sort(
-            (a, b) => new Date(b.placed_at).getTime() - new Date(a.placed_at).getTime()
-          );
-        } catch {}
-      }
+          } catch {}
+        }
 
-      setOrders(validOrders);
-      try {
-        const liveViews = await DemoStore.fetchShopViewStats(merchantId);
-        setShopViews(liveViews);
-      } catch {
-        setShopViews(DemoStore.getShopViewStats(merchantId));
+        if (mountedMerchantRef.current !== merchantId) return;
+        setOrders(validOrders);
+        setShopViews(liveViewsRes);
+        if (vatRes) setMerchantVat(vatRes);
+        hasLoadedInsightsRef.current = true;
+        updateSnapshot({
+          orders: validOrders,
+          businessType: resolvedBizType,
+          shopViews: liveViewsRes,
+          ...(vatRes ? { merchantVat: vatRes } : {}),
+          hasLoadedInsights: true,
+        });
+      } catch (e) {
+        console.warn('Insights load warning:', e);
+      } finally {
+        insightsInFlightRef.current = false;
+        if (mountedMerchantRef.current === merchantId) {
+          setInsightsLoading(false);
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-      MerchantProfileService.getMerchantVatConfig(merchantId)
-        .then((cfg) => setMerchantVat(cfg))
-        .catch(() => {});
+    },
+    [merchantId, shopName, updateSnapshot]
+  );
 
-      const [tPlusOne, wList, resolvedTier] = await Promise.all([
-        WithdrawalService.getWithdrawableSummary('merchant', merchantId),
-        WithdrawalService.getAllRequests({
-          requester_type: 'merchant',
-          requester_id: merchantId,
-        }),
-        PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
-      ]);
-      setMerchantBalance(tPlusOne.totalBalance);
-      setMerchantWithdrawable(tPlusOne.withdrawableAmount);
-      setMerchantLockedToday(tPlusOne.lockedTodayAmount);
-      setWithdrawals(wList.filter((w) => w.requester_id === merchantId));
-      setEffectiveTier(resolvedTier);
-    } catch (e) {
-      console.warn('Reports load warning:', e);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+  const loadData = useCallback(
+    async (opts?: { forceRefresh?: boolean }) => {
+      if (!merchantId) {
+        setOrders([]);
+        setWithdrawals([]);
+        setLoading(false);
+        setInsightsLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      if (modeRef.current === 'wallet') {
+        // Fast-path Wallet mode: resolve balance, withdrawals, and GP tier first before heavy insights
+        await loadWalletFast(Boolean(opts?.forceRefresh));
+        void loadInsightsData({ silent: true });
+      } else {
+        await Promise.all([
+          loadInsightsData({ silent: false }),
+          loadWalletFast(Boolean(opts?.forceRefresh)),
+        ]);
+      }
+    },
+    [merchantId, loadWalletFast, loadInsightsData]
+  );
+
+  const handleOpenTransferSlip = useCallback(async (rawUrl?: string | null) => {
+    if (!rawUrl) return;
+    try {
+      const resolved = await WithdrawalService.resolveTransferSlipUrl(rawUrl);
+      if (resolved) {
+        setPreviewSlipUrl(resolved);
+      } else {
+        setPreviewSlipUrl(rawUrl);
+      }
+    } catch {
+      setPreviewSlipUrl(rawUrl);
     }
-  }, [merchantId]);
+  }, []);
 
   useEffect(() => {
-    loadData();
-    const unsubOrders = DemoStore.subscribeOrders(() => loadData());
-    const unsubW = WithdrawalService.subscribe(() => loadData());
+    if (lastHydratedMerchantRef.current !== merchantId) {
+      lastHydratedMerchantRef.current = merchantId;
+      const snap = merchantId ? merchantReportsSnapshotCache.get(merchantId) : undefined;
+      hasLoadedWalletRef.current = Boolean(snap?.hasLoadedWallet);
+      hasLoadedInsightsRef.current = Boolean(snap?.hasLoadedInsights);
+      setOrders(snap?.orders ?? []);
+      setBusinessType(snap?.businessType || 'food');
+      setShopViews(snap?.shopViews || { today: 0, yesterday: 0, last7Days: 0, days30: 0, days90: 0 });
+      setMerchantVat(snap?.merchantVat || DEFAULT_MERCHANT_VAT_CONFIG);
+      setMerchantBalance(snap?.merchantBalance ?? 0);
+      setMerchantWithdrawable(snap?.merchantWithdrawable ?? 0);
+      setMerchantLockedToday(snap?.merchantLockedToday ?? 0);
+      setWithdrawals(snap?.withdrawals ?? []);
+      setEffectiveTier(snap?.effectiveTier || buildDefaultEffectiveTier());
+      setLoading(!snap?.hasLoadedWallet && !snap?.hasLoadedInsights);
+      setInsightsLoading(!snap?.hasLoadedInsights);
+    }
+    void loadData();
+    const unsubOrders = DemoStore.subscribeOrders(() => {
+      void loadInsightsData({ silent: true });
+    });
+    const unsubW = WithdrawalService.subscribe(() => {
+      void loadWalletFast(true);
+    });
     return () => {
       unsubOrders();
       unsubW();
     };
-  }, [loadData]);
+  }, [merchantId, loadData, loadInsightsData, loadWalletFast]);
+
+  useEffect(() => {
+    if (!merchantId || mode !== 'insights') return;
+    if (!hasLoadedInsightsRef.current) {
+      void loadInsightsData({ silent: false });
+    }
+  }, [mode, merchantId, loadInsightsData]);
 
   // Period Analytics (Strictly computed from real orders)
   const analytics = useMemo(() => {
@@ -830,7 +1002,7 @@ export default function MerchantReportsScreen() {
       });
       setShowWithdrawModal(false);
       setWithdrawAmount('');
-      await loadData();
+      await loadData({ forceRefresh: true });
       showAlert(
         'แจ้งถอนเงินสำเร็จ',
         `ส่งคำขอถอนเงิน ${formatMoney(num)} เรียบร้อยแล้ว (รหัส: ${newReq.id})`
@@ -985,7 +1157,7 @@ export default function MerchantReportsScreen() {
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                loadData();
+                void loadData({ forceRefresh: true });
               }}
               tintColor={MERCHANT_COLORS.goldDark}
             />
@@ -1001,7 +1173,11 @@ export default function MerchantReportsScreen() {
             </View>
 
             <View style={styles.walletAmountRow}>
-              <Text style={styles.walletHeroAmount}>{formatMoney(merchantWithdrawable)}</Text>
+              <Text style={styles.walletHeroAmount}>
+                {!hasLoadedWalletRef.current && loading
+                  ? 'กำลังโหลด...'
+                  : formatMoney(merchantWithdrawable)}
+              </Text>
               <TouchableOpacity
                 style={styles.withdrawGoldBtn}
                 onPress={() => {
@@ -1015,8 +1191,8 @@ export default function MerchantReportsScreen() {
 
             <Text style={styles.walletSubMeta}>
               {businessType === 'laundry'
-                ? `ยอดคงเหลือรวมในกระเป๋า ${formatMoney(merchantBalance)} • บริการรับซัก-อบผ้า (GP 0% ค่าเครื่อง/น้ำยา + ค่าระบบ ฿${effectiveTier.merchantFeeAmount})`
-                : `ยอดคงเหลือรวมในกระเป๋า ${formatMoney(merchantBalance)} • ระดับ${effectiveTier.tierName} (GP ${effectiveTier.gpPercent}% + ค่าระบบ ฿${effectiveTier.merchantFeeAmount})`}
+                ? `ยอดคงเหลือรวมในกระเป๋า ${!hasLoadedWalletRef.current && loading ? 'กำลังโหลด...' : formatMoney(merchantBalance)} • บริการรับซัก-อบผ้า (GP 0% ค่าเครื่อง/น้ำยา + ค่าระบบ ฿${effectiveTier.merchantFeeAmount})`
+                : `ยอดคงเหลือรวมในกระเป๋า ${!hasLoadedWalletRef.current && loading ? 'กำลังโหลด...' : formatMoney(merchantBalance)} • ระดับ${effectiveTier.tierName} (GP ${effectiveTier.gpPercent}% + ค่าระบบ ฿${effectiveTier.merchantFeeAmount})`}
             </Text>
 
             <TouchableOpacity
@@ -1058,7 +1234,11 @@ export default function MerchantReportsScreen() {
 
             <View style={styles.pendingAmountRow}>
               <Text style={styles.pendingAmountLabel}>ยอดขายวันนี้ (ปลดล็อกพรุ่งนี้)</Text>
-              <Text style={styles.pendingAmountValue}>{formatMoney(merchantLockedToday)}</Text>
+              <Text style={styles.pendingAmountValue}>
+                {!hasLoadedWalletRef.current && loading
+                  ? 'กำลังโหลด...'
+                  : formatMoney(merchantLockedToday)}
+              </Text>
             </View>
 
             <View style={styles.latestCreditBox}>
@@ -1094,7 +1274,7 @@ export default function MerchantReportsScreen() {
                   key={w.id}
                   style={styles.transferRow}
                   onPress={() => {
-                    if (w.transfer_slip_url) setPreviewSlipUrl(w.transfer_slip_url);
+                    if (w.transfer_slip_url) void handleOpenTransferSlip(w.transfer_slip_url);
                     else setShowAllWithdrawalsModal(true);
                   }}
                 >
@@ -1153,7 +1333,7 @@ export default function MerchantReportsScreen() {
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {loading ? (
+            {insightsLoading && !hasLoadedInsightsRef.current ? (
               <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} style={{ marginTop: 40 }} />
             ) : (
               <>
@@ -1750,7 +1930,7 @@ export default function MerchantReportsScreen() {
                   {w.transfer_slip_url ? (
                     <TouchableOpacity
                       style={{ marginTop: 8 }}
-                      onPress={() => setPreviewSlipUrl(w.transfer_slip_url || null)}
+                      onPress={() => void handleOpenTransferSlip(w.transfer_slip_url)}
                     >
                       <Text style={styles.seeMoreLink}>ดูสลิปการโอนเงิน ›</Text>
                     </TouchableOpacity>

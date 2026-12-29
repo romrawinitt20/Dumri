@@ -94,11 +94,24 @@ type AvailableJob = {
   wave2_opens_at?: string | null;
 };
 
+type RiderJobBoardSnapshot = {
+  availableOrders: AvailableJob[];
+  activeOrders: DemoOrder[];
+  laundryLegs: Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>;
+  laundryOpenJobs: Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>;
+  activeJobsCount: number;
+  riderReview: { average: number; count: number };
+  creditSnapshot: RiderCreditWalletSnapshot | null;
+};
+
+const riderJobBoardCache = new Map<number, RiderJobBoardSnapshot>();
+
 export default function RiderHomeScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(16);
   const riderId = Number(profile?.id || 0);
+  const initialBoardSnap = riderId > 0 ? riderJobBoardCache.get(riderId) : undefined;
   const scrollRef = useRef<any>(null);
 
   // Initialize from synchronous localStorage on web if available, otherwise start as false (offline)
@@ -112,13 +125,15 @@ export default function RiderHomeScreen() {
     }
     return false;
   });
+  const isOnlineRef = useRef<boolean>(isOnline);
+  isOnlineRef.current = isOnline;
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialBoardSnap);
   const [updating, setUpdating] = useState(false);
   const [readinessGateVisible, setReadinessGateVisible] = useState(false);
   const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const pendingGoOnlineRef = useRef(false);
-  const [jobs, setJobs] = useState<AvailableJob[]>([]);
+  const [jobs, setJobs] = useState<AvailableJob[]>(initialBoardSnap?.availableOrders ?? []);
   const [waveNowMs, setWaveNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
     if (!jobs.some((j) => j.dispatch_wave === 1)) return;
@@ -133,21 +148,54 @@ export default function RiderHomeScreen() {
     order_no: string;
     shop_name: string;
   } | null>(null);
-  const [activeOngoingJob, setActiveOngoingJob] = useState<DemoOrder | null>(null);
-  const [activeRiderOrders, setActiveRiderOrders] = useState<DemoOrder[]>([]);
-  const [activeJobsCount, setActiveJobsCount] = useState<number>(0);
-  const [riderReview, setRiderReview] = useState<{ average: number; count: number }>({
-    average: 0,
-    count: 0,
-  });
-  const [creditSnapshot, setCreditSnapshot] = useState<RiderCreditWalletSnapshot | null>(null);
+  const [activeOngoingJob, setActiveOngoingJob] = useState<DemoOrder | null>(
+    initialBoardSnap?.activeOrders?.[0] ?? null
+  );
+  const [activeRiderOrders, setActiveRiderOrders] = useState<DemoOrder[]>(
+    initialBoardSnap?.activeOrders ?? []
+  );
+  const [activeJobsCount, setActiveJobsCount] = useState<number>(
+    initialBoardSnap?.activeJobsCount ?? 0
+  );
+  const [riderReview, setRiderReview] = useState<{ average: number; count: number }>(
+    initialBoardSnap?.riderReview ?? {
+      average: 0,
+      count: 0,
+    }
+  );
+  const [creditSnapshot, setCreditSnapshot] = useState<RiderCreditWalletSnapshot | null>(
+    initialBoardSnap?.creditSnapshot ?? null
+  );
+  const creditSnapshotRef = useRef<RiderCreditWalletSnapshot | null>(creditSnapshot);
+  creditSnapshotRef.current = creditSnapshot;
+
+  const updateBoardCache = useCallback(
+    (patch: Partial<RiderJobBoardSnapshot>) => {
+      if (!riderId) return;
+      const prev = riderJobBoardCache.get(riderId);
+      riderJobBoardCache.set(riderId, {
+        availableOrders: patch.availableOrders ?? prev?.availableOrders ?? [],
+        activeOrders: patch.activeOrders ?? prev?.activeOrders ?? [],
+        laundryLegs: patch.laundryLegs ?? prev?.laundryLegs ?? [],
+        laundryOpenJobs: patch.laundryOpenJobs ?? prev?.laundryOpenJobs ?? [],
+        activeJobsCount: patch.activeJobsCount ?? prev?.activeJobsCount ?? 0,
+        riderReview: patch.riderReview ?? prev?.riderReview ?? { average: 0, count: 0 },
+        creditSnapshot:
+          patch.creditSnapshot !== undefined ? patch.creditSnapshot : prev?.creditSnapshot ?? null,
+      });
+    },
+    [riderId]
+  );
 
   const refreshCreditSnapshot = useCallback(async () => {
     if (!riderId) return null;
     try {
       const snap = await RiderCreditWalletService.getCreditWallet(riderId);
+      creditSnapshotRef.current = snap;
       setCreditSnapshot(snap);
+      updateBoardCache({ creditSnapshot: snap });
       if (snap?.isDebtOverdue) {
+        isOnlineRef.current = false;
         setIsOnline(false);
         AsyncStorage.setItem('dumri_rider_is_online', 'false').catch(() => {});
         if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
@@ -158,7 +206,7 @@ export default function RiderHomeScreen() {
     } catch {
       return null;
     }
-  }, [riderId]);
+  }, [riderId, updateBoardCache]);
 
   const skipInitialFocusRef = useRef<number>(0);
 
@@ -203,8 +251,12 @@ export default function RiderHomeScreen() {
   const [switchingVehicle, setSwitchingVehicle] = useState(false);
 
   // DUMRI Laundry 2-Leg Independent Jobs
-  const [laundryOpenJobs, setLaundryOpenJobs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
-  const [laundryActiveLegs, setLaundryActiveLegs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
+  const [laundryOpenJobs, setLaundryOpenJobs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>(
+    initialBoardSnap?.laundryOpenJobs ?? []
+  );
+  const [laundryActiveLegs, setLaundryActiveLegs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>(
+    initialBoardSnap?.laundryLegs ?? []
+  );
   const [laundryBusyKey, setLaundryBusyKey] = useState<string | null>(null);
   const laundryMutatingRef = useRef(false);
 
@@ -455,9 +507,9 @@ export default function RiderHomeScreen() {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
     setRefreshing(true);
     const stored = await AsyncStorage.getItem('dumri_rider_is_online');
-    const isCurrentlyOnline = stored !== 'false' && isOnline;
+    const isCurrentlyOnline = stored !== 'false' && isOnlineRef.current;
     if (isCurrentlyOnline) {
-      await refreshLocation();
+      void refreshLocation();
     }
     await loadRiderStatus();
   };
@@ -551,7 +603,9 @@ export default function RiderHomeScreen() {
       return;
     }
     try {
-      setLoading(true);
+      if (!riderJobBoardCache.has(riderId)) {
+        setLoading(true);
+      }
 
       // 1. Read rider's manual persistent choice first (Rider Sovereign Override)
       let currentOnlineState = false;
@@ -588,29 +642,46 @@ export default function RiderHomeScreen() {
         }
       }
 
-      // 3. Apply state and notify services
+      // 3. Apply state and notify local audio service (never perform redundant DB UPDATE on mount!)
+      isOnlineRef.current = currentOnlineState;
       setIsOnline(currentOnlineState);
-      await OrderVoiceAlertService.setRiderOnline(currentOnlineState);
-      await FleetService.setRiderOnlineStatus(riderId, currentOnlineState);
+      void OrderVoiceAlertService.setRiderOnline(currentOnlineState);
 
       DemoStore.getRiderReviewSummary(riderId)
-        .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
+        .then((rev) => {
+          const summary = { average: rev.average, count: rev.count };
+          setRiderReview(summary);
+          updateBoardCache({ riderReview: summary });
+        })
         .catch(() => {});
-      const latestCredit = await refreshCreditSnapshot();
-      if (latestCredit?.isDebtOverdue) {
-        currentOnlineState = false;
-      }
 
       if (currentOnlineState) {
-        await loadAvailableJobs();
+        const [, latestCredit] = await Promise.all([
+          loadAvailableJobs(),
+          refreshCreditSnapshot(),
+        ]);
+        if (latestCredit?.isDebtOverdue) {
+          setJobs([]);
+          setLaundryOpenJobs([]);
+          setIncomingJobAlert(null);
+          updateBoardCache({ availableOrders: [], laundryOpenJobs: [] });
+        }
       } else {
         setJobs([]);
         setLaundryOpenJobs([]);
         setIncomingJobAlert(null);
-        try {
-          const activeLegs = await LaundryService.listRiderActiveLegs(riderId);
-          setLaundryActiveLegs(activeLegs);
-        } catch {}
+        const [, activeLegs] = await Promise.all([
+          refreshCreditSnapshot(),
+          LaundryService.listRiderActiveLegs(riderId).catch(
+            () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
+          ),
+        ]);
+        setLaundryActiveLegs(activeLegs);
+        updateBoardCache({
+          availableOrders: [],
+          laundryOpenJobs: [],
+          laundryLegs: activeLegs,
+        });
       }
     } catch (err: any) {
       console.warn('Rider status error:', err.message);
@@ -624,51 +695,86 @@ export default function RiderHomeScreen() {
     if (!riderId) return;
     const effectiveMode: 'motorcycle' | 'car' =
       vehicleModeOverride ?? activeVehicleModeRef.current;
+    const currentlyOnline = isOnlineRef.current;
     try {
-      let available: AvailableJob[] = [];
-      try {
-        let { data, error } = await supabase.rpc('fn_rider_available_jobs_v2');
-        if (error) {
-          ({ data, error } = await supabase.rpc('fn_rider_available_jobs'));
+      const rpcPromise = (async () => {
+        try {
+          let res = await supabase.rpc('fn_rider_available_jobs_v2');
+          if (res.error) {
+            res = await supabase.rpc('fn_rider_available_jobs');
+          }
+          return res;
+        } catch (e: any) {
+          console.warn('Available jobs error fallback:', e);
+          return { data: null, error: e };
         }
-        if (!error && data && data.length > 0) {
-          available = data;
-        }
-      } catch (e) {
-        console.warn('Available jobs error fallback:', e);
-      }
+      })();
 
-      // Merge available jobs from DemoStore + active laundry legs upfront for accurate 3-job capacity
-      const [orders, liveLaundryLegs] = await Promise.all([
-        DemoStore.getOrders(),
-        LaundryService.listRiderActiveLegs(riderId).catch(
-          () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
-        ),
+      const activeOrdersPromise = (async () => {
+        try {
+          return await supabase
+            .from('orders')
+            .select(
+              'id, status, delivery_mode, rider_id, bundle_group_id, bundle_shop_count, shop_name, order_no, service_type, payment_method, subtotal, platform_fee, total_amount, distance_km, rider_payout, placed_at, pickup_address, drop_address'
+            )
+            .eq('rider_id', riderId)
+            .in('status', ['rider_assigned', 'picked_up', 'delivering']);
+        } catch (e: any) {
+          return { data: null, error: e };
+        }
+      })();
+
+      const activeLegsPromise = LaundryService.listRiderActiveLegs(riderId).catch(
+        () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
+      );
+
+      // Fetch open 2-leg laundry jobs in parallel (HIDDEN when activeVehicleMode === 'car')
+      const openLegsPromise =
+        currentlyOnline && effectiveMode === 'motorcycle'
+          ? LaundryService.listOpenRiderLegJobs().catch((laundryErr) => {
+              console.warn('Laundry leg jobs load note:', laundryErr);
+              return [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>;
+            })
+          : Promise.resolve([] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>);
+
+      const [rpcRes, activeOrdersRes, liveLaundryLegs, openLegs] = await Promise.all([
+        rpcPromise,
+        activeOrdersPromise,
+        activeLegsPromise,
+        openLegsPromise,
       ]);
-      setLaundryActiveLegs(liveLaundryLegs);
 
-      // Check active unclosed jobs for this rider (Strict: max 3 concurrent workload slots; >= 3-shop bundle locks all 3 slots)
-      let liveDbActiveOrders: any[] = [];
-      try {
-        const { data: liveActRows } = await supabase
-          .from('orders')
-          .select('id, status, delivery_mode, rider_id, bundle_group_id, bundle_shop_count, shop_name, order_no')
-          .eq('rider_id', riderId)
-          .in('status', ['rider_assigned', 'picked_up', 'delivering']);
-        if (Array.isArray(liveActRows)) {
-          liveDbActiveOrders = liveActRows;
-        }
-      } catch {}
+      setLaundryActiveLegs(liveLaundryLegs);
+      setLaundryOpenJobs(openLegs);
+
+      let available: AvailableJob[] =
+        !rpcRes.error && Array.isArray(rpcRes.data) ? [...rpcRes.data] : [];
+
+      let liveDbActiveOrders: any[] =
+        !activeOrdersRes.error && Array.isArray(activeOrdersRes.data)
+          ? activeOrdersRes.data
+          : [];
+
+      // Error-only offline fallback: never fetch global 100-row DemoStore.getOrders() on the normal online path!
+      let fallbackOrders: DemoOrder[] = [];
+      if (rpcRes.error || activeOrdersRes.error) {
+        try {
+          fallbackOrders = await DemoStore.getOrders();
+        } catch {}
+      }
+      const ordersById = new Map(fallbackOrders.map((o) => [Number(o.id), o]));
 
       const activeMergedById = new Map<number, any>();
-      orders
-        .filter(
-          (o) =>
-            o.delivery_mode !== 'pickup' &&
-            ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
-            Number(o.rider_id) === riderId
-        )
-        .forEach((o) => activeMergedById.set(Number(o.id), o));
+      if (activeOrdersRes.error && fallbackOrders.length > 0) {
+        fallbackOrders
+          .filter(
+            (o) =>
+              o.delivery_mode !== 'pickup' &&
+              ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+              Number(o.rider_id) === riderId
+          )
+          .forEach((o) => activeMergedById.set(Number(o.id), o));
+      }
       liveDbActiveOrders
         .filter((o) => o.delivery_mode !== 'pickup')
         .forEach((o) =>
@@ -698,11 +804,8 @@ export default function RiderHomeScreen() {
       setActiveOngoingJob(riderActiveOrders[0] || null);
       const isRiderAtCapacity = totalConcurrentActiveJobs >= 3;
 
-      const demoAvailable = orders
-        .filter((o) => isJobForMe(o, effectiveMode))
-        .map((o) => toAvailableJob(o));
+      const latestCreditSnap = creditSnapshotRef.current;
 
-      const ordersById = new Map(orders.map((o) => [Number(o.id), o]));
       available = available
         .filter((j) => {
           if (acceptedJobIdsRef.current.has(j.id) || dismissedJobIds.current.has(j.id)) {
@@ -725,11 +828,11 @@ export default function RiderHomeScreen() {
                   subtotal: resolvedSubtotal,
                   platformFee: resolvedPlatformFee,
                 });
-          const effectiveAvail = Math.max(0, Number(creditSnapshot?.effectiveAvailableCredit ?? 0));
+          const effectiveAvail = Math.max(0, Number(latestCreditSnap?.effectiveAvailableCredit ?? 0));
           const resolvedCanAccept =
             typeof j.can_accept_now === 'boolean'
               ? j.can_accept_now
-              : fallbackReq <= 0 || !creditSnapshot || effectiveAvail >= fallbackReq;
+              : fallbackReq <= 0 || !latestCreditSnap || effectiveAvail >= fallbackReq;
           const resolvedShortfall =
             typeof j.shortfall_amount === 'number'
               ? Number(j.shortfall_amount)
@@ -764,27 +867,32 @@ export default function RiderHomeScreen() {
           };
         });
 
-      const seenIds = new Set(available.map((j) => j.id));
-      demoAvailable.forEach((dj) => {
-        if (!seenIds.has(dj.id)) {
-          const matchedOrder = ordersById.get(Number(dj.id));
-          const req = RiderCreditWalletService.calculateRequiredCashCredit({
-            paymentMethod: dj.payment_method,
-            serviceType: (matchedOrder as any)?.service_type || dj.order_type || 'food',
-            subtotal: matchedOrder?.subtotal ?? dj.total_amount,
-            platformFee: matchedOrder?.platform_fee ?? 2,
-          });
-          const effectiveAvail = Math.max(0, Number(creditSnapshot?.effectiveAvailableCredit ?? 0));
-          const canAccept = req <= 0 || !creditSnapshot || effectiveAvail >= req;
-          const shortfall = canAccept ? 0 : Math.max(0, Math.round((req - effectiveAvail) * 100) / 100);
-          available.unshift({
-            ...dj,
-            required_credit: req,
-            can_accept_now: canAccept,
-            shortfall_amount: shortfall,
-          });
-        }
-      });
+      if (rpcRes.error && fallbackOrders.length > 0) {
+        const demoAvailable = fallbackOrders
+          .filter((o) => isJobForMe(o, effectiveMode))
+          .map((o) => toAvailableJob(o));
+        const seenIds = new Set(available.map((j) => j.id));
+        demoAvailable.forEach((dj) => {
+          if (!seenIds.has(dj.id)) {
+            const matchedOrder = ordersById.get(Number(dj.id));
+            const req = RiderCreditWalletService.calculateRequiredCashCredit({
+              paymentMethod: dj.payment_method,
+              serviceType: (matchedOrder as any)?.service_type || dj.order_type || 'food',
+              subtotal: matchedOrder?.subtotal ?? dj.total_amount,
+              platformFee: matchedOrder?.platform_fee ?? 2,
+            });
+            const effectiveAvail = Math.max(0, Number(latestCreditSnap?.effectiveAvailableCredit ?? 0));
+            const canAccept = req <= 0 || !latestCreditSnap || effectiveAvail >= req;
+            const shortfall = canAccept ? 0 : Math.max(0, Math.round((req - effectiveAvail) * 100) / 100);
+            available.unshift({
+              ...dj,
+              required_credit: req,
+              can_accept_now: canAccept,
+              shortfall_amount: shortfall,
+            });
+          }
+        });
+      }
 
       // Strictly filter available jobs by activeVehicleMode ('car' vs 'motorcycle') and sort nearest shop FIRST
       available = available
@@ -824,12 +932,20 @@ export default function RiderHomeScreen() {
         return available;
       });
 
+      updateBoardCache({
+        availableOrders: available,
+        activeOrders: riderActiveOrders,
+        laundryLegs: liveLaundryLegs,
+        laundryOpenJobs: openLegs,
+        activeJobsCount: orderWorkloadSlots,
+      });
+
       // Instant Pop-up: Only offer to rider if online, not overdue-locked, and NOT at capacity (< 3 jobs)
-      if (isOnline && !creditSnapshot?.isDebtOverdue && available.length > 0 && !isRiderAtCapacity) {
+      if (currentlyOnline && !latestCreditSnap?.isDebtOverdue && available.length > 0 && !isRiderAtCapacity) {
         const topJob = available.find((j) => {
           if (dismissedJobIds.current.has(j.id) || acceptedJobIdsRef.current.has(j.id)) return false;
           if (j.can_accept_now === false) return false;
-          if (creditSnapshot && j.payment_method === 'cash') {
+          if (latestCreditSnap && j.payment_method === 'cash') {
             const matchedOrder = ordersById.get(Number(j.id));
             const req =
               typeof j.required_credit === 'number'
@@ -841,11 +957,11 @@ export default function RiderHomeScreen() {
                     platformFee: matchedOrder?.platform_fee ?? 2,
                   });
             const check = RiderCreditWalletService.evaluateCashAcceptance({
-              balance: creditSnapshot.creditBalance,
-              negativeLimit: creditSnapshot.negativeLimit,
-              activeCashReserved: creditSnapshot.activeCashReserved,
+              balance: latestCreditSnap.creditBalance,
+              negativeLimit: latestCreditSnap.negativeLimit,
+              activeCashReserved: latestCreditSnap.activeCashReserved,
               requiredCredit: req,
-              isDebtOverdue: creditSnapshot.isDebtOverdue,
+              isDebtOverdue: latestCreditSnap.isDebtOverdue,
             });
             if (!check.allowed) return false;
           }
@@ -855,16 +971,6 @@ export default function RiderHomeScreen() {
           setIncomingJobAlert(topJob);
           OrderVoiceAlertService.triggerRiderJobAlert(topJob).catch(() => {});
         }
-      }
-      // Fetch open 2-leg laundry jobs (HIDDEN when activeVehicleMode === 'car')
-      try {
-        const openLegs =
-          isOnline && effectiveMode === 'motorcycle'
-            ? await LaundryService.listOpenRiderLegJobs()
-            : [];
-        setLaundryOpenJobs(openLegs);
-      } catch (laundryErr) {
-        console.warn('Laundry leg jobs load note:', laundryErr);
       }
     } catch (err: any) {
       console.warn('Error loading jobs:', err.message);
@@ -910,6 +1016,7 @@ export default function RiderHomeScreen() {
         }
       }
 
+      isOnlineRef.current = val;
       setIsOnline(val);
       // 1. Persist rider's sovereign choice to local storage
       await AsyncStorage.setItem('dumri_rider_is_online', val ? 'true' : 'false');
@@ -1314,9 +1421,9 @@ export default function RiderHomeScreen() {
             onPress={async () => {
               setRefreshing(true);
               const stored = await AsyncStorage.getItem('dumri_rider_is_online');
-              const isCurrentlyOnline = stored !== 'false' && isOnline;
+              const isCurrentlyOnline = stored !== 'false' && isOnlineRef.current;
               if (isCurrentlyOnline) {
-                await refreshLocation();
+                void refreshLocation();
               }
               await loadRiderStatus();
             }}
@@ -1346,9 +1453,9 @@ export default function RiderHomeScreen() {
             onRefresh={async () => {
               setRefreshing(true);
               const stored = await AsyncStorage.getItem('dumri_rider_is_online');
-              const isCurrentlyOnline = stored !== 'false' && isOnline;
+              const isCurrentlyOnline = stored !== 'false' && isOnlineRef.current;
               if (isCurrentlyOnline) {
-                await refreshLocation();
+                void refreshLocation();
               }
               await loadRiderStatus();
             }}

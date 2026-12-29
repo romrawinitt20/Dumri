@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import {
@@ -254,16 +254,23 @@ const AUDIO_HOST_HTML = `<!DOCTYPE html>
  */
 export function DumriNativeAudioHost() {
   const webViewRef = useRef<any>(null);
+  const [readyToMountWebView, setReadyToMountWebView] = useState(false);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
+    const timer = setTimeout(() => setReadyToMountWebView(true), 350);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !readyToMountWebView) return;
     const unregister = registerNativeAudioHost((payload: string) => {
       webViewRef.current?.postMessage(payload);
     });
     return unregister;
-  }, []);
+  }, [readyToMountWebView]);
 
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web' || !readyToMountWebView) return null;
 
   return (
     <View

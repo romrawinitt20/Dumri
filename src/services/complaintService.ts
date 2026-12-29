@@ -65,6 +65,17 @@ export function getComplaintStatusLabel(status: ComplaintStatus): string {
 export const INITIAL_COMPLAINTS: ComplaintTicket[] = [];
 
 export class ComplaintService {
+  private static readonly COMPLAINTS_CACHE_TTL_MS = 20_000;
+  private static complaintsCache: { items: ComplaintTicket[]; fetchedAt: number } | null = null;
+  private static inFlightComplaints: Promise<ComplaintTicket[]> | null = null;
+  private static complaintsCacheVersion = 0;
+
+  static clearMemoryCache(): void {
+    this.complaintsCacheVersion += 1;
+    this.complaintsCache = null;
+    this.inFlightComplaints = null;
+  }
+
   static subscribe(listener: ComplaintListener): () => void {
     complaintListeners.add(listener);
     let handleStorage: any = null;
@@ -72,7 +83,10 @@ export class ComplaintService {
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       handleStorage = (e: StorageEvent) => {
-        if (e.key === 'dumri_cross_tab_sync_complaints') listener();
+        if (e.key === 'dumri_cross_tab_sync_complaints') {
+          this.clearMemoryCache();
+          listener();
+        }
       };
       handleCustom = () => listener();
       window.addEventListener('storage', handleStorage);
@@ -166,28 +180,55 @@ export class ComplaintService {
   }
 
   static async getAllComplaints(): Promise<ComplaintTicket[]> {
-    try {
-      const { data, error } = await supabase.rpc('fn_complaint_list', {
-        p_status: null,
-        p_limit: 150,
-      });
-      if (!error && Array.isArray(data)) {
-        const mapped = data.map((row: any) => this.mapDbComplaintRow(row));
-        await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(mapped)).catch(() => {});
-        return mapped;
-      }
-    } catch {}
-
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_COMPLAINTS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-      return [];
-    } catch {
-      return [];
+    if (
+      this.complaintsCache &&
+      Date.now() - this.complaintsCache.fetchedAt < this.COMPLAINTS_CACHE_TTL_MS
+    ) {
+      return this.complaintsCache.items;
     }
+    if (this.inFlightComplaints) {
+      return this.inFlightComplaints;
+    }
+
+    const startVersion = this.complaintsCacheVersion;
+    const flight = (async (): Promise<ComplaintTicket[]> => {
+      try {
+        const { data, error } = await supabase.rpc('fn_complaint_list', {
+          p_status: null,
+          p_limit: 150,
+        });
+        if (!error && Array.isArray(data)) {
+          const mapped = data.map((row: any) => this.mapDbComplaintRow(row));
+          if (this.complaintsCacheVersion === startVersion) {
+            this.complaintsCache = { items: mapped, fetchedAt: Date.now() };
+          }
+          await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(mapped)).catch(() => {});
+          return mapped;
+        }
+      } catch {}
+
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY_COMPLAINTS);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            if (this.complaintsCacheVersion === startVersion) {
+              this.complaintsCache = { items: parsed, fetchedAt: Date.now() };
+            }
+            return parsed;
+          }
+        }
+        return [];
+      } catch {
+        return [];
+      }
+    })().finally(() => {
+      if (this.inFlightComplaints === flight) {
+        this.inFlightComplaints = null;
+      }
+    });
+    this.inFlightComplaints = flight;
+    return flight;
   }
 
   /**
@@ -309,6 +350,7 @@ export class ComplaintService {
       if ((rpcData as any).ticket_code) dbTicketCode = String((rpcData as any).ticket_code);
     }
 
+    this.clearMemoryCache();
     const list = await this.getAllComplaints();
     const id = dbId || Math.max(0, ...list.map((c) => c.id)) + 1;
     const dateStamp = now.slice(0, 10).replace(/-/g, '');
@@ -366,6 +408,7 @@ export class ComplaintService {
 
     const next = [ticket, ...list.filter((c) => c.id !== ticket.id)];
     await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(next));
+    this.clearMemoryCache();
 
     try {
       await AdminNotificationService.notifyNewComplaint({
@@ -426,6 +469,7 @@ export class ComplaintService {
       throw new Error(String((assignRes as any).error || 'ไม่สามารถรับเรื่องร้องเรียนได้'));
     }
 
+    this.clearMemoryCache();
     const refreshed = await this.getAllComplaints();
     const updated = refreshed.find((c) => c.id === complaintId) || {
       ...list[idx],
@@ -465,6 +509,7 @@ export class ComplaintService {
       throw new Error(String((replyRes as any).error || 'ไม่สามารถส่งข้อความตอบกลับได้'));
     }
 
+    this.clearMemoryCache();
     const refreshed = await this.getAllComplaints();
     const updated = refreshed.find((c) => c.id === complaintId) || list[idx];
     this.notifyChange();
@@ -497,6 +542,7 @@ export class ComplaintService {
       throw new Error(code || 'ไม่สามารถส่งข้อความได้');
     }
 
+    this.clearMemoryCache();
     const refreshed = await this.getAllComplaints();
     const updated = refreshed.find((c) => c.id === complaintId);
     this.notifyChange();
@@ -535,6 +581,7 @@ export class ComplaintService {
       throw new Error(String((resData as any).error || 'ไม่สามารถปิดเรื่องร้องเรียนได้'));
     }
 
+    this.clearMemoryCache();
     const refreshed = await this.getAllComplaints();
     const updated = refreshed.find((c) => c.id === complaintId) || {
       ...list[idx],
@@ -612,6 +659,7 @@ export class ComplaintService {
       throw new Error(String((resData as any).error || 'ไม่สามารถปิดเรื่องร้องเรียนได้'));
     }
 
+    this.clearMemoryCache();
     const refreshed = await this.getAllComplaints();
     const updated = refreshed.find((c) => c.id === complaintId) || {
       ...list[idx],

@@ -125,6 +125,14 @@ export default function MerchantMenuScreen() {
   const { can, isOwner } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
+  const initialMenu = merchantId ? MenuService.getCachedMenuItemsSync(merchantId) : null;
+  const initialCats = merchantId ? MenuService.getCachedCategoriesSync(merchantId) : null;
+  const initialGroups = merchantId ? MenuService.getCachedOptionGroupsSync(merchantId) : null;
+  const hasWarmMenu = initialMenu !== null;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
+  const lastHydratedMerchantRef = useRef<number>(merchantId);
+  const promotionsLoadedForRef = useRef<number>(0);
 
   const [activeTab, setActiveTab] = useState<MainTab>('items');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
@@ -133,11 +141,12 @@ export default function MerchantMenuScreen() {
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [reorderMode, setReorderMode] = useState(false);
 
-  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
-  const [savedCategories, setSavedCategories] = useState<MerchantMenuCategory[]>([]);
-  const [optionGroups, setOptionGroups] = useState<StoreOptionGroup[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(initialMenu ?? []);
+  const [savedCategories, setSavedCategories] = useState<MerchantMenuCategory[]>(initialCats ?? []);
+  const [optionGroups, setOptionGroups] = useState<StoreOptionGroup[]>(initialGroups ?? []);
   const [promotions, setPromotions] = useState<StorePromotion[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [promotionsLoading, setPromotionsLoading] = useState(false);
+  const [loading, setLoading] = useState(!hasWarmMenu);
   const [isLaundryStore, setIsLaundryStore] = useState(false);
 
   // Add/Edit Menu Item Modal State
@@ -202,38 +211,55 @@ export default function MerchantMenuScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const cachedNow = MenuService.getCachedMenuItemsSync(merchantId);
+    if (cachedNow === null) {
+      setLoading(true);
+    }
     try {
-      const { data: bizRow } = await supabase
-        .from('merchant_profiles')
-        .select('business_type')
-        .eq('user_id', merchantId)
-        .maybeSingle();
-      if (bizRow?.business_type === 'laundry') {
+      // Fetch business_type in parallel with menu catalog loads instead of sequentially gating them
+      const [bizRes, items, groups, cats] = await Promise.all([
+        supabase
+          .from('merchant_profiles')
+          .select('business_type')
+          .eq('user_id', merchantId)
+          .maybeSingle(),
+        MenuService.getMenuItems(merchantId),
+        MenuService.getOptionGroups(merchantId),
+        MenuService.getCategories(merchantId),
+      ]);
+      if (mountedMerchantRef.current !== merchantId) return;
+      if (bizRes?.data?.business_type === 'laundry') {
         setIsLaundryStore(true);
         setLoading(false);
         router.replace('/(merchant)' as any);
         return;
       }
       setIsLaundryStore(false);
-      const [items, groups, cats, promos] = await Promise.all([
-        MenuService.getMenuItems(merchantId),
-        MenuService.getOptionGroups(merchantId),
-        MenuService.getCategories(merchantId),
-        PromotionService.getPromotions(merchantId),
-      ]);
       setMenuItems(items);
       setOptionGroups(groups);
       setSavedCategories(cats);
-      setPromotions(promos);
     } catch (e) {
       console.warn('Menu load warning:', e);
     } finally {
-      setLoading(false);
+      if (mountedMerchantRef.current === merchantId) {
+        setLoading(false);
+      }
     }
-  }, [merchantId]);
+  }, [merchantId, router]);
 
   useEffect(() => {
+    if (lastHydratedMerchantRef.current !== merchantId) {
+      lastHydratedMerchantRef.current = merchantId;
+      promotionsLoadedForRef.current = 0;
+      const cItems = merchantId ? MenuService.getCachedMenuItemsSync(merchantId) : null;
+      const cCats = merchantId ? MenuService.getCachedCategoriesSync(merchantId) : null;
+      const cGroups = merchantId ? MenuService.getCachedOptionGroupsSync(merchantId) : null;
+      setMenuItems(cItems ?? []);
+      setSavedCategories(cCats ?? []);
+      setOptionGroups(cGroups ?? []);
+      setPromotions([]);
+      setLoading(cItems === null);
+    }
     loadData();
     if (!merchantId) return;
     const unsubMenu = MenuService.subscribe((items, mId) => {
@@ -255,6 +281,30 @@ export default function MerchantMenuScreen() {
       unsubPromos();
     };
   }, [loadData, merchantId]);
+
+  // Lazy-load promotions only when merchant switches to the Promotions tab
+  useEffect(() => {
+    if (!merchantId || isLaundryStore || activeTab !== 'promotions') return;
+    if (promotionsLoadedForRef.current === merchantId) return;
+    promotionsLoadedForRef.current = merchantId;
+    setPromotionsLoading(true);
+    PromotionService.getPromotions(merchantId)
+      .then((promos) => {
+        if (mountedMerchantRef.current === merchantId) {
+          setPromotions(promos);
+        }
+      })
+      .catch(() => {
+        if (mountedMerchantRef.current === merchantId) {
+          promotionsLoadedForRef.current = 0;
+        }
+      })
+      .finally(() => {
+        if (mountedMerchantRef.current === merchantId) {
+          setPromotionsLoading(false);
+        }
+      });
+  }, [activeTab, merchantId, isLaundryStore]);
 
   // Stock filter counts
   const counts = useMemo(() => {
@@ -1406,7 +1456,11 @@ export default function MerchantMenuScreen() {
               </View>
             </View>
 
-            {filteredPromotions.length === 0 ? (
+            {promotionsLoading && filteredPromotions.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+              </View>
+            ) : filteredPromotions.length === 0 ? (
               <View style={styles.promoEmptyCard}>
                 <Text style={{ fontSize: 32 }}>🏷️</Text>
                 <Text style={styles.promoEmptyTitle}>ยังไม่มีโปรโมชั่นของร้าน</Text>

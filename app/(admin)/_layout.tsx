@@ -26,7 +26,6 @@ import {
   subscribeToUserNotifications,
 } from '../../src/services/notificationService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
-import { RiderCreditWalletService } from '../../src/services/riderCreditWalletService';
 import { listAdminRefundRequests } from '../../src/services/orderService';
 import {
   consumeColdStartNotificationResponse,
@@ -135,16 +134,20 @@ export default function AdminTabsLayout() {
           adminAccess?.sub_role === 'super_admin'
             ? await SuperAdminZoneFilterService.getFilter()
             : null;
-        const [verifySnap, compSnap, topupRes, refundRes] = await Promise.all([
+        const [verifySnap, compSnap, topupCountRes, refundRes] = await Promise.all([
           canVerify || canVerifyPayments || canWithdraw
-            ? AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter)
+            ? AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter, { countsOnly: true })
             : Promise.resolve(null),
           canComplaints
             ? AdminAttentionService.getComplaintsSnapshot(adminAccess, effectiveZoneFilter)
             : Promise.resolve(null),
           canLedger && !isInvestorOnly
-            ? RiderCreditWalletService.listTopupHistory({ status: 'pending', limit: 50 }).catch(() => null)
-            : Promise.resolve(null),
+            ? supabase
+                .from('rider_credit_topup_requests')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'pending')
+                .then((res) => (res.error ? 0 : Number(res.count || 0)), () => 0)
+            : Promise.resolve(0),
           canLedger && !isInvestorOnly
             ? listAdminRefundRequests('requested', 50).catch(() => [])
             : Promise.resolve([]),
@@ -156,7 +159,7 @@ export default function AdminTabsLayout() {
           compSnap && compSnap.openCount + compSnap.inProgressCount > 0
             ? compSnap.unseenOpenCount
             : 0;
-        const pendingTopups = topupRes?.summary?.pendingCount ?? (topupRes?.items?.length || 0);
+        const pendingTopups = Number(topupCountRes || 0);
         const pendingRefunds = Array.isArray(refundRes) ? refundRes.length : 0;
         setPendingVerifyCount(effectiveVerifyUnseen);
         setOpenComplaintsCount(effectiveComplaintsUnseen);

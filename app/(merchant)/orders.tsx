@@ -127,6 +127,16 @@ function getOrderStatusMeta(status: string, deliveryMode?: string) {
   }
 }
 
+interface MerchantOrdersSnapshot {
+  orders: any[];
+  isOpen: boolean | null;
+  statusPillText: string;
+  todayHours: MerchantDaySchedule | null;
+  prepTimeMin: number;
+}
+
+const merchantOrdersSnapshotCache = new Map<number, MerchantOrdersSnapshot>();
+
 export default function MerchantOrdersScreen() {
   const router = useRouter();
   const { profile } = useAuth();
@@ -134,19 +144,30 @@ export default function MerchantOrdersScreen() {
   const sheetBottomPad = useSafeSheetPadding(16);
   const merchantId = Number(profile?.id || 0);
   const shopDisplayName = profile?.full_name || 'ร้านค้า DUMRI';
+  const initialSnap = merchantId ? merchantOrdersSnapshotCache.get(merchantId) : undefined;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
+  const lastHydratedMerchantRef = useRef<number>(merchantId);
+  const loadSeqRef = useRef<number>(0);
 
-  const [orders, setOrders] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [orders, setOrders] = useState<any[]>(initialSnap?.orders ?? []);
+  const [loading, setLoading] = useState(!initialSnap);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<OrderTab>('preparing');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Store open status + today hours pill (strictly evaluated from device clock + server override)
-  const [isOpen, setIsOpen] = useState<boolean | null>(null);
-  const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
-  const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
-  const [prepTimeMin, setPrepTimeMin] = useState<number>(DEFAULT_MERCHANT_PREP_MIN);
+  const [isOpen, setIsOpen] = useState<boolean | null>(initialSnap ? initialSnap.isOpen : null);
+  const [statusPillText, setStatusPillText] = useState(
+    initialSnap?.statusPillText || 'กำลังตรวจเวลาทำการ...'
+  );
+  const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(
+    initialSnap?.todayHours || null
+  );
+  const [prepTimeMin, setPrepTimeMin] = useState<number>(
+    initialSnap?.prepTimeMin ?? DEFAULT_MERCHANT_PREP_MIN
+  );
 
   // Selected Order Detail Modal + live countdown tick
   const [detailOrderId, setDetailOrderId] = useState<number | null>(null);
@@ -167,7 +188,9 @@ export default function MerchantOrdersScreen() {
   const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const [printerModalVisible, setPrinterModalVisible] = useState(false);
   const [, setPrinterCfg] = useState<MerchantPrinterConfig>(DEFAULT_PRINTER_CONFIG);
-  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
+  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(() =>
+    merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
+  );
 
   const refreshPrinterLiveStatus = useCallback(
     async (cfgOverride?: MerchantPrinterConfig) => {
@@ -177,6 +200,7 @@ export default function MerchantOrdersScreen() {
           merchantId,
           cfgOverride
         );
+        if (mountedMerchantRef.current !== merchantId) return;
         setPrinterCfg(detected.config);
         setPrinterStatus(detected.status);
       } catch {}
@@ -191,45 +215,19 @@ export default function MerchantOrdersScreen() {
       setRefreshing(false);
       return;
     }
+    const seq = ++loadSeqRef.current;
     try {
-      const [hours, mpRes, autoAcceptOn] = await Promise.all([
+      // Single parallel wave: hours + merchant_profiles (incl. auto_accept_orders — avoids duplicate MerchantStaffService.isAutoAcceptEnabled DB query) + orders.limit(80)
+      const [hours, mpRes, ordersRes] = await Promise.all([
         MerchantHoursService.getHours(merchantId),
         supabase
           .from('merchant_profiles')
-          .select('is_open, manual_override_state, manual_override_window_key, prep_time_min')
+          .select(
+            'is_open, manual_override_state, manual_override_window_key, prep_time_min, auto_accept_orders'
+          )
           .eq('user_id', merchantId)
           .maybeSingle(),
-        MerchantStaffService.isAutoAcceptEnabled(merchantId).catch(() => false),
-      ]);
-      const mp = mpRes?.data || null;
-      const serverOverride = mp
-        ? {
-            state:
-              mp.manual_override_state === 'open' || mp.manual_override_state === 'closed'
-                ? (mp.manual_override_state as 'open' | 'closed')
-                : null,
-            windowKey: mp.manual_override_window_key || null,
-            isOpen: typeof mp.is_open === 'boolean' ? mp.is_open : null,
-          }
-        : undefined;
-      const evalStatus = await MerchantScheduleService.evaluateStatus(
-        merchantId,
-        undefined,
-        hours,
-        serverOverride
-      );
-      setIsOpen(evalStatus.isOpen);
-      setStatusPillText(evalStatus.statusLabel);
-      setTodayHours(getTodaySchedule(hours));
-
-      if (mp && Number(mp.prep_time_min) > 0) {
-        setPrepTimeMin(clampMerchantPrepMinutes(Number(mp.prep_time_min)));
-      }
-
-      let fetched: any[] = [];
-      let primaryQueryFailed = false;
-      try {
-        const { data, error } = await supabase
+        supabase
           .from('orders')
           .select(
             `
@@ -249,66 +247,76 @@ export default function MerchantOrdersScreen() {
           )
           .eq('merchant_id', merchantId)
           .order('placed_at', { ascending: false })
-          .limit(150);
+          .limit(80),
+      ]);
 
-        if (error) {
-          primaryQueryFailed = true;
-        } else if (data && data.length > 0) {
-          fetched = data;
-          if (autoAcceptOn) {
-            for (const cand of fetched) {
-              const cid = Number(cand?.id || 0);
-              const paidOrCash =
-                cand?.payment_method === 'cash' || cand?.payment_status === 'paid';
-              const schedReady =
-                !cand?.is_scheduled ||
-                isScheduledOrderReadyForMerchantAlert(cand, Date.now());
-              if (cid > 0 && cand?.status === 'placed' && paidOrCash && schedReady) {
-                try {
-                  const { error: autoErr } = await supabase.rpc(
-                    'fn_merchant_set_order_status',
-                    {
-                      p_order_id: cid,
-                      p_new: 'preparing',
-                      p_reason: null,
-                    }
-                  );
-                  if (!autoErr) {
-                    cand.status = 'preparing';
-                    cand.accepted_at = new Date().toISOString();
+      if (mountedMerchantRef.current !== merchantId || seq !== loadSeqRef.current) return;
+
+      const mp = mpRes?.data || null;
+      const autoAcceptOn = Boolean((mp as any)?.auto_accept_orders);
+      const serverOverride = mp
+        ? {
+            state:
+              mp.manual_override_state === 'open' || mp.manual_override_state === 'closed'
+                ? (mp.manual_override_state as 'open' | 'closed')
+                : null,
+            windowKey: mp.manual_override_window_key || null,
+            isOpen: typeof mp.is_open === 'boolean' ? mp.is_open : null,
+          }
+        : undefined;
+      const evalStatus = await MerchantScheduleService.evaluateStatus(
+        merchantId,
+        undefined,
+        hours,
+        serverOverride
+      );
+      if (mountedMerchantRef.current !== merchantId || seq !== loadSeqRef.current) return;
+
+      const nextTodayHours = getTodaySchedule(hours);
+      setIsOpen(evalStatus.isOpen);
+      setStatusPillText(evalStatus.statusLabel);
+      setTodayHours(nextTodayHours);
+
+      const nextPrepTimeMin =
+        mp && Number(mp.prep_time_min) > 0
+          ? clampMerchantPrepMinutes(Number(mp.prep_time_min))
+          : prepTimeMin;
+      if (mp && Number(mp.prep_time_min) > 0) {
+        setPrepTimeMin(nextPrepTimeMin);
+      }
+
+      let fetched: any[] = [];
+      let primaryQueryFailed = false;
+      if (ordersRes?.error) {
+        primaryQueryFailed = true;
+      } else if (Array.isArray(ordersRes?.data) && ordersRes.data.length > 0) {
+        fetched = ordersRes.data;
+        if (autoAcceptOn) {
+          for (const cand of fetched) {
+            const cid = Number(cand?.id || 0);
+            const paidOrCash =
+              cand?.payment_method === 'cash' || cand?.payment_status === 'paid';
+            const schedReady =
+              !cand?.is_scheduled ||
+              isScheduledOrderReadyForMerchantAlert(cand, Date.now());
+            if (cid > 0 && cand?.status === 'placed' && paidOrCash && schedReady) {
+              try {
+                const { error: autoErr } = await supabase.rpc(
+                  'fn_merchant_set_order_status',
+                  {
+                    p_order_id: cid,
+                    p_new: 'preparing',
+                    p_reason: null,
                   }
-                } catch {}
-              }
+                );
+                if (!autoErr) {
+                  cand.status = 'preparing';
+                  cand.accepted_at = new Date().toISOString();
+                }
+              } catch {}
             }
           }
-          try {
-            const orderIds = fetched
-              .map((f) => Number(f.id))
-              .filter((id) => Number.isFinite(id) && id > 0);
-            if (orderIds.length > 0) {
-              const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
-                p_order_ids: orderIds,
-              });
-              if (Array.isArray(metaRows) && metaRows.length > 0) {
-                const metaMap = new Map<number, any>();
-                metaRows.forEach((m: any) => metaMap.set(Number(m.order_id), m));
-                fetched = fetched.map((f) => {
-                  const m = metaMap.get(Number(f.id));
-                  if (!m) return f;
-                  return {
-                    ...f,
-                    customer_name: m.customer_name || f.customer_name,
-                    contact_phone: f.contact_phone || m.customer_phone || '',
-                    rider_name: m.rider_name || f.rider_name,
-                    rider_phone: m.rider_phone || f.rider_phone || '',
-                  };
-                });
-              }
-            }
-          } catch {}
         }
-      } catch {
-        primaryQueryFailed = true;
       }
 
       if (primaryQueryFailed) {
@@ -372,20 +380,91 @@ export default function MerchantOrdersScreen() {
         fetched = mapped;
       }
 
+      if (mountedMerchantRef.current !== merchantId || seq !== loadSeqRef.current) return;
+
+      // Render orders immediately before enriching participant metadata
       setOrders(fetched);
+      merchantOrdersSnapshotCache.set(merchantId, {
+        orders: fetched,
+        isOpen: evalStatus.isOpen,
+        statusPillText: evalStatus.statusLabel,
+        todayHours: nextTodayHours,
+        prepTimeMin: nextPrepTimeMin,
+      });
+
+      if (!primaryQueryFailed && fetched.length > 0) {
+        const orderIds = fetched
+          .map((f) => Number(f.id))
+          .filter((id) => Number.isFinite(id) && id > 0);
+        if (orderIds.length > 0) {
+          void (async () => {
+            try {
+              const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
+                p_order_ids: orderIds,
+              });
+              if (
+                mountedMerchantRef.current !== merchantId ||
+                seq !== loadSeqRef.current ||
+                !Array.isArray(metaRows) ||
+                metaRows.length === 0
+              ) {
+                return;
+              }
+              const metaMap = new Map<number, any>();
+              metaRows.forEach((m: any) => metaMap.set(Number(m.order_id), m));
+              const enriched = fetched.map((f) => {
+                const m = metaMap.get(Number(f.id));
+                if (!m) return f;
+                return {
+                  ...f,
+                  customer_name: m.customer_name || f.customer_name,
+                  contact_phone: f.contact_phone || m.customer_phone || '',
+                  rider_name: m.rider_name || f.rider_name,
+                  rider_phone: m.rider_phone || f.rider_phone || '',
+                };
+              });
+              setOrders(enriched);
+              merchantOrdersSnapshotCache.set(merchantId, {
+                orders: enriched,
+                isOpen: evalStatus.isOpen,
+                statusPillText: evalStatus.statusLabel,
+                todayHours: nextTodayHours,
+                prepTimeMin: nextPrepTimeMin,
+              });
+            } catch {}
+          })();
+        }
+      }
     } catch (err: any) {
       console.warn('Error loading merchant orders:', err?.message);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedMerchantRef.current === merchantId && seq === loadSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [merchantId]);
 
   useEffect(() => {
+    const snap = merchantId ? merchantOrdersSnapshotCache.get(merchantId) : undefined;
+    if (lastHydratedMerchantRef.current !== merchantId) {
+      lastHydratedMerchantRef.current = merchantId;
+      if (snap) {
+        setOrders(snap.orders);
+        setIsOpen(snap.isOpen);
+        setStatusPillText(snap.statusPillText);
+        setTodayHours(snap.todayHours);
+        setPrepTimeMin(snap.prepTimeMin);
+        setLoading(false);
+      }
+      setPrinterStatus(
+        merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
+      );
+    }
     loadOrders();
-    refreshPrinterLiveStatus();
+    void refreshPrinterLiveStatus();
     const unsubUsb = MerchantPrinterPosService.subscribePrinterAutoEvents(() => {
-      refreshPrinterLiveStatus();
+      void refreshPrinterLiveStatus();
     });
     const timer = setInterval(() => {
       if (AppState.currentState !== 'active') return;
@@ -395,7 +474,7 @@ export default function MerchantOrdersScreen() {
       clearInterval(timer);
       unsubUsb();
     };
-  }, [loadOrders, refreshPrinterLiveStatus]);
+  }, [loadOrders, refreshPrinterLiveStatus, merchantId]);
 
   const hasActivePrepTimer = orders.some((o) =>
     ['merchant_accepted', 'preparing'].includes(o.status)

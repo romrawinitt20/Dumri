@@ -43,7 +43,7 @@ import {
   type MerchantDaySchedule,
 } from '../../src/services/merchantHoursService';
 import { MenuService } from '../../src/services/menuService';
-import { isMenuItemLowStock, isMenuItemSoldOut } from '../../src/utils/menuStock';
+import { MerchantProfileService } from '../../src/services/merchantProfileService';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -97,46 +97,96 @@ function isConfirmedMerchantSale(o: any): boolean {
   );
 }
 
+interface MerchantHomeSnapshot {
+  shopName: string;
+  businessType: 'food' | 'laundry';
+  isOpen: boolean | null;
+  statusPillText: string;
+  isWithinScheduledHours: boolean;
+  deviceTimeLabel: string;
+  todayHours: MerchantDaySchedule | null;
+  todaySales: number;
+  todayNet: number;
+  todayOrderCount: number;
+  pendingOrders: any[];
+  qualityScore: number;
+  avgRating: number;
+  reviewCount: number;
+  cancelledCount: number;
+  prepSlaStats: MerchantPrepSlaStats;
+  lowStockCount: number;
+  outOfStockCount: number;
+  effectiveTier: MerchantEffectiveTierInfo;
+}
+
+const merchantHomeSnapshotCache = new Map<number, MerchantHomeSnapshot>();
+
+function buildDefaultEffectiveTier(): MerchantEffectiveTierInfo {
+  const base = PlatformSettingsService.getMerchantGpTier(0);
+  const syncS = PlatformSettingsService.getSettingsSync();
+  return {
+    ...base,
+    source: 'monthly_orders',
+    merchantFeeAmount:
+      syncS.merchant_fee_enabled && syncS.merchant_fee_type !== 'none'
+        ? syncS.merchant_flat_fee ?? 2
+        : 0,
+    tierLadder: [],
+  };
+}
+
 export default function MerchantHomeScreen() {
   const router = useRouter();
   const { profile } = useAuth();
   const { session, isOwner, isStaff, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
+  const initialSnap = merchantId ? merchantHomeSnapshotCache.get(merchantId) : undefined;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
+  const lastHydratedMerchantRef = useRef<number>(merchantId);
 
-  const [shopName, setShopName] = useState('ร้านค้า DUMRI');
-  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
-  const [isOpen, setIsOpen] = useState<boolean | null>(null);
-  const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
-  const [isWithinScheduledHours, setIsWithinScheduledHours] = useState(true);
-  const [deviceTimeLabel, setDeviceTimeLabel] = useState('');
+  const [shopName, setShopName] = useState(initialSnap?.shopName || 'ร้านค้า DUMRI');
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>(initialSnap?.businessType || 'food');
+  const [isOpen, setIsOpen] = useState<boolean | null>(initialSnap ? initialSnap.isOpen : null);
+  const [statusPillText, setStatusPillText] = useState(
+    initialSnap?.statusPillText || 'กำลังตรวจเวลาทำการ...'
+  );
+  const [isWithinScheduledHours, setIsWithinScheduledHours] = useState(
+    initialSnap ? initialSnap.isWithinScheduledHours : true
+  );
+  const [deviceTimeLabel, setDeviceTimeLabel] = useState(initialSnap?.deviceTimeLabel || '');
   const [togglingOpen, setTogglingOpen] = useState(false);
   const [readinessGateVisible, setReadinessGateVisible] = useState(false);
   const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const pendingOpenShopRef = useRef(false);
-  const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(
+    initialSnap?.todayHours || null
+  );
+  const [loading, setLoading] = useState(!initialSnap);
   const [refreshing, setRefreshing] = useState(false);
 
   // Real Today KPIs
-  const [todaySales, setTodaySales] = useState(0);
-  const [todayNet, setTodayNet] = useState(0);
-  const [todayOrderCount, setTodayOrderCount] = useState(0);
-  const [pendingOrders, setPendingOrders] = useState<any[]>([]);
-  const [qualityScore, setQualityScore] = useState(100);
-  const [avgRating, setAvgRating] = useState(0);
-  const [reviewCount, setReviewCount] = useState(0);
-  const [cancelledCount, setCancelledCount] = useState(0);
-  const [prepSlaStats, setPrepSlaStats] = useState<MerchantPrepSlaStats>({
-    evaluatedPrepOrders: 0,
-    onTimePrepCount: 0,
-    onTimePrepRate: null,
-    avgPrepMinutes: null,
-    prepPenalty: 0,
-    basePrepMinutes: DEFAULT_MERCHANT_PREP_MIN,
-  });
-  const [lowStockCount, setLowStockCount] = useState(0);
-  const [outOfStockCount, setOutOfStockCount] = useState(0);
+  const [todaySales, setTodaySales] = useState(initialSnap?.todaySales ?? 0);
+  const [todayNet, setTodayNet] = useState(initialSnap?.todayNet ?? 0);
+  const [todayOrderCount, setTodayOrderCount] = useState(initialSnap?.todayOrderCount ?? 0);
+  const [pendingOrders, setPendingOrders] = useState<any[]>(initialSnap?.pendingOrders ?? []);
+  const [qualityScore, setQualityScore] = useState(initialSnap?.qualityScore ?? 100);
+  const [avgRating, setAvgRating] = useState(initialSnap?.avgRating ?? 0);
+  const [reviewCount, setReviewCount] = useState(initialSnap?.reviewCount ?? 0);
+  const [cancelledCount, setCancelledCount] = useState(initialSnap?.cancelledCount ?? 0);
+  const [prepSlaStats, setPrepSlaStats] = useState<MerchantPrepSlaStats>(
+    initialSnap?.prepSlaStats || {
+      evaluatedPrepOrders: 0,
+      onTimePrepCount: 0,
+      onTimePrepRate: null,
+      avgPrepMinutes: null,
+      prepPenalty: 0,
+      basePrepMinutes: DEFAULT_MERCHANT_PREP_MIN,
+    }
+  );
+  const [lowStockCount, setLowStockCount] = useState(initialSnap?.lowStockCount ?? 0);
+  const [outOfStockCount, setOutOfStockCount] = useState(initialSnap?.outOfStockCount ?? 0);
 
   // Modals
   const [reportModalVisible, setReportModalVisible] = useState(false);
@@ -144,21 +194,35 @@ export default function MerchantHomeScreen() {
   const [printerPosModalVisible, setPrinterPosModalVisible] = useState(false);
   const [guideModalVisible, setGuideModalVisible] = useState(false);
   const [qualityModalVisible, setQualityModalVisible] = useState(false);
-  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
+  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(() =>
+    merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
+  );
   const [testingVoice, setTestingVoice] = useState(false);
-  const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(() => {
-    const base = PlatformSettingsService.getMerchantGpTier(0);
-    const syncS = PlatformSettingsService.getSettingsSync();
-    return {
-      ...base,
-      source: 'monthly_orders',
-      merchantFeeAmount:
-        syncS.merchant_fee_enabled && syncS.merchant_fee_type !== 'none'
-          ? syncS.merchant_flat_fee ?? 2
-          : 0,
-      tierLadder: [],
-    };
-  });
+  const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(
+    () => initialSnap?.effectiveTier || buildDefaultEffectiveTier()
+  );
+
+  const applyHomeSnapshot = useCallback((snap: MerchantHomeSnapshot) => {
+    setShopName(snap.shopName);
+    setBusinessType(snap.businessType);
+    setIsOpen(snap.isOpen);
+    setStatusPillText(snap.statusPillText);
+    setIsWithinScheduledHours(snap.isWithinScheduledHours);
+    setDeviceTimeLabel(snap.deviceTimeLabel);
+    setTodayHours(snap.todayHours);
+    setTodaySales(snap.todaySales);
+    setTodayNet(snap.todayNet);
+    setTodayOrderCount(snap.todayOrderCount);
+    setPendingOrders(snap.pendingOrders);
+    setQualityScore(snap.qualityScore);
+    setAvgRating(snap.avgRating);
+    setReviewCount(snap.reviewCount);
+    setCancelledCount(snap.cancelledCount);
+    setPrepSlaStats(snap.prepSlaStats);
+    setLowStockCount(snap.lowStockCount);
+    setOutOfStockCount(snap.outOfStockCount);
+    setEffectiveTier(snap.effectiveTier);
+  }, []);
 
   const loadShopData = useCallback(
     async (silent = false) => {
@@ -167,19 +231,67 @@ export default function MerchantHomeScreen() {
         setRefreshing(false);
         return;
       }
-      if (!silent) setLoading(true);
+      const hasSnap = merchantHomeSnapshotCache.has(merchantId);
+      if (!silent && !hasSnap) setLoading(true);
+
+      // Seed printer status immediately and refresh non-blocking in background
+      const cachedPrinter = MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId);
+      if (cachedPrinter) setPrinterStatus(cachedPrinter);
+      void MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId)
+        .then((detected) => {
+          if (mountedMerchantRef.current === merchantId && detected?.status) {
+            setPrinterStatus(detected.status);
+          }
+        })
+        .catch(() => {});
+
       try {
-        // 1. Fetch operating hours + merchant profile first so server manual override & real open state reconcile without red flash
-        const [hours, mProfRes] = await Promise.all([
-          MerchantHoursService.getHours(merchantId),
-          supabase
-            .from('merchant_profiles')
-            .select('shop_name, is_open, manual_override_state, manual_override_window_key, rating_avg, rating_count, business_type, prep_time_min')
-            .eq('user_id', merchantId)
-            .maybeSingle(),
-        ]);
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const startOfTodayIso = new Date(startOfToday).toISOString();
+        const knownBizType =
+          merchantHomeSnapshotCache.get(merchantId)?.businessType ||
+          MerchantProfileService.getCachedMerchantProfileSync(merchantId)?.profile?.business_type;
+        const skipStockAlerts = knownBizType === 'laundry';
+
+        // Single parallel wave for all core Home dashboard queries
+        const [hours, mProfRes, stockAlerts, resolvedTier, liveOrdersRes, claimRes] =
+          await Promise.all([
+            MerchantHoursService.getHours(merchantId),
+            supabase
+              .from('merchant_profiles')
+              .select(
+                'shop_name, is_open, manual_override_state, manual_override_window_key, rating_avg, rating_count, business_type, prep_time_min'
+              )
+              .eq('user_id', merchantId)
+              .maybeSingle(),
+            skipStockAlerts
+              ? Promise.resolve({ lowStockCount: 0, outOfStockCount: 0 })
+              : MenuService.getMenuStockAlertCounts(merchantId).catch(() => ({
+                  lowStockCount: 0,
+                  outOfStockCount: 0,
+                })),
+            PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
+            supabase
+              .from('orders')
+              .select(
+                'id, order_no, merchant_id, status, service_type, payment_method, payment_status, subtotal, merchant_payout, gp_percent, is_scheduled, merchant_alert_at, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, order_items(quantity)'
+              )
+              .eq('merchant_id', merchantId)
+              .order('placed_at', { ascending: false })
+              .limit(120),
+            supabase
+              .from('platform_claim_payouts')
+              .select('id, order_id, status, merchant_food_payout_comp, created_at')
+              .eq('merchant_id', merchantId)
+              .gte('created_at', startOfTodayIso),
+          ]);
+
+        if (mountedMerchantRef.current !== merchantId) return;
+
         const mProf = mProfRes?.data || null;
-        setTodayHours(getTodaySchedule(hours));
+        const nextTodayHours = getTodaySchedule(hours);
+        setTodayHours(nextTodayHours);
         const serverOverride = mProf
           ? {
               state:
@@ -196,84 +308,60 @@ export default function MerchantHomeScreen() {
           hours,
           serverOverride
         );
+        if (mountedMerchantRef.current !== merchantId) return;
+
         setIsOpen(evalStatus.isOpen);
         setStatusPillText(evalStatus.statusLabel);
         setIsWithinScheduledHours(evalStatus.isWithinScheduledHours);
         setDeviceTimeLabel(evalStatus.deviceTimeHHMM);
 
-        let resolvedAvg = 0;
-        let resolvedBizType: 'food' | 'laundry' = 'food';
-        let resolvedBasePrepMin = DEFAULT_MERCHANT_PREP_MIN;
-        try {
-          if (mProf) {
-            if (mProf.shop_name) setShopName(mProf.shop_name);
-            resolvedBizType = mProf.business_type === 'laundry' ? 'laundry' : 'food';
-            setBusinessType(resolvedBizType);
-            resolvedBasePrepMin = clampMerchantPrepMinutes(Number(mProf.prep_time_min));
-            if (typeof mProf.rating_avg === 'number' && mProf.rating_count > 0) {
-              resolvedAvg = Number(mProf.rating_avg);
-              setAvgRating(resolvedAvg);
-              setReviewCount(Number(mProf.rating_count));
-            }
-            if (typeof mProf.is_open === 'boolean' && mProf.is_open !== evalStatus.isOpen) {
-              void MerchantScheduleService.syncIsOpenToSupabase(merchantId, evalStatus.isOpen, {
-                throwOnFailure: false,
-              });
-            }
+        const nextShopName = mProf?.shop_name || shopName;
+        const resolvedBizType: 'food' | 'laundry' =
+          mProf?.business_type === 'laundry' ? 'laundry' : 'food';
+        const resolvedBasePrepMin = clampMerchantPrepMinutes(Number(mProf?.prep_time_min));
+        const resolvedReviewCount =
+          mProf && Number(mProf.rating_count) > 0 ? Number(mProf.rating_count) : 0;
+        const resolvedAvg =
+          mProf && typeof mProf.rating_avg === 'number' && resolvedReviewCount > 0
+            ? Number(Number(mProf.rating_avg).toFixed(1))
+            : 0;
+
+        if (mProf) {
+          if (mProf.shop_name) setShopName(mProf.shop_name);
+          setBusinessType(resolvedBizType);
+          if (typeof mProf.is_open === 'boolean' && mProf.is_open !== evalStatus.isOpen) {
+            void MerchantScheduleService.syncIsOpenToSupabase(merchantId, evalStatus.isOpen, {
+              throwOnFailure: false,
+            });
           }
-        } catch {}
-
-        // 3. Printer live status
-        try {
-          const detected = await MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId);
-          setPrinterStatus(detected.status);
-        } catch {}
-
-        // 4. Stock alerts summary (Food shops only — Laundry shops have no menu/stock)
-        if (resolvedBizType !== 'laundry') {
-          try {
-            const menuItems = await MenuService.getMenuItems(merchantId);
-            setLowStockCount(menuItems.filter((it) => isMenuItemLowStock(it)).length);
-            setOutOfStockCount(
-              menuItems.filter((it) => it.track_stock === true && isMenuItemSoldOut(it)).length
-            );
-          } catch {}
-        } else {
-          setLowStockCount(0);
-          setOutOfStockCount(0);
         }
-
-        // 5. Effective GP tier + Orders & Today KPIs (Real data only)
-        const resolvedTier = await PlatformSettingsService.resolveMerchantEffectiveTier(merchantId);
+        setAvgRating(resolvedAvg);
+        setReviewCount(resolvedReviewCount);
         setEffectiveTier(resolvedTier);
 
-        const now = new Date();
-        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const nextLowStock = resolvedBizType === 'laundry' ? 0 : stockAlerts.lowStockCount;
+        const nextOutStock = resolvedBizType === 'laundry' ? 0 : stockAlerts.outOfStockCount;
+        setLowStockCount(nextLowStock);
+        setOutOfStockCount(nextOutStock);
+
         let myOrders: any[] = [];
-        try {
-          const { data: liveOrderRows, error: liveOrderErr } = await supabase
-            .from('orders')
-            .select(
-              'id, order_no, merchant_id, status, service_type, payment_method, payment_status, subtotal, merchant_payout, gp_percent, is_scheduled, merchant_alert_at, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, order_items(quantity)'
-            )
-            .eq('merchant_id', merchantId)
-            .order('placed_at', { ascending: false })
-            .limit(200);
-          if (!liveOrderErr && Array.isArray(liveOrderRows)) {
-            myOrders = liveOrderRows;
-          } else {
-            myOrders = await DemoStore.getOrders().then((all) =>
-              all.filter((o) => o.merchant_id === merchantId)
-            );
-          }
-        } catch {
+        if (!liveOrdersRes?.error && Array.isArray(liveOrdersRes?.data)) {
+          myOrders = liveOrdersRes.data;
+        } else {
           myOrders = await DemoStore.getOrders().then((all) =>
             all.filter((o) => o.merchant_id === merchantId)
           );
         }
 
+        let nextTodaySales = 0;
+        let nextTodayNet = 0;
+        let nextTodayOrderCount = 0;
+        let nextPendingOrders: any[] = [];
+        let nextCancelledCount = 0;
+
         if (resolvedBizType === 'laundry') {
           const laundryOrders = await LaundryService.listMerchantOrders(merchantId);
+          if (mountedMerchantRef.current !== merchantId) return;
           const todayLaundry = laundryOrders.filter((o) => {
             const t = o.created_at ? new Date(o.created_at).getTime() : 0;
             return t >= startOfToday && o.status !== 'cancelled';
@@ -295,10 +383,10 @@ export default function MerchantHomeScreen() {
                 : 0),
             0
           );
-          setTodaySales(Number(grossL.toFixed(2)));
-          setTodayNet(Number(netL.toFixed(2)));
-          setTodayOrderCount(todayLaundry.length);
-          const waitingLaundry = laundryOrders
+          nextTodaySales = Number(grossL.toFixed(2));
+          nextTodayNet = Number(netL.toFixed(2));
+          nextTodayOrderCount = todayLaundry.length;
+          nextPendingOrders = laundryOrders
             .filter((o) => o.status === 'pending_washer')
             .map((o) => ({
               ...o,
@@ -308,8 +396,7 @@ export default function MerchantHomeScreen() {
                 Number(o.sachet_total || 0) +
                 Number(o.service_fee || 0),
             }));
-          setPendingOrders(waitingLaundry);
-          setCancelledCount(laundryOrders.filter((o) => o.status === 'cancelled').length);
+          nextCancelledCount = laundryOrders.filter((o) => o.status === 'cancelled').length;
         } else {
           const todayList = myOrders.filter((o) => {
             const t = o.placed_at ? new Date(o.placed_at).getTime() : 0;
@@ -332,38 +419,31 @@ export default function MerchantHomeScreen() {
           let todayClaimGrossComp = 0;
           let todayClaimNetComp = 0;
           let todayClaimCount = 0;
-          try {
-            const startOfTodayIso = new Date(startOfToday).toISOString();
-            const { data: claimRows, error: claimErr } = await supabase
-              .from('platform_claim_payouts')
-              .select('id, order_id, status, merchant_food_payout_comp, created_at')
-              .eq('merchant_id', merchantId)
-              .gte('created_at', startOfTodayIso);
-            if (!claimErr && Array.isArray(claimRows)) {
-              const countedOrderIds = new Set(validToday.map((o) => Number(o.id)));
-              for (const cr of claimRows) {
-                const st = String(cr?.status || 'credited').toLowerCase();
-                if (st === 'rejected' || st === 'cancelled') continue;
-                const comp = Number(cr?.merchant_food_payout_comp ?? 0);
-                if (Number.isFinite(comp) && comp > 0) {
-                  const oid = Number(cr?.order_id || 0);
-                  if (oid > 0 && countedOrderIds.has(oid)) continue;
-                  todayClaimNetComp += comp;
-                  const matchedOrder = myOrders.find((o) => Number(o.id) === oid);
-                  todayClaimGrossComp += matchedOrder
-                    ? Number(matchedOrder.subtotal ?? comp)
-                    : comp;
-                  todayClaimCount += 1;
-                }
+          const claimRows = !claimRes?.error && Array.isArray(claimRes?.data) ? claimRes.data : [];
+          if (claimRows.length > 0) {
+            const countedOrderIds = new Set(validToday.map((o) => Number(o.id)));
+            for (const cr of claimRows) {
+              const st = String(cr?.status || 'credited').toLowerCase();
+              if (st === 'rejected' || st === 'cancelled') continue;
+              const comp = Number(cr?.merchant_food_payout_comp ?? 0);
+              if (Number.isFinite(comp) && comp > 0) {
+                const oid = Number(cr?.order_id || 0);
+                if (oid > 0 && countedOrderIds.has(oid)) continue;
+                todayClaimNetComp += comp;
+                const matchedOrder = myOrders.find((o) => Number(o.id) === oid);
+                todayClaimGrossComp += matchedOrder
+                  ? Number(matchedOrder.subtotal ?? comp)
+                  : comp;
+                todayClaimCount += 1;
               }
             }
-          } catch {}
+          }
 
-          setTodaySales(Number((gross + todayClaimGrossComp).toFixed(2)));
-          setTodayNet(Number((net + todayClaimNetComp).toFixed(2)));
-          setTodayOrderCount(validToday.length + todayClaimCount);
+          nextTodaySales = Number((gross + todayClaimGrossComp).toFixed(2));
+          nextTodayNet = Number((net + todayClaimNetComp).toFixed(2));
+          nextTodayOrderCount = validToday.length + todayClaimCount;
 
-          const waiting = myOrders.filter(
+          nextPendingOrders = myOrders.filter(
             (o) =>
               o.status === 'placed' &&
               (o.payment_method === 'cash' || o.payment_status === 'paid') &&
@@ -371,68 +451,15 @@ export default function MerchantHomeScreen() {
                 !o.merchant_alert_at ||
                 new Date(o.merchant_alert_at).getTime() <= Date.now())
           );
-          setPendingOrders(waiting);
-          setCancelledCount(myOrders.filter((o) => o.status === 'merchant_rejected').length);
+          nextCancelledCount = myOrders.filter((o) => o.status === 'merchant_rejected').length;
         }
 
-        // 6. Real store reviews & quality score via Supabase RPC fn_get_merchant_reviews_v2 (with safe fallback)
-        let myReviews: any[] = [];
-        try {
-          const { data: rpcReviews, error: revErr } = await supabase.rpc(
-            'fn_get_merchant_reviews_v2',
-            {
-              p_merchant_id: merchantId,
-              p_limit: 20,
-            }
-          );
-          if (!revErr && rpcReviews) {
-            if (Array.isArray(rpcReviews)) {
-              myReviews = rpcReviews;
-            } else if (Array.isArray((rpcReviews as any).reviews)) {
-              myReviews = (rpcReviews as any).reviews;
-              if (
-                Number.isFinite(Number((rpcReviews as any).avg_rating)) &&
-                Number((rpcReviews as any).review_count) > 0
-              ) {
-                resolvedAvg = Number(Number((rpcReviews as any).avg_rating).toFixed(1));
-                setAvgRating(resolvedAvg);
-                setReviewCount(Number((rpcReviews as any).review_count));
-              }
-            }
-          } else {
-            const fallbackReviews = await DemoStore.getReviews();
-            myReviews = fallbackReviews.filter((r) => Number(r.merchant_id) === merchantId);
-          }
-        } catch {
-          const fallbackReviews = await DemoStore.getReviews();
-          myReviews = fallbackReviews.filter((r) => Number(r.merchant_id) === merchantId);
-        }
-        if (myReviews.length > 0) {
-          const rowTotalCount = Number(
-            myReviews[0]?.total_count ?? myReviews[0]?.review_count ?? 0
-          );
-          const rowAvg = Number(
-            myReviews[0]?.avg_rating ?? myReviews[0]?.rating_avg ?? Number.NaN
-          );
-          const mean =
-            Number.isFinite(rowAvg) && rowAvg > 0
-              ? rowAvg
-              : myReviews.reduce(
-                  (s, r) =>
-                    s + Number(r.food_rating ?? r.merchant_rating ?? r.rating ?? 5),
-                  0
-                ) / myReviews.length;
-          resolvedAvg = Number(mean.toFixed(1));
-          setAvgRating(resolvedAvg);
-          setReviewCount(
-            Math.max(Number(mProf?.rating_count || 0), rowTotalCount, myReviews.length)
-          );
-        } else if (!mProf || !(Number(mProf.rating_count) > 0)) {
-          setAvgRating(0);
-          setReviewCount(0);
-        }
+        setTodaySales(nextTodaySales);
+        setTodayNet(nextTodayNet);
+        setTodayOrderCount(nextTodayOrderCount);
+        setPendingOrders(nextPendingOrders);
+        setCancelledCount(nextCancelledCount);
 
-        const prepSourceOrders: any[] = myOrders;
         const computedPrepStats =
           resolvedBizType === 'laundry'
             ? {
@@ -443,18 +470,40 @@ export default function MerchantHomeScreen() {
                 prepPenalty: 0,
                 basePrepMinutes: resolvedBasePrepMin,
               }
-            : computeMerchantPrepSlaStats(prepSourceOrders, resolvedBasePrepMin);
+            : computeMerchantPrepSlaStats(myOrders, resolvedBasePrepMin);
         setPrepSlaStats(computedPrepStats);
 
         const rejected = myOrders.filter((o) => o.status === 'merchant_rejected').length;
         const { score } = computeMerchantQualityScore({
           totalOrders: myOrders.length,
           rejectedOrders: rejected,
-          reviewCount: myReviews.length,
+          reviewCount: resolvedReviewCount,
           avgRating: resolvedAvg,
           prepStats: computedPrepStats,
         });
         setQualityScore(score);
+
+        merchantHomeSnapshotCache.set(merchantId, {
+          shopName: nextShopName,
+          businessType: resolvedBizType,
+          isOpen: evalStatus.isOpen,
+          statusPillText: evalStatus.statusLabel,
+          isWithinScheduledHours: evalStatus.isWithinScheduledHours,
+          deviceTimeLabel: evalStatus.deviceTimeHHMM,
+          todayHours: nextTodayHours,
+          todaySales: nextTodaySales,
+          todayNet: nextTodayNet,
+          todayOrderCount: nextTodayOrderCount,
+          pendingOrders: nextPendingOrders,
+          qualityScore: score,
+          avgRating: resolvedAvg,
+          reviewCount: resolvedReviewCount,
+          cancelledCount: nextCancelledCount,
+          prepSlaStats: computedPrepStats,
+          lowStockCount: nextLowStock,
+          outOfStockCount: nextOutStock,
+          effectiveTier: resolvedTier,
+        });
       } catch (e) {
         console.warn('MerchantHomeScreen load warning:', e);
       } finally {
@@ -466,7 +515,18 @@ export default function MerchantHomeScreen() {
   );
 
   useEffect(() => {
-    loadShopData();
+    const snap = merchantId ? merchantHomeSnapshotCache.get(merchantId) : undefined;
+    if (lastHydratedMerchantRef.current !== merchantId) {
+      lastHydratedMerchantRef.current = merchantId;
+      if (snap) {
+        applyHomeSnapshot(snap);
+        setLoading(false);
+      }
+      setPrinterStatus(
+        merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
+      );
+    }
+    loadShopData(Boolean(snap));
     const timer = setInterval(() => {
       if (AppState.currentState !== 'active') return;
       loadShopData(true);
@@ -480,7 +540,7 @@ export default function MerchantHomeScreen() {
       clearInterval(timer);
       appStateSub.remove();
     };
-  }, [loadShopData]);
+  }, [loadShopData, merchantId, applyHomeSnapshot]);
 
   useOrderRealtime({
     merchantId: merchantId || undefined,

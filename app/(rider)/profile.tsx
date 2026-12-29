@@ -87,39 +87,56 @@ export default function RiderProfileScreen() {
   const [readinessGateVisible, setReadinessGateVisible] = useState(false);
   const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const riderId = Number(authProfile?.id || 0);
+  const cachedData = riderId > 0 ? RiderProfileService.getCachedRiderProfileSync(riderId) : null;
+  const cachedRp = cachedData?.profile ?? null;
+  const cachedResolvedDual = cachedRp
+    ? cachedRp.vehicle_type === 'dual' ||
+      Boolean(cachedRp.motorcycle_plate && cachedRp.car_plate)
+    : false;
+  const cachedInitialEmail = (cachedRp?.report_email || cachedData?.email || '').trim();
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cachedData);
   const [saving, setSaving] = useState(false);
 
   // Original data from server/storage
-  const [originalProfile, setOriginalProfile] = useState<RiderProfile | null>(null);
-  const [originalFullName, setOriginalFullName] = useState('');
-  const [originalPhone, setOriginalPhone] = useState('');
+  const [originalProfile, setOriginalProfile] = useState<RiderProfile | null>(cachedRp);
+  const [originalFullName, setOriginalFullName] = useState(cachedData?.fullName ?? '');
+  const [originalPhone, setOriginalPhone] = useState(cachedData?.phone ?? '');
 
   // 1. Visual & Avatar (Direct Update)
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(cachedData?.avatarUrl ?? null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   // 2. General Service Fields (Direct Update)
-  const [vehicleModel, setVehicleModel] = useState('');
-  const [zone, setZone] = useState('ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)');
-  const [isOnline, setIsOnline] = useState(true);
-  const [reportEmail, setReportEmail] = useState('');
-  const [dailyEmailEnabled, setDailyEmailEnabled] = useState(true);
+  const [vehicleModel, setVehicleModel] = useState(cachedRp?.vehicle_model || '');
+  const [zone, setZone] = useState(cachedRp?.zone || 'ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)');
+  const [isOnline, setIsOnline] = useState(cachedRp?.is_online ?? true);
+  const [reportEmail, setReportEmail] = useState(
+    isValidEmailAddress(cachedInitialEmail) ? cachedInitialEmail : ''
+  );
+  const [dailyEmailEnabled, setDailyEmailEnabled] = useState(cachedRp?.daily_email_enabled ?? true);
 
   // 3. Sensitive Fields (Require Admin Approval)
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [nationalId, setNationalId] = useState('');
-  const [licenseNo, setLicenseNo] = useState('');
-  const [vehiclePlate, setVehiclePlate] = useState('');
-  const [vehicleType, setVehicleType] = useState<'motorcycle' | 'car' | 'dual' | string>('motorcycle');
-  const [motorcyclePlate, setMotorcyclePlate] = useState('');
-  const [motorcycleModel, setMotorcycleModel] = useState('');
-  const [motorcycleLicenseNo, setMotorcycleLicenseNo] = useState('');
-  const [carPlate, setCarPlate] = useState('');
-  const [carModel, setCarModel] = useState('');
-  const [carLicenseNo, setCarLicenseNo] = useState('');
+  const [fullName, setFullName] = useState(cachedData?.fullName || '');
+  const [phone, setPhone] = useState(cachedData?.phone || '');
+  const [nationalId, setNationalId] = useState(cachedRp?.national_id || '');
+  const [licenseNo, setLicenseNo] = useState(cachedRp?.license_no || '');
+  const [vehiclePlate, setVehiclePlate] = useState(cachedRp?.vehicle_plate || '');
+  const [vehicleType, setVehicleType] = useState<'motorcycle' | 'car' | 'dual' | string>(
+    cachedRp ? normalizeEditableVehicleType(cachedRp.vehicle_type, cachedResolvedDual) : 'motorcycle'
+  );
+  const [motorcyclePlate, setMotorcyclePlate] = useState(
+    cachedRp?.motorcycle_plate || cachedRp?.vehicle_plate || ''
+  );
+  const [motorcycleModel, setMotorcycleModel] = useState(
+    cachedRp?.motorcycle_model || cachedRp?.vehicle_model || ''
+  );
+  const [motorcycleLicenseNo, setMotorcycleLicenseNo] = useState(
+    cachedRp?.motorcycle_license_no || cachedRp?.license_no || ''
+  );
+  const [carPlate, setCarPlate] = useState(cachedRp?.car_plate || '');
+  const [carModel, setCarModel] = useState(cachedRp?.car_model || '');
+  const [carLicenseNo, setCarLicenseNo] = useState(cachedRp?.car_license_no || '');
 
   const isDualProfile =
     originalProfile?.vehicle_type === 'dual' ||
@@ -131,12 +148,18 @@ export default function RiderProfileScreen() {
       (originalProfile?.vehicle_type || '').includes('รถยนต์') ||
       vehicleType === 'car');
 
-  const [bankName, setBankName] = useState('ไทยพาณิชย์ (SCB)');
-  const [bankAccount, setBankAccount] = useState('');
-  const [bankAccountName, setBankAccountName] = useState('');
+  const [bankName, setBankName] = useState(cachedRp?.bank_name || 'ไทยพาณิชย์ (SCB)');
+  const [bankAccount, setBankAccount] = useState(cachedRp?.bank_account || '');
+  const [bankAccountName, setBankAccountName] = useState(
+    cachedRp?.bank_account_name || cachedData?.fullName || ''
+  );
   const [changeReason, setChangeReason] = useState('');
-  const [driverLicensePhoto, setDriverLicensePhoto] = useState<string | null>(null);
-  const [vehiclePhoto, setVehiclePhoto] = useState<string | null>(null);
+  const [driverLicensePhoto, setDriverLicensePhoto] = useState<string | null>(
+    cachedRp?.driver_license_photo_url || null
+  );
+  const [vehiclePhoto, setVehiclePhoto] = useState<string | null>(
+    cachedRp?.vehicle_photo_url || null
+  );
   const [supportingPhoto, setSupportingPhoto] = useState<string | null>(null);
 
   // 4. Pending / Latest Change Request
@@ -154,9 +177,13 @@ export default function RiderProfileScreen() {
     count: 0,
     newCount: 0,
   });
-  const [completedOrdersCount, setCompletedOrdersCount] = useState(0);
+  const [completedOrdersCount, setCompletedOrdersCount] = useState(
+    Number(cachedRp?.completed_jobs ?? 0)
+  );
   const [totalDistanceKm, setTotalDistanceKm] = useState(0);
-  const [totalEarnedPayout, setTotalEarnedPayout] = useState(0);
+  const [totalEarnedPayout, setTotalEarnedPayout] = useState(
+    Number(cachedRp?.total_earned ?? 0)
+  );
 
   // 7. Report Issue Modal
   const [reportModalVisible, setReportModalVisible] = useState(false);
@@ -187,8 +214,17 @@ export default function RiderProfileScreen() {
       return;
     }
     try {
-      setLoading(true);
-      const data = await RiderProfileService.getRiderProfile(riderId);
+      if (!RiderProfileService.getCachedRiderProfileSync(riderId) && !originalProfile) {
+        setLoading(true);
+      }
+
+      const [data, storedOnline, actReq, revSummary, latReq] = await Promise.all([
+        RiderProfileService.getRiderProfile(riderId),
+        AsyncStorage.getItem('dumri_rider_is_online').catch(() => null),
+        RiderProfileService.getActiveChangeRequest(riderId).catch(() => null),
+        DemoStore.getRiderReviewSummary(riderId).catch(() => null),
+        RiderProfileService.getLatestChangeRequest(riderId).catch(() => null),
+      ]);
       const rProfile = data.profile;
 
       setOriginalProfile(rProfile);
@@ -205,7 +241,6 @@ export default function RiderProfileScreen() {
       setReportEmail(isValidEmailAddress(initialEmail) ? initialEmail : '');
       setDailyEmailEnabled(rProfile.daily_email_enabled ?? true);
 
-      const storedOnline = await AsyncStorage.getItem('dumri_rider_is_online');
       if (storedOnline !== null) {
         setIsOnline(storedOnline === 'true');
       } else {
@@ -234,30 +269,16 @@ export default function RiderProfileScreen() {
       setDriverLicensePhoto(rProfile.driver_license_photo_url || null);
       setVehiclePhoto(rProfile.vehicle_photo_url || null);
 
-      // Check change requests
-      const actReq = await RiderProfileService.getActiveChangeRequest(riderId);
+      // Change requests (getLatestChangeRequest coalesces onto the exact same in-flight RPC)
       setActiveRequest(actReq);
-
-      const latReq = await RiderProfileService.getLatestChangeRequest(riderId);
       setLatestRequest(latReq);
 
-      // Load dynamic reviews & jobs for this rider
-      try {
-        const revSummary = await DemoStore.getRiderReviewSummary(riderId);
+      // Stats directly from rider_profiles (no unfiltered DemoStore.getOrders())
+      if (revSummary) {
         setRiderReview(revSummary);
-
-        const allOrders = await DemoStore.getOrders();
-        const deliveredJobs = allOrders.filter(
-          (o) => Number(o.rider_id) === riderId && o.status === 'delivered'
-        );
-        setCompletedOrdersCount(deliveredJobs.length);
-        const totalDist = deliveredJobs.reduce((sum, o) => sum + (o.distance_km || 0), 0);
-        setTotalDistanceKm(Number(totalDist.toFixed(1)));
-        const earned = deliveredJobs.reduce((sum, o) => sum + Number(o.rider_payout || 0), 0);
-        setTotalEarnedPayout(Number(earned.toFixed(2)));
-      } catch (statErr) {
-        console.warn('Error loading rider stats:', statErr);
       }
+      setCompletedOrdersCount(Number(rProfile.completed_jobs ?? 0));
+      setTotalEarnedPayout(Number(Number(rProfile.total_earned ?? 0).toFixed(2)));
     } catch (err: any) {
       console.warn('Error loading rider profile:', err?.message);
     } finally {
@@ -1956,7 +1977,9 @@ export default function RiderProfileScreen() {
                   <View style={styles.detailScoreBox}>
                     <Text style={[styles.detailBigScore, { color: '#0F172A' }]}>{completedOrdersCount}</Text>
                     <Text style={styles.detailScoreDesc}>ออเดอร์ที่วิ่งส่งสำเร็จทั้งหมด</Text>
-                    <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: {totalDistanceKm} กิโลเมตร</Text>
+                    {totalDistanceKm > 0 ? (
+                      <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: {totalDistanceKm} กิโลเมตร</Text>
+                    ) : null}
                   </View>
 
                   {completedOrdersCount === 0 ? (

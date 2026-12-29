@@ -172,13 +172,19 @@ export default function CustomerTabsLayout() {
     const checkUnread = async () => {
       try {
         let ongoingOrders: Array<{ id: number }> = [];
+        let ticketUnread = 0;
+
         if (profile?.id) {
-          const { data: activeRows, error: activeErr } = await supabase
-            .from('orders')
-            .select('id')
-            .eq('customer_id', profile.id)
-            .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
-            .limit(30);
+          const [{ data: activeRows, error: activeErr }, tickets] = await Promise.all([
+            supabase
+              .from('orders')
+              .select('id')
+              .eq('customer_id', profile.id)
+              .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+              .limit(30),
+            ComplaintService.getComplaintsByReporter(profile.id, profile.phone || '').catch(() => []),
+          ]);
+
           if (!activeErr && Array.isArray(activeRows)) {
             ongoingOrders = activeRows
               .map((r: any) => ({ id: Number(r.id) }))
@@ -192,6 +198,10 @@ export default function CustomerTabsLayout() {
               )
               .map((o) => ({ id: Number(o.id) }));
           }
+
+          ticketUnread = tickets.filter(
+            (t) => t.status === 'in_progress' || (Boolean(t.resolution?.trim()) && !(t as any).is_read)
+          ).length;
         }
 
         let chatUnread = 0;
@@ -200,14 +210,6 @@ export default function CustomerTabsLayout() {
             ongoingOrders.map((o) => o.id),
             'customer'
           );
-        }
-
-        let ticketUnread = 0;
-        if (profile?.id) {
-          const tickets = await ComplaintService.getComplaintsByReporter(profile.id, profile.phone || '');
-          ticketUnread = tickets.filter(
-            (t) => t.status === 'in_progress' || (Boolean(t.resolution?.trim()) && !(t as any).is_read)
-          ).length;
         }
 
         const totalUnread = chatUnread + ticketUnread;

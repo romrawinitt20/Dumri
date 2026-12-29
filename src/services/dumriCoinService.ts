@@ -138,72 +138,114 @@ function buildSummary(
 }
 
 export class DumriCoinService {
+  private static readonly COIN_CACHE_TTL_MS = 15_000;
+  private static coinSummaryCache = new Map<number, { summary: DumriCoinSummary; fetchedAt: number }>();
+  private static inFlightCoinSummary = new Map<number, Promise<DumriCoinSummary>>();
+  private static cacheVersion = 0;
+
+  static getCachedCoinSummarySync(customerId?: number): DumriCoinSummary | null {
+    const id = Number(customerId);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    const cached = this.coinSummaryCache.get(id);
+    if (!cached) return null;
+    if (Date.now() - cached.fetchedAt >= this.COIN_CACHE_TTL_MS) return null;
+    return cached.summary;
+  }
+
+  static clearMemoryCache(): void {
+    this.cacheVersion += 1;
+    this.coinSummaryCache.clear();
+    this.inFlightCoinSummary.clear();
+  }
+
   /**
    * Get current customer's Dumri Coin balance and accumulation progress.
    * Authoritative server-side RPC fn_customer_coin_summary enforces anti-self-order phone matching.
    */
   static async getCoinSummary(customerId?: number): Promise<DumriCoinSummary> {
-    try {
-      if (!customerId || !Number.isFinite(Number(customerId)) || Number(customerId) <= 0) {
-        return buildSummary(0, 0);
-      }
-
-      // 1. Primary: Authoritative Supabase PostgreSQL RPC (excludes same-phone self-dealing orders)
-      try {
-        const { data: sessData } = await supabase.auth.getSession();
-        const liveToken = sessData?.session?.access_token;
-        if (liveToken && !liveToken.startsWith('token-')) {
-          const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_customer_coin_summary', {
-            p_customer_id: Number(customerId),
-          });
-          if (!rpcErr && rpcData && typeof rpcData === 'object') {
-            const d = rpcData as any;
-            const overrides: Partial<DumriCoinSummary> = {};
-            if (d.coins != null) overrides.coins = Math.max(0, Math.floor(toNum(d.coins)));
-            if (d.issued_coins != null) overrides.issuedCoins = Math.max(0, Math.floor(toNum(d.issued_coins)));
-            if (d.redeemed_coins != null) overrides.redeemedCoins = Math.max(0, Math.floor(toNum(d.redeemed_coins)));
-            if (d.current_cycle_orders != null) {
-              overrides.currentCycleOrders = Math.max(0, Math.min(ORDERS_PER_COIN - 1, Math.floor(toNum(d.current_cycle_orders))));
-            }
-            if (d.orders_needed_for_next_coin != null) {
-              overrides.ordersNeededForNextCoin = Math.max(1, Math.floor(toNum(d.orders_needed_for_next_coin, ORDERS_PER_COIN)));
-            }
-            if (d.max_redemption_baht_per_coin != null) {
-              overrides.maxRedemptionBahtPerCoin = Math.max(0, toNum(d.max_redemption_baht_per_coin, DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN));
-            }
-            if (d.system_issued_coins != null) overrides.systemIssuedCoins = Math.max(0, Math.floor(toNum(d.system_issued_coins)));
-            if (d.max_system_coins != null) overrides.maxSystemCoins = Math.max(1, Math.floor(toNum(d.max_system_coins, MAX_SYSTEM_DUMRI_COINS)));
-            return buildSummary(
-              toNum(d.total_eligible_orders),
-              toNum(d.excluded_self_dealing_orders),
-              overrides
-            );
-          }
-        }
-      } catch {}
-
-      // 2. Fallback: local DemoStore orders with identical anti-self-order phone check
-      const allOrders = await DemoStore.getOrders();
-      let excludedSelfDealing = 0;
-
-      const eligibleOrders = allOrders.filter((o: any) => {
-        if (o.status !== 'delivered') return false;
-        if (o.payment_method !== 'cash' && o.payment_status !== 'paid') return false;
-        if (Number(o.customer_id) !== Number(customerId)) return false;
-        const total = Number(o.total_amount ?? o.subtotal ?? 0);
-        if (!Number.isFinite(total) || total < MIN_ORDER_AMOUNT_FOR_COIN) return false;
-        if (isSelfOrderByPhone(o)) {
-          excludedSelfDealing += 1;
-          return false;
-        }
-        return true;
-      });
-
-      return buildSummary(eligibleOrders.length, excludedSelfDealing);
-    } catch (err) {
-      console.warn('[DumriCoinService] Failed to calculate coin summary:', err);
+    if (!customerId || !Number.isFinite(Number(customerId)) || Number(customerId) <= 0) {
       return buildSummary(0, 0);
     }
+    const id = Number(customerId);
+    const cached = this.getCachedCoinSummarySync(id);
+    if (cached) return cached;
+    const existingFlight = this.inFlightCoinSummary.get(id);
+    if (existingFlight) return existingFlight;
+
+    const startVersion = this.cacheVersion;
+    const flight = (async (): Promise<DumriCoinSummary> => {
+      try {
+        // 1. Primary: Authoritative Supabase PostgreSQL RPC (excludes same-phone self-dealing orders)
+        try {
+          const { data: sessData } = await supabase.auth.getSession();
+          const liveToken = sessData?.session?.access_token;
+          if (liveToken && !liveToken.startsWith('token-')) {
+            const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_customer_coin_summary', {
+              p_customer_id: id,
+            });
+            if (!rpcErr && rpcData && typeof rpcData === 'object') {
+              const d = rpcData as any;
+              const overrides: Partial<DumriCoinSummary> = {};
+              if (d.coins != null) overrides.coins = Math.max(0, Math.floor(toNum(d.coins)));
+              if (d.issued_coins != null) overrides.issuedCoins = Math.max(0, Math.floor(toNum(d.issued_coins)));
+              if (d.redeemed_coins != null) overrides.redeemedCoins = Math.max(0, Math.floor(toNum(d.redeemed_coins)));
+              if (d.current_cycle_orders != null) {
+                overrides.currentCycleOrders = Math.max(0, Math.min(ORDERS_PER_COIN - 1, Math.floor(toNum(d.current_cycle_orders))));
+              }
+              if (d.orders_needed_for_next_coin != null) {
+                overrides.ordersNeededForNextCoin = Math.max(1, Math.floor(toNum(d.orders_needed_for_next_coin, ORDERS_PER_COIN)));
+              }
+              if (d.max_redemption_baht_per_coin != null) {
+                overrides.maxRedemptionBahtPerCoin = Math.max(0, toNum(d.max_redemption_baht_per_coin, DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN));
+              }
+              if (d.system_issued_coins != null) overrides.systemIssuedCoins = Math.max(0, Math.floor(toNum(d.system_issued_coins)));
+              if (d.max_system_coins != null) overrides.maxSystemCoins = Math.max(1, Math.floor(toNum(d.max_system_coins, MAX_SYSTEM_DUMRI_COINS)));
+              const summary = buildSummary(
+                toNum(d.total_eligible_orders),
+                toNum(d.excluded_self_dealing_orders),
+                overrides
+              );
+              if (this.cacheVersion === startVersion) {
+                this.coinSummaryCache.set(id, { summary, fetchedAt: Date.now() });
+              }
+              return summary;
+            }
+          }
+        } catch {}
+
+        // 2. Fallback: local DemoStore orders with identical anti-self-order phone check
+        const allOrders = await DemoStore.getOrders();
+        let excludedSelfDealing = 0;
+
+        const eligibleOrders = allOrders.filter((o: any) => {
+          if (o.status !== 'delivered') return false;
+          if (o.payment_method !== 'cash' && o.payment_status !== 'paid') return false;
+          if (Number(o.customer_id) !== id) return false;
+          const total = Number(o.total_amount ?? o.subtotal ?? 0);
+          if (!Number.isFinite(total) || total < MIN_ORDER_AMOUNT_FOR_COIN) return false;
+          if (isSelfOrderByPhone(o)) {
+            excludedSelfDealing += 1;
+            return false;
+          }
+          return true;
+        });
+
+        const fallbackSummary = buildSummary(eligibleOrders.length, excludedSelfDealing);
+        if (this.cacheVersion === startVersion) {
+          this.coinSummaryCache.set(id, { summary: fallbackSummary, fetchedAt: Date.now() });
+        }
+        return fallbackSummary;
+      } catch (err) {
+        console.warn('[DumriCoinService] Failed to calculate coin summary:', err);
+        return buildSummary(0, 0);
+      }
+    })().finally(() => {
+      if (this.inFlightCoinSummary.get(id) === flight) {
+        this.inFlightCoinSummary.delete(id);
+      }
+    });
+    this.inFlightCoinSummary.set(id, flight);
+    return flight;
   }
 
   /**
@@ -259,6 +301,7 @@ export class DumriCoinService {
     if (d.ok === false) {
       throw new Error(String(d.message || d.error || 'ใช้เหรียญดำริไม่สำเร็จ'));
     }
+    this.clearMemoryCache();
     return {
       ok: true,
       coins_redeemed: Math.floor(toNum(d.coins_redeemed, c)),

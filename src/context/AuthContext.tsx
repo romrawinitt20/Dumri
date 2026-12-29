@@ -9,6 +9,20 @@ import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
 import type { UserProfile, AppRole, AdminAccountRecord } from '../types/database.types';
 import { AdminManagementService } from '../services/adminManagementService';
 import { MerchantStaffService } from '../services/merchantStaffService';
+import { WithdrawalService } from '../services/withdrawalService';
+import { AdminAttentionService } from '../services/adminAttentionService';
+import { MerchantProfileService } from '../services/merchantProfileService';
+import { RiderProfileService } from '../services/riderProfileService';
+import { MenuService } from '../services/menuService';
+import * as AddressService from '../services/addressService';
+import { DumriCoinService } from '../services/dumriCoinService';
+import { ComplaintService } from '../services/complaintService';
+import { LaundryService } from '../services/laundryService';
+import { FleetService } from '../services/fleetService';
+import { PlatformSettingsService } from '../services/platformSettingsService';
+import { MerchantPrinterPosService } from '../services/merchantPrinterPosService';
+import { PromotionService } from '../services/promotionService';
+import { clearOrderSummaryCache } from '../services/orderService';
 import { AppUsageService } from '../services/appUsageService';
 import {
   registerForPushNotificationsAsync,
@@ -162,6 +176,45 @@ function getDefaultAvatar(_role: AppRole): string {
   return '';
 }
 
+const BASE64URL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/**
+ * Pure-JS base64url JWT `exp` (seconds) decoder safe on Hermes without global `atob`.
+ */
+function getJwtExpSeconds(accessToken: string): number | null {
+  try {
+    const parts = String(accessToken || '').split('.');
+    if (parts.length < 2 || !parts[1]) return null;
+    let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const mod = b64.length % 4;
+    if (mod === 2) b64 += '==';
+    else if (mod === 3) b64 += '=';
+    else if (mod === 1) return null;
+
+    let out = '';
+    for (let i = 0; i < b64.length; i += 4) {
+      const c1 = BASE64URL_CHARS.indexOf(b64.charAt(i));
+      const c2 = BASE64URL_CHARS.indexOf(b64.charAt(i + 1));
+      const c3Char = b64.charAt(i + 2);
+      const c4Char = b64.charAt(i + 3);
+      const c3 = c3Char === '=' ? -1 : BASE64URL_CHARS.indexOf(c3Char);
+      const c4 = c4Char === '=' ? -1 : BASE64URL_CHARS.indexOf(c4Char);
+      if (c1 < 0 || c2 < 0 || (c3Char !== '=' && c3 < 0) || (c4Char !== '=' && c4 < 0)) {
+        return null;
+      }
+      const n = (c1 << 18) | (c2 << 12) | ((c3 < 0 ? 0 : c3) << 6) | (c4 < 0 ? 0 : c4);
+      out += String.fromCharCode((n >> 16) & 0xff);
+      if (c3 >= 0) out += String.fromCharCode((n >> 8) & 0xff);
+      if (c4 >= 0) out += String.fromCharCode(n & 0xff);
+    }
+    const payload = JSON.parse(out);
+    const exp = Number(payload?.exp);
+    return Number.isFinite(exp) && exp > 0 ? exp : null;
+  } catch {
+    return null;
+  }
+}
+
 function isDefinitiveAuthRejection(err: any): boolean {
   if (!err) return false;
   const status = Number(err?.status || err?.statusCode || 0);
@@ -210,6 +263,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const switchingOAuthSessionRef = useRef(false);
   const credentialAuthInFlightRef = useRef(false);
   const adminAccessResolvedForRef = useRef<number | null>(null);
+  const fetchProfileInFlightRef = useRef<{
+    uid: string;
+    promise: Promise<UserProfile | null>;
+  } | null>(null);
 
   const refreshAdminAccess = async () => {
     if (profile?.role === 'admin') {
@@ -225,111 +282,129 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const fetchProfile = useCallback(async (expectedAuthUid?: string | null): Promise<UserProfile | null> => {
-    try {
-      let authUid = expectedAuthUid || null;
-      if (!authUid) {
+    let authUid = expectedAuthUid || null;
+    if (!authUid) {
+      try {
         const { data: sessData } = await supabase.auth.getSession();
         const liveToken = sessData?.session?.access_token;
         if (!liveToken || liveToken.startsWith('token-')) {
           return null;
         }
         authUid = sessData?.session?.user?.id || null;
+      } catch (err) {
+        console.warn('Error fetching profile session:', err);
+        return null;
       }
-      if (!authUid) return null;
-
-      // Primary: derive profile strictly from JWT-bound PostgreSQL RPC fn_my_profile()
-      const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_my_profile');
-      const rawRpcRow = !rpcErr && Array.isArray(rpcData) && rpcData.length > 0 ? rpcData[0] : null;
-      const rpcRow =
-        rawRpcRow && (!rawRpcRow.auth_uid || rawRpcRow.auth_uid === authUid)
-          ? await hydrateMissingRpcFields(rawRpcRow)
-          : null;
-      if (rpcRow && (!rpcRow.auth_uid || rpcRow.auth_uid === authUid)) {
-        const verifiedProfile: UserProfile = {
-          id: Number(rpcRow.id),
-          auth_uid: String(rpcRow.auth_uid || authUid),
-          phone: String(rpcRow.phone || ''),
-          full_name: String(rpcRow.full_name || ''),
-          email: String(rpcRow.email || ''),
-          role: rpcRow.role as AppRole,
-          status: rpcRow.status || 'active',
-          avatar_url: String(rpcRow.avatar_url || ''),
-          created_at: String(rpcRow.created_at || new Date().toISOString()),
-        };
-        if (isSingleRoleApp && !isRoleAllowedInCurrentApp(verifiedProfile.role)) {
-          await supabase.auth.signOut().catch(() => {});
-          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
-          adminAccessResolvedForRef.current = null;
-          setSession(null);
-          setUser(null);
-          setProfile(null);
-          setAdminAccess(null);
-          setAdminAccessLoading(false);
-          return null;
-        }
-        if (verifiedProfile.role === 'admin') {
-          const resolved = await AdminManagementService.resolveAdminByUserProfile(verifiedProfile);
-          adminAccessResolvedForRef.current = resolved?.user_id ?? null;
-          setAdminAccess(resolved);
-          setAdminAccessLoading(false);
-        } else {
-          adminAccessResolvedForRef.current = null;
-          setAdminAccess(null);
-          setAdminAccessLoading(false);
-        }
-        setProfile(verifiedProfile);
-        await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(verifiedProfile)).catch(() => {});
-        return verifiedProfile;
-      }
-
-      // Secondary: direct lookup strictly keyed by verified Supabase Auth UUID (NEVER AsyncStorage ID!)
-      const { data: dbRow } = await supabase
-        .from('users')
-        .select(SAFE_USER_COLUMNS)
-        .eq('auth_uid', authUid)
-        .maybeSingle();
-
-      if (dbRow) {
-        const verifiedProfile: UserProfile = {
-          id: Number(dbRow.id),
-          auth_uid: String(dbRow.auth_uid || authUid),
-          phone: String(dbRow.phone || ''),
-          full_name: String(dbRow.full_name || ''),
-          email: String(dbRow.email || ''),
-          role: dbRow.role as AppRole,
-          status: dbRow.status || 'active',
-          avatar_url: String(dbRow.avatar_url || ''),
-          created_at: String(dbRow.created_at || new Date().toISOString()),
-        };
-        if (isSingleRoleApp && !isRoleAllowedInCurrentApp(verifiedProfile.role)) {
-          await supabase.auth.signOut().catch(() => {});
-          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
-          adminAccessResolvedForRef.current = null;
-          setSession(null);
-          setUser(null);
-          setProfile(null);
-          setAdminAccess(null);
-          setAdminAccessLoading(false);
-          return null;
-        }
-        if (verifiedProfile.role === 'admin') {
-          const resolved = await AdminManagementService.resolveAdminByUserProfile(verifiedProfile);
-          adminAccessResolvedForRef.current = resolved?.user_id ?? null;
-          setAdminAccess(resolved);
-          setAdminAccessLoading(false);
-        } else {
-          adminAccessResolvedForRef.current = null;
-          setAdminAccess(null);
-          setAdminAccessLoading(false);
-        }
-        setProfile(verifiedProfile);
-        await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(verifiedProfile)).catch(() => {});
-        return verifiedProfile;
-      }
-    } catch (err) {
-      console.warn('Error fetching profile:', err);
     }
-    return null;
+    if (!authUid) return null;
+
+    if (fetchProfileInFlightRef.current && fetchProfileInFlightRef.current.uid === authUid) {
+      return fetchProfileInFlightRef.current.promise;
+    }
+
+    const promise = (async (): Promise<UserProfile | null> => {
+      try {
+        // Primary: derive profile strictly from JWT-bound PostgreSQL RPC fn_my_profile()
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_my_profile');
+        const rawRpcRow = !rpcErr && Array.isArray(rpcData) && rpcData.length > 0 ? rpcData[0] : null;
+        const rpcRow =
+          rawRpcRow && (!rawRpcRow.auth_uid || rawRpcRow.auth_uid === authUid)
+            ? await hydrateMissingRpcFields(rawRpcRow)
+            : null;
+        if (rpcRow && (!rpcRow.auth_uid || rpcRow.auth_uid === authUid)) {
+          const verifiedProfile: UserProfile = {
+            id: Number(rpcRow.id),
+            auth_uid: String(rpcRow.auth_uid || authUid),
+            phone: String(rpcRow.phone || ''),
+            full_name: String(rpcRow.full_name || ''),
+            email: String(rpcRow.email || ''),
+            role: rpcRow.role as AppRole,
+            status: rpcRow.status || 'active',
+            avatar_url: String(rpcRow.avatar_url || ''),
+            created_at: String(rpcRow.created_at || new Date().toISOString()),
+          };
+          if (isSingleRoleApp && !isRoleAllowedInCurrentApp(verifiedProfile.role)) {
+            await supabase.auth.signOut().catch(() => {});
+            await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+            adminAccessResolvedForRef.current = null;
+            setSession(null);
+            setUser(null);
+            setProfile(null);
+            setAdminAccess(null);
+            setAdminAccessLoading(false);
+            return null;
+          }
+          if (verifiedProfile.role === 'admin') {
+            const resolved = await AdminManagementService.resolveAdminByUserProfile(verifiedProfile);
+            adminAccessResolvedForRef.current = resolved?.user_id ?? null;
+            setAdminAccess(resolved);
+            setAdminAccessLoading(false);
+          } else {
+            adminAccessResolvedForRef.current = null;
+            setAdminAccess(null);
+            setAdminAccessLoading(false);
+          }
+          setProfile(verifiedProfile);
+          await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(verifiedProfile)).catch(() => {});
+          return verifiedProfile;
+        }
+
+        // Secondary: direct lookup strictly keyed by verified Supabase Auth UUID (NEVER AsyncStorage ID!)
+        const { data: dbRow } = await supabase
+          .from('users')
+          .select(SAFE_USER_COLUMNS)
+          .eq('auth_uid', authUid)
+          .maybeSingle();
+
+        if (dbRow) {
+          const verifiedProfile: UserProfile = {
+            id: Number(dbRow.id),
+            auth_uid: String(dbRow.auth_uid || authUid),
+            phone: String(dbRow.phone || ''),
+            full_name: String(dbRow.full_name || ''),
+            email: String(dbRow.email || ''),
+            role: dbRow.role as AppRole,
+            status: dbRow.status || 'active',
+            avatar_url: String(dbRow.avatar_url || ''),
+            created_at: String(dbRow.created_at || new Date().toISOString()),
+          };
+          if (isSingleRoleApp && !isRoleAllowedInCurrentApp(verifiedProfile.role)) {
+            await supabase.auth.signOut().catch(() => {});
+            await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+            adminAccessResolvedForRef.current = null;
+            setSession(null);
+            setUser(null);
+            setProfile(null);
+            setAdminAccess(null);
+            setAdminAccessLoading(false);
+            return null;
+          }
+          if (verifiedProfile.role === 'admin') {
+            const resolved = await AdminManagementService.resolveAdminByUserProfile(verifiedProfile);
+            adminAccessResolvedForRef.current = resolved?.user_id ?? null;
+            setAdminAccess(resolved);
+            setAdminAccessLoading(false);
+          } else {
+            adminAccessResolvedForRef.current = null;
+            setAdminAccess(null);
+            setAdminAccessLoading(false);
+          }
+          setProfile(verifiedProfile);
+          await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(verifiedProfile)).catch(() => {});
+          return verifiedProfile;
+        }
+      } catch (err) {
+        console.warn('Error fetching profile:', err);
+      }
+      return null;
+    })().finally(() => {
+      if (fetchProfileInFlightRef.current?.promise === promise) {
+        fetchProfileInFlightRef.current = null;
+      }
+    });
+
+    fetchProfileInFlightRef.current = { uid: authUid, promise };
+    return promise;
   }, []);
 
   const establishRealSupabaseJwt = async (
@@ -1579,9 +1654,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         typeof window !== 'undefined' &&
         window.location.pathname.includes('/auth/callback');
 
-      try {
-        await AsyncStorage.removeItem('dumri_demo_role');
-      } catch {}
+      AsyncStorage.removeItem('dumri_demo_role').catch(() => {});
 
       if (isWebOAuthCallback) {
         supabase.auth.getSession().then(async ({ data: { session: liveSession } }) => {
@@ -1604,21 +1677,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Strictly derive session & profile from verified Supabase Auth JWT (NEVER trust AsyncStorage role/id!)
       // Preserve persisted session across transient offline/network drops so users stay signed in until explicit logout.
       let liveSession: Session | null = null;
+      let cachedProfile: UserProfile | null = null;
       let isTransientNetworkOffline = false;
       try {
-        const { data: sessData } = await supabase.auth.getSession();
+        const [{ data: sessData }, cachedRaw] = await Promise.all([
+          supabase.auth.getSession(),
+          AsyncStorage.getItem('dumri_active_profile').catch(() => null),
+        ]);
+        if (cachedRaw) {
+          try {
+            cachedProfile = JSON.parse(cachedRaw) as UserProfile;
+          } catch {
+            cachedProfile = null;
+          }
+        }
         liveSession = sessData?.session ?? null;
         if (liveSession?.access_token && !liveSession.access_token.startsWith('token-')) {
-          const { data: uData, error: uErr } = await supabase.auth.getUser(liveSession.access_token);
-          if (uErr || !uData?.user) {
-            const { data: refData, error: refErr } = await supabase.auth.refreshSession();
-            if (refData?.session) {
-              liveSession = refData.session;
-            } else if (isDefinitiveAuthRejection(uErr) || isDefinitiveAuthRejection(refErr)) {
-              liveSession = null;
-            } else {
-              // Network hiccup / offline startup: keep persisted session instead of kicking user to login
-              isTransientNetworkOffline = true;
+          const expSec = getJwtExpSeconds(liveSession.access_token);
+          const needsNetworkCheck = !expSec || expSec <= Math.floor(Date.now() / 1000) + 60;
+          if (needsNetworkCheck) {
+            const { data: uData, error: uErr } = await supabase.auth.getUser(liveSession.access_token);
+            if (uErr || !uData?.user) {
+              const { data: refData, error: refErr } = await supabase.auth.refreshSession();
+              if (refData?.session) {
+                liveSession = refData.session;
+              } else if (isDefinitiveAuthRejection(uErr) || isDefinitiveAuthRejection(refErr)) {
+                liveSession = null;
+              } else {
+                // Network hiccup / offline startup: keep persisted session instead of kicking user to login
+                isTransientNetworkOffline = true;
+              }
             }
           }
         } else {
@@ -1647,6 +1735,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!isMounted) return;
+      const hasMatchingCachedProfile = Boolean(
+        cachedProfile &&
+          cachedProfile.auth_uid === liveSession.user.id &&
+          cachedProfile.id > 0 &&
+          (!isSingleRoleApp || isRoleAllowedInCurrentApp(cachedProfile.role)) &&
+          cachedProfile.role !== 'admin'
+      );
+
+      if (hasMatchingCachedProfile && cachedProfile) {
+        // Hydrate immediately in 0 blocking network RTs and revalidate live DB status/role in background
+        setSession(liveSession);
+        setUser(liveSession.user);
+        setProfile(cachedProfile);
+        setLoading(false);
+        void fetchProfile(liveSession.user.id);
+        return;
+      }
+
       setSession(liveSession);
       setUser(liveSession.user);
       try {
@@ -1657,16 +1763,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // If offline startup prevented RPC/DB fetch, restore cached profile matching this exact verified auth_uid
         if (!verifiedProfile && isTransientNetworkOffline) {
-          try {
-            const cachedRaw = await AsyncStorage.getItem('dumri_active_profile');
-            if (cachedRaw) {
-              const parsed = JSON.parse(cachedRaw) as UserProfile;
-              if (parsed && parsed.auth_uid === liveSession.user.id && parsed.id > 0) {
-                verifiedProfile = parsed;
-                if (isMounted) setProfile(parsed);
-              }
-            }
-          } catch {}
+          if (cachedProfile && cachedProfile.auth_uid === liveSession.user.id && cachedProfile.id > 0) {
+            verifiedProfile = cachedProfile;
+            if (isMounted) setProfile(cachedProfile);
+          }
         }
 
         if (!verifiedProfile && isMounted) {
@@ -1689,6 +1789,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         credentialAuthInFlightRef.current ||
         oauthCallbackInFlightRef.current
       ) {
+        return;
+      }
+      if (event === 'INITIAL_SESSION') {
         return;
       }
       if (event === 'SIGNED_OUT') {
@@ -1720,10 +1823,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           void (async () => {
             try {
-              if (
-                isOAuthUser &&
-                (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')
-              ) {
+              if (isOAuthUser && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
                 await syncOAuthSession(liveSession);
               } else {
                 await fetchProfile(liveSession.user.id);
@@ -1767,8 +1867,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const syncAdmin = async () => {
+    const syncAdmin = async (forceResolve: boolean = false) => {
       if (profile?.role === 'admin') {
+        if (!forceResolve && adminAccessResolvedForRef.current === profile.id) {
+          if (active) setAdminAccessLoading(false);
+          return;
+        }
         if (adminAccessResolvedForRef.current !== profile.id) {
           setAdminAccessLoading(true);
         }
@@ -1807,9 +1911,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     };
-    syncAdmin();
+    syncAdmin(false);
     const unsubAdmins = AdminManagementService.subscribe(() => {
-      syncAdmin();
+      syncAdmin(true);
     });
     return () => {
       active = false;
@@ -1986,6 +2090,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       AdminManagementService.clearResolvedAdminCache();
       MerchantStaffService.clearSessionMemoryCache();
+      WithdrawalService.clearMemoryCache();
+      AdminAttentionService.clearMemoryCache();
+      try {
+        MerchantProfileService.clearMemoryCache();
+        RiderProfileService.clearMemoryCache();
+        MenuService.clearMemoryCache();
+        AddressService.clearMemoryCache();
+        DumriCoinService.clearMemoryCache();
+        ComplaintService.clearMemoryCache();
+        LaundryService.clearMemoryCache();
+        FleetService.clearMemoryCache();
+        PlatformSettingsService.clearMemoryCache();
+        MerchantPrinterPosService.clearMemoryCache();
+        PromotionService.clearMemoryCache();
+        clearOrderSummaryCache();
+      } catch {}
       adminAccessResolvedForRef.current = null;
       setSession(null);
       setUser(null);

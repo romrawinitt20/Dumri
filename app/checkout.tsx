@@ -17,6 +17,7 @@ import { useAuth } from '../src/context/AuthContext';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import {
+  getCachedUserAddressesSync,
   getUserAddresses,
   saveAddress,
   upsertSpecialAddress,
@@ -120,9 +121,15 @@ export default function CustomerCheckoutScreen() {
   const { coords: liveUserCoords, locationName: liveUserLocName } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(18);
 
-  const [addresses, setAddresses] = useState<Address[]>([]);
-  const [selectedAddress, setSelectedAddress] = useState<Address | null>(null);
-  const [loadingAddresses, setLoadingAddresses] = useState(true);
+  const cachedInitialAddresses = getCachedUserAddressesSync();
+  const [addresses, setAddresses] = useState<Address[]>(() => cachedInitialAddresses ?? []);
+  const [selectedAddress, setSelectedAddress] = useState<Address | null>(
+    () => cachedInitialAddresses?.[0] ?? null
+  );
+  const [loadingAddresses, setLoadingAddresses] = useState(
+    () => !(cachedInitialAddresses && cachedInitialAddresses.length > 0)
+  );
+  const userSelectedAddressManuallyRef = useRef(false);
 
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [showMultiShopModal, setShowMultiShopModal] = useState(false);
@@ -485,54 +492,86 @@ export default function CustomerCheckoutScreen() {
 
   const loadAddresses = async () => {
     try {
-      setLoadingAddresses(true);
-      let detectedGpsAddr: Address | null = null;
-      try {
-        const detectedLoc = await detectCurrentLocation();
-        let cleanAreaName = detectedLoc.locationName;
-        if (!cleanAreaName || cleanAreaName.includes('กำลังจับพิกัด')) {
-          cleanAreaName = await reverseGeocodeThai(detectedLoc.coords.lat, detectedLoc.coords.lng);
-        }
-        if (!cleanAreaName || cleanAreaName.includes('กำลังจับพิกัด')) {
-          cleanAreaName = approximateDistrict(detectedLoc.coords.lat, detectedLoc.coords.lng);
-        }
-        detectedGpsAddr = {
-          id: 999999,
-          label: tr('บ้าน / ที่พัก (หมุด GPS)', 'Home / Place (GPS Pin)'),
-          address_text: cleanAreaName,
-          detail: tr(
-            `พิกัด Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`,
-            `Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`
-          ),
-          contact_name: profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
-          contact_phone: profile?.phone || user?.phone || '',
-          lat: detectedLoc.coords.lat,
-          lng: detectedLoc.coords.lng,
-          is_default: true,
-        };
-        setNewPinCoords({ lat: detectedLoc.coords.lat, lng: detectedLoc.coords.lng });
-        setNewAddressText(cleanAreaName);
-        await upsertSpecialAddress(detectedGpsAddr);
-      } catch {}
+      const hasCached = Boolean(getCachedUserAddressesSync()?.length);
+      if (!hasCached) {
+        setLoadingAddresses(true);
+      }
 
-      const list = await getUserAddresses();
-      const cleanedList = list.map((a) => ({
-        ...a,
-        address_text:
-          a.address_text && a.address_text.includes('กำลังจับพิกัด')
-            ? approximateDistrict(
-                a.lat || LAUNCH_HUB_COORDINATES.siThat.lat,
-                a.lng || LAUNCH_HUB_COORDINATES.siThat.lng
-              )
-            : a.address_text,
-      }));
+      const cleanAddressList = (list: Address[]) =>
+        list.map((a) => ({
+          ...a,
+          address_text:
+            a.address_text && a.address_text.includes('กำลังจับพิกัด')
+              ? approximateDistrict(
+                  a.lat || LAUNCH_HUB_COORDINATES.siThat.lat,
+                  a.lng || LAUNCH_HUB_COORDINATES.siThat.lng
+                )
+              : a.address_text,
+        }));
+
+      // Kick off saved addresses and GPS detection in parallel so saved addresses & fn_quote_order settle right away
+      const savedAddressesPromise = getUserAddresses()
+        .then((list) => {
+          const cleaned = cleanAddressList(list);
+          if (cleaned.length > 0) {
+            setAddresses((prev) => {
+              const gpsPin = prev.find((a) => a.id === 999999);
+              return gpsPin ? [gpsPin, ...cleaned.filter((a) => a.id !== 999999)] : cleaned;
+            });
+            setSelectedAddress((prev) => prev || cleaned[0]);
+            setLoadingAddresses(false);
+          }
+          return cleaned;
+        })
+        .catch(() => [] as Address[]);
+
+      const gpsPromise = (async (): Promise<Address | null> => {
+        try {
+          const detectedLoc = await detectCurrentLocation();
+          let cleanAreaName = detectedLoc.locationName;
+          if (!cleanAreaName || cleanAreaName.includes('กำลังจับพิกัด')) {
+            cleanAreaName = await reverseGeocodeThai(detectedLoc.coords.lat, detectedLoc.coords.lng);
+          }
+          if (!cleanAreaName || cleanAreaName.includes('กำลังจับพิกัด')) {
+            cleanAreaName = approximateDistrict(detectedLoc.coords.lat, detectedLoc.coords.lng);
+          }
+          const addr: Address = {
+            id: 999999,
+            label: tr('บ้าน / ที่พัก (หมุด GPS)', 'Home / Place (GPS Pin)'),
+            address_text: cleanAreaName,
+            detail: tr(
+              `พิกัด Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`,
+              `Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`
+            ),
+            contact_name: profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
+            contact_phone: profile?.phone || user?.phone || '',
+            lat: detectedLoc.coords.lat,
+            lng: detectedLoc.coords.lng,
+            is_default: true,
+          };
+          setNewPinCoords({ lat: detectedLoc.coords.lat, lng: detectedLoc.coords.lng });
+          setNewAddressText(cleanAreaName);
+          await upsertSpecialAddress(addr);
+          return addr;
+        } catch {
+          return null;
+        }
+      })();
+
+      const [cleanedList, detectedGpsAddr] = await Promise.all([
+        savedAddressesPromise,
+        gpsPromise,
+      ]);
+
       const mergedList = detectedGpsAddr
         ? [detectedGpsAddr, ...cleanedList.filter((a) => a.id !== 999999)]
         : cleanedList;
 
-      setAddresses(mergedList);
       if (mergedList.length > 0) {
-        setSelectedAddress(mergedList[0]);
+        setAddresses(mergedList);
+        if (!userSelectedAddressManuallyRef.current) {
+          setSelectedAddress(mergedList[0]);
+        }
       }
     } catch {
       const fallback: Address = {
@@ -554,6 +593,7 @@ export default function CustomerCheckoutScreen() {
   };
 
   const handleSnapDropoffToCurrentGps = async () => {
+    userSelectedAddressManuallyRef.current = true;
     setDropoffMode('current_gps');
     setRefreshingDropoffGps(true);
     try {
@@ -609,6 +649,7 @@ export default function CustomerCheckoutScreen() {
     if (typeof pin.roadDistanceKm === 'number' && !isNaN(pin.roadDistanceKm)) {
       setRoadDistanceKm(pin.roadDistanceKm);
     }
+    userSelectedAddressManuallyRef.current = true;
     setDropoffMode('custom_recipient');
     setNewPinCoords({ lat: pin.lat, lng: pin.lng });
     setNewAddressText(pin.addressText);
@@ -691,6 +732,7 @@ export default function CustomerCheckoutScreen() {
       });
 
       if (created) {
+        userSelectedAddressManuallyRef.current = true;
         setAddresses([created, ...addresses]);
         setSelectedAddress(created);
         setNewAddressText('');
@@ -1852,6 +1894,7 @@ export default function CustomerCheckoutScreen() {
                     style={[styles.modalOptionCard, isSelected && styles.modalOptionCardActive]}
                     onPress={() => {
                       setDropoffMode(addr.id === 999999 ? 'current_gps' : 'custom_recipient');
+                      userSelectedAddressManuallyRef.current = true;
                       setSelectedAddress(addr);
                       setCheckoutMapSyncVersion((v) => v + 1);
                       setShowAddressModal(false);

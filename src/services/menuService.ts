@@ -10,6 +10,8 @@ import {
   normalizeMenuStock,
   validateOrderItemsStock,
   applyLocalStockDeduction,
+  isMenuItemLowStock,
+  isMenuItemSoldOut,
   type StockOrderLine,
 } from '../utils/menuStock';
 
@@ -51,6 +53,27 @@ const menuListeners = new Set<MenuListener>();
 const groupListeners = new Set<OptionGroupListener>();
 const categoryListeners = new Set<CategoryListener>();
 
+const MENU_CACHE_TTL_MS = 30_000;
+const MENU_STOCK_ALERT_STALE_TTL_MS = 60_000;
+
+const menuItemsCache = new Map<number, { items: MenuItem[]; fetchedAt: number }>();
+const categoriesCache = new Map<number, { items: MerchantMenuCategory[]; fetchedAt: number }>();
+const optionGroupsCache = new Map<number, { items: StoreOptionGroup[]; fetchedAt: number }>();
+
+const inFlightMenuItems = new Map<number, Promise<MenuItem[]>>();
+const inFlightCategories = new Map<number, Promise<MerchantMenuCategory[]>>();
+const inFlightOptionGroups = new Map<number, Promise<StoreOptionGroup[]>>();
+
+const menuItemsEpoch = new Map<number, number>();
+const categoriesEpoch = new Map<number, number>();
+const optionGroupsEpoch = new Map<number, number>();
+
+function bumpEpoch(map: Map<number, number>, merchantId: number): number {
+  const next = (map.get(merchantId) || 0) + 1;
+  map.set(merchantId, next);
+  return next;
+}
+
 function inferCategoryMeta(item: MenuItem): MenuItem {
   const copy = { ...item };
   if (!copy.category_name) {
@@ -74,6 +97,95 @@ function inferCategoryMeta(item: MenuItem): MenuItem {
 }
 
 export const MenuService = {
+  getCachedMenuItemsSync(merchantId: number): MenuItem[] | null {
+    if (!isValidMerchantId(merchantId)) return null;
+    return menuItemsCache.get(merchantId)?.items ?? null;
+  },
+
+  getCachedCategoriesSync(merchantId: number): MerchantMenuCategory[] | null {
+    if (!isValidMerchantId(merchantId)) return null;
+    return categoriesCache.get(merchantId)?.items ?? null;
+  },
+
+  getCachedOptionGroupsSync(merchantId: number): StoreOptionGroup[] | null {
+    if (!isValidMerchantId(merchantId)) return null;
+    return optionGroupsCache.get(merchantId)?.items ?? null;
+  },
+
+  clearMemoryCache(): void {
+    for (const id of new Set([
+      ...menuItemsCache.keys(),
+      ...inFlightMenuItems.keys(),
+      ...menuItemsEpoch.keys(),
+    ])) {
+      bumpEpoch(menuItemsEpoch, id);
+    }
+    for (const id of new Set([
+      ...categoriesCache.keys(),
+      ...inFlightCategories.keys(),
+      ...categoriesEpoch.keys(),
+    ])) {
+      bumpEpoch(categoriesEpoch, id);
+    }
+    for (const id of new Set([
+      ...optionGroupsCache.keys(),
+      ...inFlightOptionGroups.keys(),
+      ...optionGroupsEpoch.keys(),
+    ])) {
+      bumpEpoch(optionGroupsEpoch, id);
+    }
+    menuItemsCache.clear();
+    categoriesCache.clear();
+    optionGroupsCache.clear();
+    inFlightMenuItems.clear();
+    inFlightCategories.clear();
+    inFlightOptionGroups.clear();
+  },
+
+  async getMenuStockAlertCounts(
+    merchantId: number
+  ): Promise<{ lowStockCount: number; outOfStockCount: number }> {
+    if (!isValidMerchantId(merchantId)) {
+      return { lowStockCount: 0, outOfStockCount: 0 };
+    }
+    const computeCounts = (
+      list: ReadonlyArray<{
+        is_available?: boolean;
+        track_stock?: boolean | null;
+        stock_quantity?: number | null;
+      }>
+    ) => {
+      let lowStockCount = 0;
+      let outOfStockCount = 0;
+      for (const item of list) {
+        if (isMenuItemSoldOut(item)) {
+          outOfStockCount += 1;
+        } else if (isMenuItemLowStock(item)) {
+          lowStockCount += 1;
+        }
+      }
+      return { lowStockCount, outOfStockCount };
+    };
+
+    const cached = menuItemsCache.get(merchantId);
+    if (cached && Date.now() - cached.fetchedAt < MENU_STOCK_ALERT_STALE_TTL_MS) {
+      return computeCounts(cached.items);
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('menu_items')
+        .select('id, is_available, track_stock, stock_quantity')
+        .eq('merchant_id', merchantId);
+      if (!error && Array.isArray(data)) {
+        return computeCounts(data);
+      }
+    } catch (e) {
+      console.warn('MenuService getMenuStockAlertCounts warning:', e);
+    }
+    return { lowStockCount: 0, outOfStockCount: 0 };
+  },
+
   subscribe(listener: MenuListener) {
     menuListeners.add(listener);
     return () => {
@@ -82,6 +194,11 @@ export const MenuService = {
   },
 
   notify(items: MenuItem[], merchantId?: number) {
+    if (merchantId !== undefined && isValidMerchantId(merchantId)) {
+      bumpEpoch(menuItemsEpoch, merchantId);
+      menuItemsCache.set(merchantId, { items, fetchedAt: Date.now() });
+      inFlightMenuItems.delete(merchantId);
+    }
     menuListeners.forEach((fn) => {
       try {
         fn(items, merchantId);
@@ -99,6 +216,11 @@ export const MenuService = {
   },
 
   notifyOptionGroups(groups: StoreOptionGroup[], merchantId?: number) {
+    if (merchantId !== undefined && isValidMerchantId(merchantId)) {
+      bumpEpoch(optionGroupsEpoch, merchantId);
+      optionGroupsCache.set(merchantId, { items: groups, fetchedAt: Date.now() });
+      inFlightOptionGroups.delete(merchantId);
+    }
     groupListeners.forEach((fn) => {
       try {
         fn(groups, merchantId);
@@ -116,6 +238,11 @@ export const MenuService = {
   },
 
   notifyCategories(categories: MerchantMenuCategory[], merchantId?: number) {
+    if (merchantId !== undefined && isValidMerchantId(merchantId)) {
+      bumpEpoch(categoriesEpoch, merchantId);
+      categoriesCache.set(merchantId, { items: categories, fetchedAt: Date.now() });
+      inFlightCategories.delete(merchantId);
+    }
     categoryListeners.forEach((fn) => {
       try {
         fn(categories, merchantId);
@@ -130,40 +257,60 @@ export const MenuService = {
   // ----------------------------------------------------
   async getCategories(merchantId: number): Promise<MerchantMenuCategory[]> {
     if (!isValidMerchantId(merchantId)) return [];
-    const catKey = getCategoriesStorageKey(merchantId);
-
-    try {
-      const { data, error } = await supabase
-        .from('menu_categories')
-        .select('id, merchant_id, name, sort_order')
-        .eq('merchant_id', merchantId)
-        .order('sort_order', { ascending: true })
-        .order('id', { ascending: true });
-
-      if (!error && Array.isArray(data)) {
-        const mapped: MerchantMenuCategory[] = data
-          .filter((c: any) => c?.name && String(c.name).trim())
-          .map((c: any, idx: number) => ({
-            id: Number(c.id),
-            merchant_id: Number(c.merchant_id),
-            name: String(c.name).trim(),
-            sort_order: Number(c.sort_order ?? idx + 1),
-          }));
-        await AsyncStorage.setItem(catKey, JSON.stringify(mapped)).catch(() => {});
-        return mapped;
-      }
-    } catch (e) {
-      console.warn('Supabase menu_categories fetch warning:', e);
+    const cached = categoriesCache.get(merchantId);
+    if (cached && Date.now() - cached.fetchedAt < MENU_CACHE_TTL_MS) {
+      return cached.items;
+    }
+    const inFlight = inFlightCategories.get(merchantId);
+    if (inFlight) {
+      return inFlight;
     }
 
-    try {
-      const stored = await AsyncStorage.getItem(catKey);
-      if (stored) {
-        const parsed = JSON.parse(stored) as MerchantMenuCategory[];
-        if (Array.isArray(parsed)) return parsed;
+    const catKey = getCategoriesStorageKey(merchantId);
+    const startEpoch = categoriesEpoch.get(merchantId) || 0;
+    const flight = (async (): Promise<MerchantMenuCategory[]> => {
+      try {
+        const { data, error } = await supabase
+          .from('menu_categories')
+          .select('id, merchant_id, name, sort_order')
+          .eq('merchant_id', merchantId)
+          .order('sort_order', { ascending: true })
+          .order('id', { ascending: true });
+
+        if (!error && Array.isArray(data)) {
+          const mapped: MerchantMenuCategory[] = data
+            .filter((c: any) => c?.name && String(c.name).trim())
+            .map((c: any, idx: number) => ({
+              id: Number(c.id),
+              merchant_id: Number(c.merchant_id),
+              name: String(c.name).trim(),
+              sort_order: Number(c.sort_order ?? idx + 1),
+            }));
+          if ((categoriesEpoch.get(merchantId) || 0) === startEpoch) {
+            categoriesCache.set(merchantId, { items: mapped, fetchedAt: Date.now() });
+          }
+          AsyncStorage.setItem(catKey, JSON.stringify(mapped)).catch(() => {});
+          return mapped;
+        }
+      } catch (e) {
+        console.warn('Supabase menu_categories fetch warning:', e);
       }
-    } catch {}
-    return [];
+
+      try {
+        const stored = await AsyncStorage.getItem(catKey);
+        if (stored) {
+          const parsed = JSON.parse(stored) as MerchantMenuCategory[];
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+      return [];
+    })().finally(() => {
+      if (inFlightCategories.get(merchantId) === flight) {
+        inFlightCategories.delete(merchantId);
+      }
+    });
+    inFlightCategories.set(merchantId, flight);
+    return flight;
   },
 
   async createCategory(merchantId: number, name: string): Promise<MerchantMenuCategory> {
@@ -324,72 +471,98 @@ export const MenuService = {
 
   async getOptionGroups(merchantId: number): Promise<StoreOptionGroup[]> {
     if (!isValidMerchantId(merchantId)) return [];
-    const key = getOptionGroupsStorageKey(merchantId);
-
-    // 1. Online-first: check merchant_profiles.option_group_templates so standalone templates persist across devices
-    try {
-      const { data: mpRow, error: mpErr } = await supabase
-        .from('merchant_profiles')
-        .select('option_group_templates')
-        .eq('user_id', merchantId)
-        .maybeSingle();
-      if (
-        !mpErr &&
-        mpRow &&
-        Array.isArray((mpRow as any).option_group_templates) &&
-        (mpRow as any).option_group_templates.length > 0
-      ) {
-        const templates = (mpRow as any).option_group_templates as StoreOptionGroup[];
-        await AsyncStorage.setItem(key, JSON.stringify(templates)).catch(() => {});
-        return templates;
-      }
-    } catch {}
-
-    try {
-      const stored = await AsyncStorage.getItem(key);
-      if (stored) {
-        const parsed = JSON.parse(stored) as StoreOptionGroup[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          void this.syncOptionGroupTemplatesToSupabase(merchantId, parsed);
-          return parsed;
-        }
-      }
-    } catch {}
-
-    // Hydrate from live Supabase `menu_items -> option_groups -> options` if local cache is empty
-    try {
-      const { data, error } = await supabase
-        .from('menu_items')
-        .select('id, option_groups(*, options(*))')
-        .eq('merchant_id', merchantId);
-
-      if (!error && Array.isArray(data)) {
-        const byName = new Map<string, StoreOptionGroup>();
-        data.forEach((mi: any) => {
-          const normalized = normalizeItemOptionGroups(mi?.option_groups);
-          normalized.forEach((g) => {
-            const normKey = g.name.trim().toLowerCase();
-            if (!byName.has(normKey)) {
-              byName.set(normKey, {
-                id: g.id,
-                merchant_id: merchantId,
-                name: g.name,
-                is_required: g.is_required,
-                min_select: g.min_select,
-                max_select: g.max_select,
-                options: g.options,
-              });
-            }
-          });
-        });
-        const hydrated = Array.from(byName.values());
-        await AsyncStorage.setItem(key, JSON.stringify(hydrated)).catch(() => {});
-        return hydrated;
-      }
-    } catch (e) {
-      console.warn('Supabase getOptionGroups hydrate warning:', e);
+    const cached = optionGroupsCache.get(merchantId);
+    if (cached && Date.now() - cached.fetchedAt < MENU_CACHE_TTL_MS) {
+      return cached.items;
     }
-    return [];
+    const inFlight = inFlightOptionGroups.get(merchantId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const key = getOptionGroupsStorageKey(merchantId);
+    const startEpoch = optionGroupsEpoch.get(merchantId) || 0;
+    const flight = (async (): Promise<StoreOptionGroup[]> => {
+      // 1. Online-first: check merchant_profiles.option_group_templates so standalone templates persist across devices
+      try {
+        const { data: mpRow, error: mpErr } = await supabase
+          .from('merchant_profiles')
+          .select('option_group_templates')
+          .eq('user_id', merchantId)
+          .maybeSingle();
+        if (
+          !mpErr &&
+          mpRow &&
+          Array.isArray((mpRow as any).option_group_templates) &&
+          (mpRow as any).option_group_templates.length > 0
+        ) {
+          const templates = (mpRow as any).option_group_templates as StoreOptionGroup[];
+          if ((optionGroupsEpoch.get(merchantId) || 0) === startEpoch) {
+            optionGroupsCache.set(merchantId, { items: templates, fetchedAt: Date.now() });
+          }
+          AsyncStorage.setItem(key, JSON.stringify(templates)).catch(() => {});
+          return templates;
+        }
+      } catch {}
+
+      try {
+        const stored = await AsyncStorage.getItem(key);
+        if (stored) {
+          const parsed = JSON.parse(stored) as StoreOptionGroup[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            if ((optionGroupsEpoch.get(merchantId) || 0) === startEpoch) {
+              optionGroupsCache.set(merchantId, { items: parsed, fetchedAt: Date.now() });
+            }
+            void this.syncOptionGroupTemplatesToSupabase(merchantId, parsed);
+            return parsed;
+          }
+        }
+      } catch {}
+
+      // Hydrate from live Supabase `menu_items -> option_groups -> options` if local cache is empty
+      try {
+        const { data, error } = await supabase
+          .from('menu_items')
+          .select('id, option_groups(*, options(*))')
+          .eq('merchant_id', merchantId);
+
+        if (!error && Array.isArray(data)) {
+          const byName = new Map<string, StoreOptionGroup>();
+          data.forEach((mi: any) => {
+            const normalized = normalizeItemOptionGroups(mi?.option_groups);
+            normalized.forEach((g) => {
+              const normKey = g.name.trim().toLowerCase();
+              if (!byName.has(normKey)) {
+                byName.set(normKey, {
+                  id: g.id,
+                  merchant_id: merchantId,
+                  name: g.name,
+                  is_required: g.is_required,
+                  min_select: g.min_select,
+                  max_select: g.max_select,
+                  options: g.options,
+                });
+              }
+            });
+          });
+          const hydrated = Array.from(byName.values());
+          if ((optionGroupsEpoch.get(merchantId) || 0) === startEpoch) {
+            optionGroupsCache.set(merchantId, { items: hydrated, fetchedAt: Date.now() });
+          }
+          AsyncStorage.setItem(key, JSON.stringify(hydrated)).catch(() => {});
+          return hydrated;
+        }
+      } catch (e) {
+        console.warn('Supabase getOptionGroups hydrate warning:', e);
+      }
+      return [];
+    })().finally(() => {
+      if (inFlightOptionGroups.get(merchantId) === flight) {
+        inFlightOptionGroups.delete(merchantId);
+      }
+    });
+    inFlightOptionGroups.set(merchantId, flight);
+    return flight;
   },
 
   async saveOptionGroup(
@@ -407,7 +580,7 @@ export const MenuService = {
       throw new Error('รหัสร้านค้าไม่ถูกต้อง');
     }
     const key = getOptionGroupsStorageKey(merchantId);
-    const currentGroups = await this.getOptionGroups(merchantId);
+    const currentGroups = [...(await this.getOptionGroups(merchantId))];
     let updatedGroup: StoreOptionGroup;
     let previousName: string | undefined;
 
@@ -586,89 +759,112 @@ export const MenuService = {
   // ----------------------------------------------------
   async getMenuItems(merchantId: number): Promise<MenuItem[]> {
     if (!isValidMerchantId(merchantId)) return [];
-    const menuKey = getMenuStorageKey(merchantId);
-
-    // 1. Online-first: Fetch real menu items, categories & options from live Supabase DB
-    try {
-      const [itemsRes, cats, storeGroups] = await Promise.all([
-        supabase
-          .from('menu_items')
-          .select('*, option_groups(*, options(*))')
-          .eq('merchant_id', merchantId)
-          .order('sort_order', { ascending: true })
-          .order('id', { ascending: true }),
-        this.getCategories(merchantId),
-        this.getOptionGroups(merchantId),
-      ]);
-
-      const { data, error } = itemsRes;
-      const catNameById = new Map<number, string>(cats.map((c) => [c.id, c.name]));
-
-      if (!error && Array.isArray(data)) {
-        if (data.length > 0) {
-          const mapped: MenuItem[] = data.map((item: any) => {
-            const opts: MenuItemOption[] = [];
-            const groupIds: number[] = [];
-            const normalizedGroups = normalizeItemOptionGroups(item.option_groups);
-            normalizedGroups.forEach((g) => {
-              const matchedStoreGroup = storeGroups.find(
-                (sg) =>
-                  sg.id === g.id ||
-                  sg.name.trim().toLowerCase() === g.name.trim().toLowerCase()
-              );
-              groupIds.push(matchedStoreGroup ? matchedStoreGroup.id : g.id);
-              g.options.forEach((o) => {
-                opts.push(o);
-              });
-            });
-            const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
-            const resolvedCatName =
-              (item.category_id && catNameById.get(Number(item.category_id))) ||
-              item.category_name ||
-              undefined;
-            return inferCategoryMeta({
-              id: Number(item.id),
-              merchant_id: Number(item.merchant_id),
-              category_id: item.category_id ?? 1,
-              category_name: resolvedCatName,
-              name: item.name,
-              description: item.description,
-              price: Number(item.price),
-              image_url: item.image_url,
-              is_available: item.is_available !== false,
-              track_stock: stockNorm.track_stock,
-              stock_quantity: stockNorm.stock_quantity,
-              sort_order: item.sort_order || 1,
-              option_group_ids: groupIds,
-              option_groups: normalizedGroups,
-              options: opts.length > 0 ? opts : undefined,
-            });
-          });
-
-          await AsyncStorage.setItem(menuKey, JSON.stringify(mapped)).catch(() => {});
-          return mapped;
-        }
-
-        // Live query succeeded with 0 rows: return [] honestly (zero mock seeding)
-        await AsyncStorage.setItem(menuKey, JSON.stringify([])).catch(() => {});
-        return [];
-      }
-    } catch (sbErr) {
-      console.warn('Supabase menu fetch warning:', sbErr);
+    const cached = menuItemsCache.get(merchantId);
+    if (cached && Date.now() - cached.fetchedAt < MENU_CACHE_TTL_MS) {
+      return cached.items;
+    }
+    const inFlight = inFlightMenuItems.get(merchantId);
+    if (inFlight) {
+      return inFlight;
     }
 
-    // 2. Scoped cache fallback (strictly isolated per merchantId)
-    try {
-      const stored = await AsyncStorage.getItem(menuKey);
-      if (stored) {
-        const parsed = JSON.parse(stored) as MenuItem[];
-        if (Array.isArray(parsed)) {
-          return parsed.map(inferCategoryMeta);
-        }
-      }
-    } catch {}
+    const menuKey = getMenuStorageKey(merchantId);
+    const startEpoch = menuItemsEpoch.get(merchantId) || 0;
+    const flight = (async (): Promise<MenuItem[]> => {
+      // 1. Online-first: Fetch real menu items, categories & options from live Supabase DB
+      try {
+        const [itemsRes, cats, storeGroups] = await Promise.all([
+          supabase
+            .from('menu_items')
+            .select('*, option_groups(*, options(*))')
+            .eq('merchant_id', merchantId)
+            .order('sort_order', { ascending: true })
+            .order('id', { ascending: true }),
+          this.getCategories(merchantId),
+          this.getOptionGroups(merchantId),
+        ]);
 
-    return [];
+        const { data, error } = itemsRes;
+        const catNameById = new Map<number, string>(cats.map((c) => [c.id, c.name]));
+
+        if (!error && Array.isArray(data)) {
+          if (data.length > 0) {
+            const mapped: MenuItem[] = data.map((item: any) => {
+              const opts: MenuItemOption[] = [];
+              const groupIds: number[] = [];
+              const normalizedGroups = normalizeItemOptionGroups(item.option_groups);
+              normalizedGroups.forEach((g) => {
+                const matchedStoreGroup = storeGroups.find(
+                  (sg) =>
+                    sg.id === g.id ||
+                    sg.name.trim().toLowerCase() === g.name.trim().toLowerCase()
+                );
+                groupIds.push(matchedStoreGroup ? matchedStoreGroup.id : g.id);
+                g.options.forEach((o) => {
+                  opts.push(o);
+                });
+              });
+              const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
+              const resolvedCatName =
+                (item.category_id && catNameById.get(Number(item.category_id))) ||
+                item.category_name ||
+                undefined;
+              return inferCategoryMeta({
+                id: Number(item.id),
+                merchant_id: Number(item.merchant_id),
+                category_id: item.category_id ?? 1,
+                category_name: resolvedCatName,
+                name: item.name,
+                description: item.description,
+                price: Number(item.price),
+                image_url: item.image_url,
+                is_available: item.is_available !== false,
+                track_stock: stockNorm.track_stock,
+                stock_quantity: stockNorm.stock_quantity,
+                sort_order: item.sort_order || 1,
+                option_group_ids: groupIds,
+                option_groups: normalizedGroups,
+                options: opts.length > 0 ? opts : undefined,
+              });
+            });
+
+            if ((menuItemsEpoch.get(merchantId) || 0) === startEpoch) {
+              menuItemsCache.set(merchantId, { items: mapped, fetchedAt: Date.now() });
+            }
+            AsyncStorage.setItem(menuKey, JSON.stringify(mapped)).catch(() => {});
+            return mapped;
+          }
+
+          // Live query succeeded with 0 rows: return [] honestly (zero mock seeding)
+          if ((menuItemsEpoch.get(merchantId) || 0) === startEpoch) {
+            menuItemsCache.set(merchantId, { items: [], fetchedAt: Date.now() });
+          }
+          AsyncStorage.setItem(menuKey, JSON.stringify([])).catch(() => {});
+          return [];
+        }
+      } catch (sbErr) {
+        console.warn('Supabase menu fetch warning:', sbErr);
+      }
+
+      // 2. Scoped cache fallback (strictly isolated per merchantId)
+      try {
+        const stored = await AsyncStorage.getItem(menuKey);
+        if (stored) {
+          const parsed = JSON.parse(stored) as MenuItem[];
+          if (Array.isArray(parsed)) {
+            return parsed.map(inferCategoryMeta);
+          }
+        }
+      } catch {}
+
+      return [];
+    })().finally(() => {
+      if (inFlightMenuItems.get(merchantId) === flight) {
+        inFlightMenuItems.delete(merchantId);
+      }
+    });
+    inFlightMenuItems.set(merchantId, flight);
+    return flight;
   },
 
   async saveMenuItem(
@@ -692,7 +888,7 @@ export const MenuService = {
       throw new Error('รหัสร้านค้าไม่ถูกต้อง');
     }
     const menuKey = getMenuStorageKey(merchantId);
-    const currentItems = await this.getMenuItems(merchantId);
+    const currentItems = [...(await this.getMenuItems(merchantId))];
     const groups = await this.getOptionGroups(merchantId);
 
     let finalOptions: MenuItemOption[] = itemData.options || [];
@@ -842,7 +1038,7 @@ export const MenuService = {
   async deleteMenuItem(itemId: number, merchantId: number): Promise<void> {
     if (!isValidMerchantId(merchantId)) return;
     const menuKey = getMenuStorageKey(merchantId);
-    const currentItems = await this.getMenuItems(merchantId);
+    const currentItems = [...(await this.getMenuItems(merchantId))];
     const filtered = currentItems.filter((it) => it.id !== itemId);
     await AsyncStorage.setItem(menuKey, JSON.stringify(filtered));
     this.notify(filtered, merchantId);
@@ -865,7 +1061,7 @@ export const MenuService = {
   ): Promise<void> {
     if (!isValidMerchantId(merchantId)) return;
     const menuKey = getMenuStorageKey(merchantId);
-    const currentItems = await this.getMenuItems(merchantId);
+    const currentItems = [...(await this.getMenuItems(merchantId))];
     const updated = currentItems.map((it) =>
       it.id === itemId ? { ...it, is_available: isAvailable } : it
     );
@@ -890,7 +1086,7 @@ export const MenuService = {
   ): Promise<MenuItem | null> {
     if (!isValidMerchantId(merchantId)) return null;
     const menuKey = getMenuStorageKey(merchantId);
-    const currentItems = await this.getMenuItems(merchantId);
+    const currentItems = [...(await this.getMenuItems(merchantId))];
     const idx = currentItems.findIndex((it) => it.id === itemId);
     if (idx < 0) return null;
 
@@ -932,7 +1128,7 @@ export const MenuService = {
   async reorderMenuItems(orderedIds: number[], merchantId: number): Promise<MenuItem[]> {
     if (!isValidMerchantId(merchantId)) return [];
     const menuKey = getMenuStorageKey(merchantId);
-    const currentItems = await this.getMenuItems(merchantId);
+    const currentItems = [...(await this.getMenuItems(merchantId))];
     const rankMap = new Map<number, number>();
     orderedIds.forEach((id, i) => rankMap.set(id, i + 1));
     const nextItems = currentItems
@@ -997,6 +1193,9 @@ export const MenuService = {
     if (!isValidMerchantId(merchantId) || !Array.isArray(items) || items.length === 0) return;
 
     try {
+      bumpEpoch(menuItemsEpoch, merchantId);
+      menuItemsCache.delete(merchantId);
+      inFlightMenuItems.delete(merchantId);
       const refreshedItems = await this.getMenuItems(merchantId);
       this.notify(refreshedItems, merchantId);
     } catch (e) {

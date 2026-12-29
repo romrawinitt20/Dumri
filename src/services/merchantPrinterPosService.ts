@@ -34,6 +34,27 @@ const POS_STORAGE_PREFIX = 'dumri_merchant_pos_integration_v1_';
 const DEVICE_ID_STORAGE_KEY = 'dumri_merchant_device_id_v1';
 const LOCAL_PRINT_LOGS_PREFIX = 'dumri_merchant_print_jobs_v1_';
 
+const PRINTER_CACHE_TTL_MS = 30_000;
+const printerConfigCache = new Map<number, { config: MerchantPrinterConfig; fetchedAt: number }>();
+const inFlightPrinterConfig = new Map<number, Promise<MerchantPrinterConfig>>();
+const printerStatusCache = new Map<
+  number,
+  { status: PrinterLiveStatus; config: MerchantPrinterConfig; fetchedAt: number }
+>();
+const inFlightPrinterStatus = new Map<
+  number,
+  Promise<{ status: PrinterLiveStatus; config: MerchantPrinterConfig }>
+>();
+let printerCacheEpoch = 0;
+
+function invalidatePrinterCaches(merchantId: number): void {
+  printerCacheEpoch += 1;
+  printerConfigCache.delete(merchantId);
+  inFlightPrinterConfig.delete(merchantId);
+  printerStatusCache.delete(merchantId);
+  inFlightPrinterStatus.delete(merchantId);
+}
+
 export interface PrintExecutionResult {
   ok: boolean;
   driver: string;
@@ -424,6 +445,20 @@ async function dispatchToHardwareDriver(params: {
 export const MerchantPrinterPosService = {
   getOrCreateDeviceId: getOrCreateMerchantDeviceId,
 
+  getCachedPrinterStatusSync(merchantId: number): PrinterLiveStatus | null {
+    const mId = Number(merchantId);
+    if (!Number.isFinite(mId) || mId <= 0) return null;
+    return printerStatusCache.get(mId)?.status ?? null;
+  },
+
+  clearMemoryCache(): void {
+    printerCacheEpoch += 1;
+    printerConfigCache.clear();
+    inFlightPrinterConfig.clear();
+    printerStatusCache.clear();
+    inFlightPrinterStatus.clear();
+  },
+
   isWebUsbSupported(): boolean {
     return Boolean(getWebUsbApi());
   },
@@ -599,6 +634,9 @@ export const MerchantPrinterPosService = {
       return () => {};
     }
     const handler = () => {
+      printerCacheEpoch += 1;
+      printerStatusCache.clear();
+      inFlightPrinterStatus.clear();
       try {
         onChange();
       } catch {}
@@ -673,117 +711,155 @@ export const MerchantPrinterPosService = {
     merchantId: number,
     configOverride?: MerchantPrinterConfig
   ): Promise<{ status: PrinterLiveStatus; config: MerchantPrinterConfig }> {
-    const config = configOverride || (await this.getPrinterConfig(merchantId));
-    const probe: PrinterStatusProbeInput = {
-      platformOs: Platform.OS,
+    const mId = Number(merchantId);
+    const useCache = !configOverride && Number.isFinite(mId) && mId > 0;
+    if (useCache) {
+      const cached = printerStatusCache.get(mId);
+      if (cached && Date.now() - cached.fetchedAt < PRINTER_CACHE_TTL_MS) {
+        return { status: cached.status, config: cached.config };
+      }
+      const inFlight = inFlightPrinterStatus.get(mId);
+      if (inFlight) {
+        return inFlight;
+      }
+    }
+
+    const startEpoch = printerCacheEpoch;
+    const runProbe = async (): Promise<{
+      status: PrinterLiveStatus;
+      config: MerchantPrinterConfig;
+    }> => {
+      const config = configOverride || (await this.getPrinterConfig(merchantId));
+      const probe: PrinterStatusProbeInput = {
+        platformOs: Platform.OS,
+      };
+
+      // 1. Native EAS Build hardware bridge (Sunmi / Bluetooth / USB Host)
+      const nativeBridge =
+        (globalThis as any).__DUMRI_NATIVE_PRINTER__ || (NativeModules as any)?.DumriPrinterModule;
+      if (nativeBridge) {
+        try {
+          const res =
+            typeof nativeBridge.autoDetectPrinter === 'function'
+              ? await nativeBridge.autoDetectPrinter()
+              : typeof nativeBridge.getPrinterStatus === 'function'
+              ? await nativeBridge.getPrinterStatus({
+                  connectionType: config.connectionType,
+                  bluetoothAddress: config.bluetoothAddress,
+                  lanIp: config.lanIp,
+                  lanPort: config.lanPort,
+                })
+              : null;
+          if (res) {
+            probe.nativeConnected = Boolean(res.connected);
+            if (res.printerName) probe.nativeDeviceName = String(res.printerName);
+            if (res.transport) probe.nativeTransport = res.transport;
+          }
+        } catch (err: any) {
+          probe.nativeConnected = false;
+          probe.errorDetail = err?.message;
+        }
+      }
+
+      // 2. Real plugged-in WebUSB thermal printer (Chrome / Edge / Android Tablet browser)
+      if (Platform.OS === 'web') {
+        const usbProbe = await probeWebUsbPrinter();
+        probe.usbConnected = usbProbe.connected;
+        probe.usbDeviceName = usbProbe.deviceName;
+      }
+
+      // 3. Android RawBT auto-bridge (handles USB-OTG, Bluetooth & LAN automatically)
+      if (Platform.OS === 'android') {
+        try {
+          probe.rawBtInstalled = await Linking.canOpenURL('rawbt:base64,');
+        } catch {
+          probe.rawBtInstalled = false;
+        }
+      }
+
+      // 4. Local LAN Print Bridge (if previously configured)
+      if (config.bridgeUrl.trim()) {
+        const started = Date.now();
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 1200);
+          try {
+            const resp = await fetch(config.bridgeUrl.trim(), {
+              method: 'GET',
+              signal: controller.signal,
+            });
+            probe.bridgeReachable = resp.status >= 200 && resp.status < 500;
+            probe.latencyMs = Math.max(1, Date.now() - started);
+            if (!probe.bridgeReachable) probe.errorDetail = `HTTP ${resp.status}`;
+          } finally {
+            clearTimeout(timeout);
+          }
+        } catch (err: any) {
+          probe.bridgeReachable = false;
+          probe.errorDetail =
+            err?.name === 'AbortError' ? 'Timeout (>1.2s)' : err?.message || 'เชื่อมต่อไม่สำเร็จ';
+        }
+      }
+
+      // 5. OS / Browser Print fallback capability
+      probe.osPrintAvailable =
+        Platform.OS === 'web'
+          ? typeof window !== 'undefined' && typeof window.print === 'function'
+          : true;
+
+      const status =
+        config.autoDetectEnabled !== false
+          ? evaluateAutoDetectedPrinter(config, probe)
+          : evaluatePrinterConnectionState(config, probe);
+
+      let nextConfig = config;
+      if (status.status === 'connected') {
+        const deviceId = await getOrCreateMerchantDeviceId();
+        const needsUpdate =
+          config.printerName !== status.printerName ||
+          config.detectedTransport !== status.detectedTransport ||
+          (!config.primaryDeviceId && config.primaryDeviceOnly);
+
+        if (needsUpdate) {
+          nextConfig = {
+            ...config,
+            printerName: status.printerName,
+            detectedTransport: status.detectedTransport,
+            usbDeviceName:
+              status.detectedTransport === 'usb' ? status.printerName : config.usbDeviceName,
+            primaryDeviceId: config.primaryDeviceId || deviceId,
+            primaryDeviceLabel:
+              config.primaryDeviceLabel || `เครื่องหลักหน้าร้าน (${Platform.OS.toUpperCase()})`,
+          };
+          // Cache locally immediately (non-blocking)
+          AsyncStorage.setItem(
+            `${PRINTER_STORAGE_PREFIX}${merchantId}`,
+            JSON.stringify(nextConfig)
+          ).catch(() => {});
+          if (useCache && printerCacheEpoch === startEpoch) {
+            printerConfigCache.set(mId, { config: nextConfig, fetchedAt: Date.now() });
+          }
+        }
+      }
+
+      const result = { status, config: nextConfig };
+      if (useCache && printerCacheEpoch === startEpoch) {
+        printerStatusCache.set(mId, { ...result, fetchedAt: Date.now() });
+      }
+      return result;
     };
 
-    // 1. Native EAS Build hardware bridge (Sunmi / Bluetooth / USB Host)
-    const nativeBridge =
-      (globalThis as any).__DUMRI_NATIVE_PRINTER__ || (NativeModules as any)?.DumriPrinterModule;
-    if (nativeBridge) {
-      try {
-        const res =
-          typeof nativeBridge.autoDetectPrinter === 'function'
-            ? await nativeBridge.autoDetectPrinter()
-            : typeof nativeBridge.getPrinterStatus === 'function'
-            ? await nativeBridge.getPrinterStatus({
-                connectionType: config.connectionType,
-                bluetoothAddress: config.bluetoothAddress,
-                lanIp: config.lanIp,
-                lanPort: config.lanPort,
-              })
-            : null;
-        if (res) {
-          probe.nativeConnected = Boolean(res.connected);
-          if (res.printerName) probe.nativeDeviceName = String(res.printerName);
-          if (res.transport) probe.nativeTransport = res.transport;
-        }
-      } catch (err: any) {
-        probe.nativeConnected = false;
-        probe.errorDetail = err?.message;
+    if (!useCache) {
+      return runProbe();
+    }
+
+    const flight = runProbe().finally(() => {
+      if (inFlightPrinterStatus.get(mId) === flight) {
+        inFlightPrinterStatus.delete(mId);
       }
-    }
-
-    // 2. Real plugged-in WebUSB thermal printer (Chrome / Edge / Android Tablet browser)
-    if (Platform.OS === 'web') {
-      const usbProbe = await probeWebUsbPrinter();
-      probe.usbConnected = usbProbe.connected;
-      probe.usbDeviceName = usbProbe.deviceName;
-    }
-
-    // 3. Android RawBT auto-bridge (handles USB-OTG, Bluetooth & LAN automatically)
-    if (Platform.OS === 'android') {
-      try {
-        probe.rawBtInstalled = await Linking.canOpenURL('rawbt:base64,');
-      } catch {
-        probe.rawBtInstalled = false;
-      }
-    }
-
-    // 4. Local LAN Print Bridge (if previously configured)
-    if (config.bridgeUrl.trim()) {
-      const started = Date.now();
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 2200);
-        try {
-          const resp = await fetch(config.bridgeUrl.trim(), {
-            method: 'GET',
-            signal: controller.signal,
-          });
-          probe.bridgeReachable = resp.status >= 200 && resp.status < 500;
-          probe.latencyMs = Math.max(1, Date.now() - started);
-          if (!probe.bridgeReachable) probe.errorDetail = `HTTP ${resp.status}`;
-        } finally {
-          clearTimeout(timeout);
-        }
-      } catch (err: any) {
-        probe.bridgeReachable = false;
-        probe.errorDetail =
-          err?.name === 'AbortError' ? 'Timeout (>2.2s)' : err?.message || 'เชื่อมต่อไม่สำเร็จ';
-      }
-    }
-
-    // 5. OS / Browser Print fallback capability
-    probe.osPrintAvailable =
-      Platform.OS === 'web'
-        ? typeof window !== 'undefined' && typeof window.print === 'function'
-        : true;
-
-    const status =
-      config.autoDetectEnabled !== false
-        ? evaluateAutoDetectedPrinter(config, probe)
-        : evaluatePrinterConnectionState(config, probe);
-
-    let nextConfig = config;
-    if (status.status === 'connected') {
-      const deviceId = await getOrCreateMerchantDeviceId();
-      const needsUpdate =
-        config.printerName !== status.printerName ||
-        config.detectedTransport !== status.detectedTransport ||
-        (!config.primaryDeviceId && config.primaryDeviceOnly);
-
-      if (needsUpdate) {
-        nextConfig = {
-          ...config,
-          printerName: status.printerName,
-          detectedTransport: status.detectedTransport,
-          usbDeviceName:
-            status.detectedTransport === 'usb' ? status.printerName : config.usbDeviceName,
-          primaryDeviceId: config.primaryDeviceId || deviceId,
-          primaryDeviceLabel:
-            config.primaryDeviceLabel || `เครื่องหลักหน้าร้าน (${Platform.OS.toUpperCase()})`,
-        };
-        // Cache locally immediately (non-blocking)
-        AsyncStorage.setItem(
-          `${PRINTER_STORAGE_PREFIX}${merchantId}`,
-          JSON.stringify(nextConfig)
-        ).catch(() => {});
-      }
-    }
-
-    return { status, config: nextConfig };
+    });
+    inFlightPrinterStatus.set(mId, flight);
+    return flight;
   },
 
   /**
@@ -799,36 +875,67 @@ export const MerchantPrinterPosService = {
   },
 
   async getPrinterConfig(merchantId: number): Promise<MerchantPrinterConfig> {
-    let cached: MerchantPrinterConfig | null = null;
-    try {
-      const raw = await AsyncStorage.getItem(`${PRINTER_STORAGE_PREFIX}${merchantId}`);
-      if (raw) cached = { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(raw) };
-    } catch {}
-
-    try {
-      const { data, error } = await supabase
-        .from('merchant_printer_configs')
-        .select('*')
-        .eq('merchant_id', merchantId)
-        .maybeSingle();
-
-      if (!error && data) {
-        const mapped = mapDbToPrinterConfig(data);
-        await AsyncStorage.setItem(
-          `${PRINTER_STORAGE_PREFIX}${merchantId}`,
-          JSON.stringify(mapped)
-        ).catch(() => {});
-        return mapped;
+    const mId = Number(merchantId);
+    if (Number.isFinite(mId) && mId > 0) {
+      const cached = printerConfigCache.get(mId);
+      if (cached && Date.now() - cached.fetchedAt < PRINTER_CACHE_TTL_MS) {
+        return cached.config;
       }
-    } catch {}
+      const inFlight = inFlightPrinterConfig.get(mId);
+      if (inFlight) {
+        return inFlight;
+      }
+    }
 
-    return cached || { ...DEFAULT_PRINTER_CONFIG };
+    const startEpoch = printerCacheEpoch;
+    const flight = (async (): Promise<MerchantPrinterConfig> => {
+      let cached: MerchantPrinterConfig | null = null;
+      try {
+        const raw = await AsyncStorage.getItem(`${PRINTER_STORAGE_PREFIX}${merchantId}`);
+        if (raw) cached = { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(raw) };
+      } catch {}
+
+      try {
+        const { data, error } = await supabase
+          .from('merchant_printer_configs')
+          .select('*')
+          .eq('merchant_id', merchantId)
+          .maybeSingle();
+
+        if (!error && data) {
+          const mapped = mapDbToPrinterConfig(data);
+          AsyncStorage.setItem(
+            `${PRINTER_STORAGE_PREFIX}${merchantId}`,
+            JSON.stringify(mapped)
+          ).catch(() => {});
+          if (Number.isFinite(mId) && mId > 0 && printerCacheEpoch === startEpoch) {
+            printerConfigCache.set(mId, { config: mapped, fetchedAt: Date.now() });
+          }
+          return mapped;
+        }
+      } catch {}
+
+      const fallback = cached || { ...DEFAULT_PRINTER_CONFIG };
+      if (Number.isFinite(mId) && mId > 0 && printerCacheEpoch === startEpoch) {
+        printerConfigCache.set(mId, { config: fallback, fetchedAt: Date.now() });
+      }
+      return fallback;
+    })().finally(() => {
+      if (inFlightPrinterConfig.get(mId) === flight) {
+        inFlightPrinterConfig.delete(mId);
+      }
+    });
+    if (Number.isFinite(mId) && mId > 0) {
+      inFlightPrinterConfig.set(mId, flight);
+    }
+    return flight;
   },
 
   async savePrinterConfig(
     merchantId: number,
     config: MerchantPrinterConfig
   ): Promise<{ ok: boolean; syncedToDb: boolean; error?: string }> {
+    invalidatePrinterCaches(Number(merchantId));
     try {
       await AsyncStorage.setItem(
         `${PRINTER_STORAGE_PREFIX}${merchantId}`,

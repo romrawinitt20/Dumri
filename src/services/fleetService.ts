@@ -65,7 +65,100 @@ const messageListeners: Set<MessageListener> = new Set();
 export type FleetEventListener = (event: { type: string; payload?: any }) => void;
 const fleetListeners: Set<FleetEventListener> = new Set();
 
+type ActiveFleetOrderMaps = {
+  activeOrderByRider: Map<number, string>;
+  activeCountByMerchant: Map<number, number>;
+};
+const ACTIVE_FLEET_ORDERS_CACHE_TTL_MS = 10_000;
+let activeFleetOrdersCache: { value: ActiveFleetOrderMaps; fetchedAt: number } | null = null;
+let inFlightActiveFleetOrders: Promise<ActiveFleetOrderMaps> | null = null;
+let activeFleetOrdersCacheVersion = 0;
+
 export const FleetService = {
+  clearMemoryCache(): void {
+    activeFleetOrdersCacheVersion += 1;
+    activeFleetOrdersCache = null;
+    inFlightActiveFleetOrders = null;
+  },
+
+  async _getActiveFleetOrderMaps(): Promise<ActiveFleetOrderMaps> {
+    if (
+      activeFleetOrdersCache &&
+      Date.now() - activeFleetOrdersCache.fetchedAt < ACTIVE_FLEET_ORDERS_CACHE_TTL_MS
+    ) {
+      return activeFleetOrdersCache.value;
+    }
+    if (inFlightActiveFleetOrders) {
+      return inFlightActiveFleetOrders;
+    }
+
+    const startVersion = activeFleetOrdersCacheVersion;
+    const flight = (async (): Promise<ActiveFleetOrderMaps> => {
+      const activeOrderByRider = new Map<number, string>();
+      const activeCountByMerchant = new Map<number, number>();
+      try {
+        const [{ data: orderRows, error: ordErr }, { data: laundryOrderRows, error: laundryErr }] =
+          await Promise.all([
+            supabase
+              .from('orders')
+              .select('id, order_no, rider_id, merchant_id, status')
+              .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+              .limit(300),
+            supabase
+              .from('laundry_orders')
+              .select('id, order_no, merchant_id, leg1_rider_id, leg2_rider_id, status')
+              .not('status', 'in', '(completed,cancelled)')
+              .limit(200),
+          ]);
+
+        if (!ordErr && Array.isArray(orderRows)) {
+          for (const ord of orderRows as any[]) {
+            const rid = Number(ord.rider_id);
+            if (rid && !activeOrderByRider.has(rid)) {
+              activeOrderByRider.set(rid, `Order #${ord.order_no || ord.id}`);
+            }
+            const mid = Number(ord.merchant_id);
+            if (mid) {
+              activeCountByMerchant.set(mid, (activeCountByMerchant.get(mid) || 0) + 1);
+            }
+          }
+        }
+
+        if (!laundryErr && Array.isArray(laundryOrderRows)) {
+          for (const lo of laundryOrderRows as any[]) {
+            const label = `Laundry #${lo.order_no || lo.id}`;
+            const r1 = Number(lo.leg1_rider_id);
+            const r2 = Number(lo.leg2_rider_id);
+            if (r1 && !activeOrderByRider.has(r1)) {
+              activeOrderByRider.set(r1, label);
+            }
+            if (r2 && !activeOrderByRider.has(r2)) {
+              activeOrderByRider.set(r2, label);
+            }
+            const mid = Number(lo.merchant_id);
+            if (mid) {
+              activeCountByMerchant.set(mid, (activeCountByMerchant.get(mid) || 0) + 1);
+            }
+          }
+        }
+
+        const value: ActiveFleetOrderMaps = { activeOrderByRider, activeCountByMerchant };
+        if (!ordErr && !laundryErr && activeFleetOrdersCacheVersion === startVersion) {
+          activeFleetOrdersCache = { value, fetchedAt: Date.now() };
+        }
+        return value;
+      } catch {
+        return { activeOrderByRider, activeCountByMerchant };
+      }
+    })().finally(() => {
+      if (inFlightActiveFleetOrders === flight) {
+        inFlightActiveFleetOrders = null;
+      }
+    });
+    inFlightActiveFleetOrders = flight;
+    return flight;
+  },
+
   subscribeToFleet(listener: FleetEventListener): () => void {
     fleetListeners.add(listener);
     let handleStorage: any = null;
@@ -198,12 +291,12 @@ export const FleetService = {
         .map((r) => Number(r.user_id))
         .filter((id) => Number.isFinite(id) && id > 0);
 
-      // Load fallback GPS only for riders missing trigger-synced last_lat/last_lng, plus active food & laundry orders
+      // Load fallback GPS only for riders missing trigger-synced last_lat/last_lng, plus shared active orders cache
       const latestLocMap = new Map<number, { lat: number; lng: number; recorded_at?: string | null }>();
-      const activeOrderMap = new Map<number, string>();
+      let activeOrderMap = new Map<number, string>();
 
       try {
-        const [locRes, ordRes, laundryOrdRes] = await Promise.all([
+        const [locRes, fleetMaps] = await Promise.all([
           missingLocRiderIds.length > 0
             ? supabase
                 .from('rider_locations')
@@ -213,20 +306,11 @@ export const FleetService = {
                 .limit(300)
             : Promise.resolve({ data: [], error: null }),
           riderIds.length > 0
-            ? supabase
-                .from('orders')
-                .select('id, order_no, rider_id, status')
-                .in('rider_id', riderIds)
-                .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
-                .limit(300)
-            : Promise.resolve({ data: [], error: null }),
-          riderIds.length > 0
-            ? supabase
-                .from('laundry_orders')
-                .select('id, order_no, leg1_rider_id, leg2_rider_id, status')
-                .not('status', 'in', '(completed,cancelled)')
-                .limit(200)
-            : Promise.resolve({ data: [], error: null }),
+            ? this._getActiveFleetOrderMaps()
+            : Promise.resolve({
+                activeOrderByRider: new Map<number, string>(),
+                activeCountByMerchant: new Map<number, number>(),
+              }),
         ]);
 
         if (!locRes.error && Array.isArray(locRes.data)) {
@@ -242,28 +326,7 @@ export const FleetService = {
           }
         }
 
-        if (!ordRes.error && Array.isArray(ordRes.data)) {
-          for (const ord of ordRes.data as any[]) {
-            const rid = Number(ord.rider_id);
-            if (rid && !activeOrderMap.has(rid)) {
-              activeOrderMap.set(rid, `Order #${ord.order_no || ord.id}`);
-            }
-          }
-        }
-
-        if (!laundryOrdRes.error && Array.isArray(laundryOrdRes.data)) {
-          for (const lo of laundryOrdRes.data as any[]) {
-            const label = `Laundry #${lo.order_no || lo.id}`;
-            const r1 = Number(lo.leg1_rider_id);
-            const r2 = Number(lo.leg2_rider_id);
-            if (r1 && riderIds.includes(r1) && !activeOrderMap.has(r1)) {
-              activeOrderMap.set(r1, label);
-            }
-            if (r2 && riderIds.includes(r2) && !activeOrderMap.has(r2)) {
-              activeOrderMap.set(r2, label);
-            }
-          }
-        }
+        activeOrderMap = fleetMaps.activeOrderByRider;
       } catch {}
 
       let customRiders: Record<number, { lat: number; lng: number; location_name?: string }> = {};
@@ -411,33 +474,7 @@ export const FleetService = {
         return [];
       }
 
-      const activeCounts = new Map<number, number>();
-      try {
-        const [{ data: orderRows }, { data: laundryOrderRows }] = await Promise.all([
-          supabase
-            .from('orders')
-            .select('merchant_id, status')
-            .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
-            .limit(300),
-          supabase
-            .from('laundry_orders')
-            .select('merchant_id, status')
-            .not('status', 'in', '(completed,cancelled)')
-            .limit(200),
-        ]);
-        if (Array.isArray(orderRows)) {
-          for (const ord of orderRows as any[]) {
-            const mid = Number(ord.merchant_id);
-            if (mid) activeCounts.set(mid, (activeCounts.get(mid) || 0) + 1);
-          }
-        }
-        if (Array.isArray(laundryOrderRows)) {
-          for (const lo of laundryOrderRows as any[]) {
-            const mid = Number(lo.merchant_id);
-            if (mid) activeCounts.set(mid, (activeCounts.get(mid) || 0) + 1);
-          }
-        }
-      } catch {}
+      const { activeCountByMerchant: activeCounts } = await this._getActiveFleetOrderMaps();
 
       let customShops: Record<number, { lat: number; lng: number; address?: string }> = {};
       try {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -42,34 +42,67 @@ import { makeFontStyle } from '../../src/theme/typography';
 
 type TabKey = 'orders' | 'settings';
 
+interface MerchantLaundrySnapshot {
+  config: MerchantLaundryConfig | null;
+  orders: LaundryOrder[];
+}
+
+const merchantLaundrySnapshotCache = new Map<number, MerchantLaundrySnapshot>();
+
 export default function MerchantLaundryControlScreen() {
   const router = useRouter();
   const { profile } = useAuth();
   const { isOwner, can } = useMerchantStaffSession();
   const merchantId = Number(profile?.id || 0);
   const sheetBottomPad = useSafeSheetPadding(24);
+  const initialSnap = merchantId ? merchantLaundrySnapshotCache.get(merchantId) : undefined;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
+  const lastHydratedMerchantRef = useRef<number>(merchantId);
 
   const [activeTab, setActiveTab] = useState<TabKey>('orders');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialSnap);
   const [refreshing, setRefreshing] = useState(false);
-  const [orders, setOrders] = useState<LaundryOrder[]>([]);
-  const [config, setConfig] = useState<MerchantLaundryConfig | null>(null);
+  const [orders, setOrders] = useState<LaundryOrder[]>(initialSnap?.orders ?? []);
+  const [config, setConfig] = useState<MerchantLaundryConfig | null>(initialSnap?.config ?? null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Extra-weight / drum adjustment per-order selections
-  const [inspectWeightByOrder, setInspectWeightByOrder] = useState<Record<number, string>>({});
-  const [inspectTierByOrder, setInspectTierByOrder] = useState<Record<number, string>>({});
+  const [inspectWeightByOrder, setInspectWeightByOrder] = useState<Record<number, string>>(() => {
+    const next: Record<number, string> = {};
+    (initialSnap?.orders ?? []).forEach((o) => {
+      next[o.id] = String(o.actual_weight_kg ?? o.estimated_weight_kg ?? 14);
+    });
+    return next;
+  });
+  const [inspectTierByOrder, setInspectTierByOrder] = useState<Record<number, string>>(() => {
+    const next: Record<number, string> = {};
+    (initialSnap?.orders ?? []).forEach((o) => {
+      next[o.id] = o.actual_tier_code || o.estimated_tier_code || '14kg';
+    });
+    return next;
+  });
   const [inspectExtraFeeByOrder, setInspectExtraFeeByOrder] = useState<Record<number, string>>({});
   const [inspectNoteByOrder, setInspectNoteByOrder] = useState<Record<number, string>>({});
   const [adjustPanelOpenByOrder, setAdjustPanelOpenByOrder] = useState<Record<number, boolean>>({});
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
 
   // Settings Tab State
-  const [providerMode, setProviderMode] = useState<LaundryProviderMode>('open_self_service');
-  const [detergentPrice, setDetergentPrice] = useState('5');
-  const [softenerPrice, setSoftenerPrice] = useState('5');
-  const [supportsFold, setSupportsFold] = useState(true);
-  const [tiers, setTiers] = useState<LaundryMachineTier[]>(DEFAULT_LAUNDRY_TIERS);
+  const [providerMode, setProviderMode] = useState<LaundryProviderMode>(
+    initialSnap?.config?.providerMode || 'open_self_service'
+  );
+  const [detergentPrice, setDetergentPrice] = useState(
+    String(initialSnap?.config?.detergentSachetPrice ?? 5)
+  );
+  const [softenerPrice, setSoftenerPrice] = useState(
+    String(initialSnap?.config?.softenerSachetPrice ?? 5)
+  );
+  const [supportsFold, setSupportsFold] = useState(initialSnap?.config?.supportsFold ?? true);
+  const [tiers, setTiers] = useState<LaundryMachineTier[]>(
+    initialSnap?.config?.tiers && initialSnap.config.tiers.length > 0
+      ? initialSnap.config.tiers
+      : DEFAULT_LAUNDRY_TIERS
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -82,6 +115,8 @@ export default function MerchantLaundryControlScreen() {
         LaundryService.getMerchantLaundryConfig(merchantId),
         LaundryService.listMerchantOrders(merchantId),
       ]);
+      if (mountedMerchantRef.current !== merchantId) return;
+      merchantLaundrySnapshotCache.set(merchantId, { config: cfg, orders: list });
       setConfig(cfg);
       setProviderMode(cfg.providerMode);
       setDetergentPrice(String(cfg.detergentSachetPrice));
@@ -89,6 +124,7 @@ export default function MerchantLaundryControlScreen() {
       setSupportsFold(cfg.supportsFold);
       setTiers(cfg.tiers.length > 0 ? cfg.tiers : DEFAULT_LAUNDRY_TIERS);
       setOrders(list);
+      setNowMs(Date.now());
 
       setInspectWeightByOrder((prev) => {
         const next = { ...prev };
@@ -111,12 +147,30 @@ export default function MerchantLaundryControlScreen() {
     } catch (err: any) {
       console.warn('Load merchant laundry error:', err?.message);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedMerchantRef.current === merchantId) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [merchantId]);
 
   useEffect(() => {
+    if (lastHydratedMerchantRef.current !== merchantId) {
+      lastHydratedMerchantRef.current = merchantId;
+      const snap = merchantId ? merchantLaundrySnapshotCache.get(merchantId) : undefined;
+      if (snap) {
+        setConfig(snap.config);
+        setOrders(snap.orders);
+        if (snap.config) {
+          setProviderMode(snap.config.providerMode);
+          setDetergentPrice(String(snap.config.detergentSachetPrice));
+          setSoftenerPrice(String(snap.config.softenerSachetPrice));
+          setSupportsFold(snap.config.supportsFold);
+          setTiers(snap.config.tiers.length > 0 ? snap.config.tiers : DEFAULT_LAUNDRY_TIERS);
+        }
+        setLoading(false);
+      }
+    }
     loadAll();
     const unsub = LaundryService.subscribeLaundryOrders(
       (updated) => {
@@ -129,10 +183,17 @@ export default function MerchantLaundryControlScreen() {
     return unsub;
   }, [merchantId, loadAll]);
 
+  const hasActiveCycleTimer = useMemo(
+    () => orders.some((o) => o.status === 'washing' || o.status === 'drying'),
+    [orders]
+  );
+
   useEffect(() => {
+    if (activeTab !== 'orders' || !hasActiveCycleTimer) return;
+    setNowMs(Date.now());
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [activeTab, hasActiveCycleTimer]);
 
   const tierDropdownOptions: SelectOption<string>[] = useMemo(
     () =>

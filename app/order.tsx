@@ -26,12 +26,14 @@ import { useAuth } from '../src/context/AuthContext';
 import { useOrderRealtime } from '../src/hooks/useOrderRealtime';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import {
+  getCachedOrderSummarySync,
   getOrderDetail,
   uploadPaymentSlip,
   cancelOrderByCustomer,
   cancelBundleUnacceptedOrdersByCustomer,
   requestOrderRefund,
 } from '../src/services/orderService';
+import { DemoStore } from '../src/services/demoStore';
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
@@ -107,6 +109,16 @@ const RIDER_REVIEW_CHIPS = [
   { th: '+ ขับขี่ปลอดภัย', en: '+ Safe driving' },
 ];
 
+function getInitialSeededOrder(targetOrderId: number): any | null {
+  if (!Number.isFinite(targetOrderId) || targetOrderId <= 0) return null;
+  const cachedSummary = getCachedOrderSummarySync(targetOrderId);
+  if (cachedSummary) return cachedSummary;
+  const localMatch = DemoStore.getCachedOrdersLocal().find(
+    (item) => Number(item.id) === targetOrderId
+  );
+  return localMatch || null;
+}
+
 export default function OrderTrackingScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
@@ -115,8 +127,11 @@ export default function OrderTrackingScreen() {
   const { user, profile } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(20);
 
-  const [order, setOrder] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const initialSeededOrder = getInitialSeededOrder(orderId);
+  const [order, setOrder] = useState<any>(() => initialSeededOrder);
+  const [loading, setLoading] = useState<boolean>(
+    () => !initialSeededOrder && Number.isFinite(orderId) && orderId > 0
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [merchantPrepTimeMin, setMerchantPrepTimeMin] = useState<number>(
     DEFAULT_MERCHANT_PREP_MIN
@@ -177,10 +192,20 @@ export default function OrderTrackingScreen() {
   const [selectedOrderCoins, setSelectedOrderCoins] = useState<number>(1);
   const [redeemingOrderCoins, setRedeemingOrderCoins] = useState<boolean>(false);
 
+  const coinOrderObj = order?.order || order;
+  const coinOrderStatus = String(coinOrderObj?.status || order?.status || '');
+  const isTerminalOrderForCoins = ['delivered', 'cancelled', 'merchant_rejected'].includes(
+    coinOrderStatus
+  );
+
   useEffect(() => {
     let alive = true;
     if (!profile?.id) {
       setOrderCoinBalance(0);
+      return;
+    }
+    // Skip coin summary query when order is already terminal (delivered / cancelled / merchant_rejected)
+    if (!order || isTerminalOrderForCoins) {
       return;
     }
     DumriCoinService.getCoinSummary(Number(profile.id))
@@ -197,7 +222,7 @@ export default function OrderTrackingScreen() {
     return () => {
       alive = false;
     };
-  }, [profile?.id]);
+  }, [profile?.id, Boolean(order), isTerminalOrderForCoins]);
 
   useEffect(() => {
     if (!mapProximityState.showLiveMap) {
@@ -213,6 +238,13 @@ export default function OrderTrackingScreen() {
       shouldTrack: false,
     });
     if (Number.isFinite(orderId) && orderId > 0) {
+      const seeded = getInitialSeededOrder(orderId);
+      if (seeded) {
+        setOrder(seeded);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       loadOrder();
     } else {
       setLoading(false);

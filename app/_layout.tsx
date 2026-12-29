@@ -61,21 +61,7 @@ export default function RootLayout() {
     }
   }, [fontsLoaded]);
 
-  if (Platform.OS !== 'web' && !fontsLoaded && !fontError) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: APP_VARIANT_META.splashBg,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <StatusBar style={APP_VARIANT_META.statusBarStyle} />
-      </View>
-    );
-  }
-
+  const fontsReady = Platform.OS === 'web' || fontsLoaded || Boolean(fontError);
 
   return (
     <SafeAreaProvider>
@@ -86,6 +72,16 @@ export default function RootLayout() {
             <DumriMourningIconSync />
             <QuickToastHost />
             <StatusBar style={APP_VARIANT_META.statusBarStyle} />
+            {!fontsReady ? (
+              <View
+                style={{
+                  flex: 1,
+                  backgroundColor: APP_VARIANT_META.splashBg,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              />
+            ) : (
             <Stack
               screenOptions={{
                 headerShown: false,
@@ -136,6 +132,7 @@ export default function RootLayout() {
               }}
             />
             </Stack>
+            )}
           </CartProvider>
         </AuthProvider>
       </LanguageProvider>

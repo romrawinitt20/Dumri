@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -73,6 +73,11 @@ export default function MerchantProfileScreen() {
   const { isOwner, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(authProfile?.id || 0);
+  const cachedProf = merchantId
+    ? MerchantProfileService.getCachedMerchantProfileSync(merchantId)
+    : null;
+  const mountedMerchantRef = useRef<number>(merchantId);
+  mountedMerchantRef.current = merchantId;
 
   const [section, setSection] = useState<ProfileSection>(
     params.section === 'hours'
@@ -83,38 +88,58 @@ export default function MerchantProfileScreen() {
       ? 'info'
       : 'hub'
   );
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cachedProf);
   const [saving, setSaving] = useState(false);
 
   // Store Data
-  const [originalProfile, setOriginalProfile] = useState<MerchantProfile | null>(null);
-  const [shopName, setShopName] = useState('');
-  const [category, setCategory] = useState(PARTNER_STORE_CATEGORIES[0]);
-  const [description, setDescription] = useState('');
-  const [prepTimeMin, setPrepTimeMin] = useState(DEFAULT_MERCHANT_PREP_MIN);
-  const [addressText, setAddressText] = useState('');
-  const [shopLat, setShopLat] = useState<number | null>(null);
-  const [shopLng, setShopLng] = useState<number | null>(null);
+  const [originalProfile, setOriginalProfile] = useState<MerchantProfile | null>(
+    cachedProf?.profile || null
+  );
+  const [shopName, setShopName] = useState(cachedProf?.profile.shop_name || '');
+  const [category, setCategory] = useState(
+    cachedProf?.profile.category || PARTNER_STORE_CATEGORIES[0]
+  );
+  const [description, setDescription] = useState(cachedProf?.profile.description || '');
+  const [prepTimeMin, setPrepTimeMin] = useState(
+    cachedProf?.profile.prep_time_min
+      ? clampMerchantPrepMinutes(cachedProf.profile.prep_time_min)
+      : DEFAULT_MERCHANT_PREP_MIN
+  );
+  const [addressText, setAddressText] = useState(cachedProf?.profile.address_text || '');
+  const [shopLat, setShopLat] = useState<number | null>(() => {
+    const lat = Number(cachedProf?.profile.lat);
+    return Number.isFinite(lat) && lat !== 0 ? lat : null;
+  });
+  const [shopLng, setShopLng] = useState<number | null>(() => {
+    const lng = Number(cachedProf?.profile.lng);
+    return Number.isFinite(lng) && lng !== 0 ? lng : null;
+  });
   const [showLocationEditor, setShowLocationEditor] = useState(false);
   const [fetchingShopGps, setFetchingShopGps] = useState(false);
   const [mapSyncVersion, setMapSyncVersion] = useState(0);
-  const [coverUrl, setCoverUrl] = useState<string | null>(null);
-  const [bannerUrl, setBannerUrl] = useState<string | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [coverUrl, setCoverUrl] = useState<string | null>(cachedProf?.profile.cover_url || null);
+  const [bannerUrl, setBannerUrl] = useState<string | null>(
+    cachedProf?.profile.storefront_image_url || null
+  );
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(cachedProf?.avatarUrl || null);
 
   // Bank & Owner
-  const [ownerName, setOwnerName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [bankName, setBankName] = useState('ไทยพาณิชย์ (SCB)');
-  const [bankAccount, setBankAccount] = useState('');
-  const [bankAccountName, setBankAccountName] = useState('');
+  const [ownerName, setOwnerName] = useState(cachedProf?.ownerName || '');
+  const [phone, setPhone] = useState(cachedProf?.phone || '');
+  const [bankName, setBankName] = useState(cachedProf?.profile.bank_name || 'ไทยพาณิชย์ (SCB)');
+  const [bankAccount, setBankAccount] = useState(cachedProf?.profile.bank_account || '');
+  const [bankAccountName, setBankAccountName] = useState(
+    cachedProf?.profile.bank_account_name || cachedProf?.ownerName || ''
+  );
   const [latestChangeReq, setLatestChangeReq] = useState<MerchantProfileChangeRequest | null>(null);
 
   // Bank / Store Location / Sensitive KYC Change Request Modal
   const [bankKycModalVisible, setBankKycModalVisible] = useState(false);
   const [reqOwnerName, setReqOwnerName] = useState('');
   const [reqPhone, setReqPhone] = useState('');
-  const [reqBankName, setReqBankName] = useState('ไทยพาณิชย์ (SCB)');
+  const [reqBankName, setReqBankName] = useState(
+    cachedProf?.profile.bank_name || 'ไทยพาณิชย์ (SCB)'
+  );
   const [reqBankAccount, setReqBankAccount] = useState('');
   const [reqBankAccountName, setReqBankAccountName] = useState('');
   const [reqAddressText, setReqAddressText] = useState('');
@@ -131,14 +156,24 @@ export default function MerchantProfileScreen() {
   const [submittingKycReq, setSubmittingKycReq] = useState(false);
 
   // Optional VAT & Daily Email
-  const [vatEnabled, setVatEnabled] = useState(false);
-  const [vatRate, setVatRate] = useState('7');
-  const [vatMode, setVatMode] = useState<VatMode>('exclusive');
-  const [taxId, setTaxId] = useState('');
-  const [taxRegisteredName, setTaxRegisteredName] = useState('');
-  const [taxBranchCode, setTaxBranchCode] = useState('สำนักงานใหญ่');
-  const [reportEmail, setReportEmail] = useState('');
-  const [dailyEmailEnabled, setDailyEmailEnabled] = useState(true);
+  const [vatEnabled, setVatEnabled] = useState(Boolean(cachedProf?.profile.vat_enabled));
+  const [vatRate, setVatRate] = useState(String(cachedProf?.profile.vat_rate ?? 7));
+  const [vatMode, setVatMode] = useState<VatMode>(
+    cachedProf?.profile.vat_mode === 'inclusive' ? 'inclusive' : 'exclusive'
+  );
+  const [taxId, setTaxId] = useState(cachedProf?.profile.tax_id || '');
+  const [taxRegisteredName, setTaxRegisteredName] = useState(
+    cachedProf?.profile.tax_registered_name || cachedProf?.profile.shop_name || ''
+  );
+  const [taxBranchCode, setTaxBranchCode] = useState(
+    cachedProf?.profile.tax_branch_code || 'สำนักงานใหญ่'
+  );
+  const [reportEmail, setReportEmail] = useState(
+    cachedProf?.profile.report_email || cachedProf?.email || ''
+  );
+  const [dailyEmailEnabled, setDailyEmailEnabled] = useState(
+    cachedProf?.profile.daily_email_enabled !== false
+  );
 
   // 7-Day Operating Hours (Screenshots 13 & 14)
   const [weekHours, setWeekHours] = useState<MerchantDaySchedule[]>(getDefaultMerchantHours());
@@ -151,7 +186,9 @@ export default function MerchantProfileScreen() {
   // Modals
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [printerPosModalVisible, setPrinterPosModalVisible] = useState(false);
-  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
+  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(() =>
+    merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
+  );
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [deletingStore, setDeletingStore] = useState(false);
 
@@ -171,17 +208,35 @@ export default function MerchantProfileScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const warm = MerchantProfileService.getCachedMerchantProfileSync(merchantId);
+    if (!warm) setLoading(true);
+
+    // Non-blocking background probes: never delay hub/hours render
+    const cachedPrinter = MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId);
+    if (cachedPrinter) setPrinterStatus(cachedPrinter);
+    void MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId)
+      .then((detected) => {
+        if (mountedMerchantRef.current === merchantId && detected?.status) {
+          setPrinterStatus(detected.status);
+        }
+      })
+      .catch(() => {});
+    void MerchantProfileService.getLatestChangeRequest(merchantId)
+      .then((latestReq) => {
+        if (mountedMerchantRef.current === merchantId) {
+          setLatestChangeReq(latestReq);
+        }
+      })
+      .catch(() => {});
+
     try {
-      const [res, hours, detected, latestReq] = await Promise.all([
+      const [res, hours] = await Promise.all([
         MerchantProfileService.getMerchantProfile(merchantId),
         MerchantHoursService.getHours(merchantId),
-        MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId).catch(() => null),
-        MerchantProfileService.getLatestChangeRequest(merchantId).catch(() => null),
       ]);
+      if (mountedMerchantRef.current !== merchantId) return;
 
       setOriginalProfile(res.profile);
-      setLatestChangeReq(latestReq);
       setShopName(res.profile.shop_name || authProfile?.full_name || '');
       setCategory(res.profile.category || PARTNER_STORE_CATEGORIES[0]);
       setDescription(res.profile.description || '');
@@ -220,11 +275,12 @@ export default function MerchantProfileScreen() {
       setDailyEmailEnabled(res.profile.daily_email_enabled !== false);
 
       setWeekHours(hours);
-      if (detected?.status) setPrinterStatus(detected.status);
     } catch (e) {
       console.warn('MerchantProfile load warning:', e);
     } finally {
-      setLoading(false);
+      if (mountedMerchantRef.current === merchantId) {
+        setLoading(false);
+      }
     }
   }, [merchantId, authProfile?.full_name, authProfile?.phone]);
 

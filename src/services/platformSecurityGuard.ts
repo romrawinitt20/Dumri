@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { MerchantProfileService } from './merchantProfileService';
 
 export const STORAGE_KEY_BANNED_PHONES = 'dumri_banned_customer_phones_v1';
 export const STORAGE_KEY_BAN_AUDIT = 'dumri_banned_phone_audit_v1';
@@ -985,20 +986,17 @@ export class PlatformSecurityGuard {
 
   /**
    * Check whether a merchant shop is currently open (prevents stale-cart orders into closed shops).
-   * Online-first against live Supabase (`fn_get_public_merchant`); local storage is strictly offline fallback.
+   * Online-first against live Supabase via MerchantProfileService.getPublicMerchant 60s cache + dedup; local storage is strictly offline fallback.
    */
   static async isMerchantOpen(merchantId: number): Promise<boolean> {
     const safeId = Number(merchantId);
     if (!Number.isFinite(safeId) || safeId <= 0) return true;
     const scopedKey = `dumri_merchant_is_open_${safeId}`;
 
-    // 1. Authoritative online-first check against live Supabase
+    // 1. Authoritative online-first check reusing MerchantProfileService (60s cache + in-flight dedup)
     try {
-      const { data, error } = await supabase.rpc('fn_get_public_merchant', {
-        p_merchant_id: safeId,
-      });
-      const row = Array.isArray(data) ? data[0] : data;
-      if (!error && row && typeof row.is_open === 'boolean') {
+      const row = await MerchantProfileService.getPublicMerchant(safeId);
+      if (row && typeof row.is_open === 'boolean') {
         const liveOpen = Boolean(row.is_open);
         const boolStr = liveOpen ? 'true' : 'false';
         try {

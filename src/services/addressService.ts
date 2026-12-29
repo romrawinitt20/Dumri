@@ -14,6 +14,23 @@ export type Address = {
   is_default: boolean;
 };
 
+const ADDRESS_CACHE_TTL_MS = 20_000;
+let addressesCache: { items: Address[]; fetchedAt: number } | null = null;
+let inFlightAddresses: Promise<Address[]> | null = null;
+let addressCacheVersion = 0;
+
+export function getCachedUserAddressesSync(): Address[] | null {
+  if (!addressesCache) return null;
+  if (Date.now() - addressesCache.fetchedAt >= ADDRESS_CACHE_TTL_MS) return null;
+  return addressesCache.items;
+}
+
+export function clearMemoryCache(): void {
+  addressCacheVersion += 1;
+  addressesCache = null;
+  inFlightAddresses = null;
+}
+
 function roundCoord(val: number): number {
   return Number(Number(val).toFixed(6));
 }
@@ -23,40 +40,61 @@ function sortAddressesDefaultFirst(list: Address[]): Address[] {
 }
 
 export async function getUserAddresses(): Promise<Address[]> {
-  try {
-    const { data, error } = await supabase
-      .from('addresses')
-      .select('*')
-      .order('is_default', { ascending: false });
+  const cached = getCachedUserAddressesSync();
+  if (cached) return cached;
+  if (inFlightAddresses) return inFlightAddresses;
 
-    if (!error && data && data.length > 0) {
-      return sortAddressesDefaultFirst(
-        (data as Address[]).map((a) => ({
-          ...a,
-          lat: roundCoord(a.lat),
-          lng: roundCoord(a.lng),
-        }))
-      );
+  const startVersion = addressCacheVersion;
+  const flight = (async (): Promise<Address[]> => {
+    try {
+      const { data, error } = await supabase
+        .from('addresses')
+        .select('*')
+        .order('is_default', { ascending: false });
+
+      if (!error && data && data.length > 0) {
+        const mapped = sortAddressesDefaultFirst(
+          (data as Address[]).map((a) => ({
+            ...a,
+            lat: roundCoord(a.lat),
+            lng: roundCoord(a.lng),
+          }))
+        );
+        if (addressCacheVersion === startVersion) {
+          addressesCache = { items: mapped, fetchedAt: Date.now() };
+        }
+        return mapped;
+      }
+    } catch (err: any) {
+      console.warn('Supabase address fetch fallback:', err.message);
     }
-  } catch (err: any) {
-    console.warn('Supabase address fetch fallback:', err.message);
-  }
 
-  // Fallback to DemoStore
-  const demoList = await DemoStore.getAddresses();
-  return sortAddressesDefaultFirst(
-    demoList.map((a) => ({
-      id: a.id,
-      label: a.label,
-      address_text: a.address_text,
-      detail: a.detail,
-      contact_name: a.contact_name,
-      contact_phone: a.contact_phone,
-      lat: roundCoord(a.lat),
-      lng: roundCoord(a.lng),
-      is_default: a.is_default,
-    }))
-  );
+    // Fallback to DemoStore
+    const demoList = await DemoStore.getAddresses();
+    const mappedDemo = sortAddressesDefaultFirst(
+      demoList.map((a) => ({
+        id: a.id,
+        label: a.label,
+        address_text: a.address_text,
+        detail: a.detail,
+        contact_name: a.contact_name,
+        contact_phone: a.contact_phone,
+        lat: roundCoord(a.lat),
+        lng: roundCoord(a.lng),
+        is_default: a.is_default,
+      }))
+    );
+    if (addressCacheVersion === startVersion) {
+      addressesCache = { items: mappedDemo, fetchedAt: Date.now() };
+    }
+    return mappedDemo;
+  })().finally(() => {
+    if (inFlightAddresses === flight) {
+      inFlightAddresses = null;
+    }
+  });
+  inFlightAddresses = flight;
+  return flight;
 }
 
 export async function saveAddress(
@@ -94,6 +132,7 @@ export async function saveAddress(
         .single();
 
       if (!error && data) {
+        clearMemoryCache();
         return {
           ...(data as Address),
           lat: cleanLat,
@@ -116,6 +155,7 @@ export async function saveAddress(
     lng: cleanLng,
     is_default: address.is_default,
   });
+  clearMemoryCache();
 
   return {
     id: saved.id,
@@ -146,6 +186,7 @@ export async function upsertSpecialAddress(
     lng: cleanLng,
     is_default: address.is_default,
   });
+  clearMemoryCache();
 
   return {
     id: saved.id,
@@ -187,6 +228,7 @@ export async function updateUserAddress(
       .eq('id', id);
 
     if (!error) {
+      clearMemoryCache();
       const addresses = await getUserAddresses();
       const updated = addresses.find((a) => a.id === id);
       if (updated) return updated;
@@ -205,6 +247,7 @@ export async function updateUserAddress(
     lng: normalizedPatch.lng ?? undefined,
     is_default: normalizedPatch.is_default ?? undefined,
   });
+  clearMemoryCache();
 
   if (!updated) return null;
   return {
@@ -227,6 +270,7 @@ export async function deleteUserAddress(id: number): Promise<void> {
     console.warn('Supabase deleteUserAddress fallback:', err.message);
   }
   await DemoStore.deleteAddress(id);
+  clearMemoryCache();
 }
 
 export async function setDefaultUserAddress(id: number): Promise<void> {
@@ -240,4 +284,5 @@ export async function setDefaultUserAddress(id: number): Promise<void> {
     console.warn('Supabase setDefaultUserAddress fallback:', err.message);
   }
   await DemoStore.setDefaultAddress(id);
+  clearMemoryCache();
 }

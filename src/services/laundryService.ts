@@ -267,6 +267,35 @@ async function fetchLaundryParticipantMetaMap(ids: number[]): Promise<Map<number
 }
 
 export class LaundryService {
+  private static readonly PUBLIC_PROVIDERS_CACHE_TTL_MS = 30_000;
+  private static publicProvidersCache = new Map<string, { items: PublicLaundryProvider[]; fetchedAt: number }>();
+  private static inFlightPublicProviders = new Map<string, Promise<PublicLaundryProvider[]>>();
+  private static publicProvidersCacheVersion = 0;
+
+  static getCachedPublicProvidersSync(onlyOpen: boolean = false): PublicLaundryProvider[] | null {
+    const key = onlyOpen ? 'open' : 'all';
+    const now = Date.now();
+    const cached = this.publicProvidersCache.get(key);
+    if (cached && now - cached.fetchedAt < this.PUBLIC_PROVIDERS_CACHE_TTL_MS) {
+      return cached.items;
+    }
+    if (onlyOpen) {
+      const allCached = this.publicProvidersCache.get('all');
+      if (allCached && now - allCached.fetchedAt < this.PUBLIC_PROVIDERS_CACHE_TTL_MS) {
+        return allCached.items.filter((p) => p.is_open);
+      }
+    }
+    return null;
+  }
+
+  static clearMemoryCache(): void {
+    this.publicProvidersCacheVersion += 1;
+    this.publicProvidersCache.clear();
+    this.inFlightPublicProviders.clear();
+    laundryParticipantMetaCache.clear();
+    inFlightLaundryParticipantMeta.clear();
+  }
+
   static async enrichLaundryOrdersParticipantMeta(orders: LaundryOrder[]): Promise<LaundryOrder[]> {
     if (!Array.isArray(orders) || orders.length === 0) return [];
     const metaMap = await fetchLaundryParticipantMetaMap(orders.map((o) => Number(o.id)));
@@ -288,51 +317,70 @@ export class LaundryService {
     });
   }
   static async listPublicProviders(onlyOpen: boolean = false): Promise<PublicLaundryProvider[]> {
-    const { data, error } = await supabase.rpc('fn_list_public_laundry_providers', {
-      p_limit: 100,
-      p_only_open: onlyOpen,
+    const key = onlyOpen ? 'open' : 'all';
+    const cached = this.getCachedPublicProvidersSync(onlyOpen);
+    if (cached) return cached;
+    const existingFlight = this.inFlightPublicProviders.get(key);
+    if (existingFlight) return existingFlight;
+
+    const startVersion = this.publicProvidersCacheVersion;
+    const flight = (async (): Promise<PublicLaundryProvider[]> => {
+      const { data, error } = await supabase.rpc('fn_list_public_laundry_providers', {
+        p_limit: 100,
+        p_only_open: onlyOpen,
+      });
+      if (error) {
+        throw new Error(error.message || 'ไม่สามารถโหลดรายชื่อพาร์ทเนอร์ซัก-อบผ้าได้');
+      }
+      const rows = Array.isArray(data) ? data : [];
+      const mapped: PublicLaundryProvider[] = rows.map((row: any) => ({
+        user_id: Number(row.user_id),
+        shop_name: String(row.shop_name || 'บริการรับซัก-อบผ้า'),
+        category: String(row.category || 'บริการรับซัก-อบผ้า'),
+        description: row.description || null,
+        phone: row.phone || null,
+        address_text: String(row.address_text || ''),
+        lat: Number(row.lat || 0),
+        lng: Number(row.lng || 0),
+        zone_id: row.zone_id ? Number(row.zone_id) : null,
+        is_open: Boolean(row.is_open),
+        is_verified: Boolean(row.is_verified),
+        rating_avg: row.rating_avg != null ? Number(row.rating_avg) : null,
+        rating_count: row.rating_count != null ? Number(row.rating_count) : null,
+        laundry_provider_mode:
+          row.laundry_provider_mode === 'owner_managed' ? 'owner_managed' : 'open_self_service',
+        laundromat_spot_id: row.laundromat_spot_id ? Number(row.laundromat_spot_id) : null,
+        spot_name: row.spot_name || null,
+        spot_management_mode: row.spot_management_mode || null,
+        detergent_sachet_price: Number(row.detergent_sachet_price ?? 5),
+        softener_sachet_price: Number(row.softener_sachet_price ?? 5),
+        laundry_supports_fold: row.laundry_supports_fold !== false,
+        tiers:
+          Array.isArray(row.tiers) && row.tiers.length > 0
+            ? row.tiers.map((t: any) => ({
+                id: t.id ? Number(t.id) : undefined,
+                tier_code: String(t.tier_code),
+                label: String(t.label),
+                max_weight_kg: Number(t.max_weight_kg || 14),
+                wash_price: Number(t.wash_price || 50),
+                wash_duration_min: Number(t.wash_duration_min || 30),
+                dry_price: Number(t.dry_price || 40),
+                dry_duration_min: Number(t.dry_duration_min || 30),
+                sort_order: Number(t.sort_order || 0),
+              }))
+            : DEFAULT_LAUNDRY_TIERS,
+      }));
+      if (this.publicProvidersCacheVersion === startVersion) {
+        this.publicProvidersCache.set(key, { items: mapped, fetchedAt: Date.now() });
+      }
+      return mapped;
+    })().finally(() => {
+      if (this.inFlightPublicProviders.get(key) === flight) {
+        this.inFlightPublicProviders.delete(key);
+      }
     });
-    if (error) {
-      throw new Error(error.message || 'ไม่สามารถโหลดรายชื่อพาร์ทเนอร์ซัก-อบผ้าได้');
-    }
-    const rows = Array.isArray(data) ? data : [];
-    return rows.map((row: any) => ({
-      user_id: Number(row.user_id),
-      shop_name: String(row.shop_name || 'บริการรับซัก-อบผ้า'),
-      category: String(row.category || 'บริการรับซัก-อบผ้า'),
-      description: row.description || null,
-      phone: row.phone || null,
-      address_text: String(row.address_text || ''),
-      lat: Number(row.lat || 0),
-      lng: Number(row.lng || 0),
-      zone_id: row.zone_id ? Number(row.zone_id) : null,
-      is_open: Boolean(row.is_open),
-      is_verified: Boolean(row.is_verified),
-      rating_avg: row.rating_avg != null ? Number(row.rating_avg) : null,
-      rating_count: row.rating_count != null ? Number(row.rating_count) : null,
-      laundry_provider_mode:
-        row.laundry_provider_mode === 'owner_managed' ? 'owner_managed' : 'open_self_service',
-      laundromat_spot_id: row.laundromat_spot_id ? Number(row.laundromat_spot_id) : null,
-      spot_name: row.spot_name || null,
-      spot_management_mode: row.spot_management_mode || null,
-      detergent_sachet_price: Number(row.detergent_sachet_price ?? 5),
-      softener_sachet_price: Number(row.softener_sachet_price ?? 5),
-      laundry_supports_fold: row.laundry_supports_fold !== false,
-      tiers:
-        Array.isArray(row.tiers) && row.tiers.length > 0
-          ? row.tiers.map((t: any) => ({
-              id: t.id ? Number(t.id) : undefined,
-              tier_code: String(t.tier_code),
-              label: String(t.label),
-              max_weight_kg: Number(t.max_weight_kg || 14),
-              wash_price: Number(t.wash_price || 50),
-              wash_duration_min: Number(t.wash_duration_min || 30),
-              dry_price: Number(t.dry_price || 40),
-              dry_duration_min: Number(t.dry_duration_min || 30),
-              sort_order: Number(t.sort_order || 0),
-            }))
-          : DEFAULT_LAUNDRY_TIERS,
-    }));
+    this.inFlightPublicProviders.set(key, flight);
+    return flight;
   }
 
   static async checkSpotLock(
@@ -469,6 +517,7 @@ export class LaundryService {
     });
 
     if (!setupRpcErr) {
+      this.clearMemoryCache();
       return;
     }
 
@@ -552,6 +601,7 @@ export class LaundryService {
     if (tierErr) {
       throw new Error(tierErr.message || 'บันทึกราคาและเวลาถังซักไม่สำเร็จ');
     }
+    this.clearMemoryCache();
   }
 
   static async createLaundryOrder(payload: {
@@ -659,7 +709,8 @@ export class LaundryService {
       .from('laundry_orders')
       .select('*')
       .eq('customer_id', customerId)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(80);
     if (error || !Array.isArray(data)) return [];
     return this.enrichLaundryOrdersParticipantMeta(data as LaundryOrder[]);
   }
@@ -669,7 +720,8 @@ export class LaundryService {
       .from('laundry_orders')
       .select('*')
       .eq('merchant_id', merchantId)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(80);
     if (error || !Array.isArray(data)) return [];
     return this.enrichLaundryOrdersParticipantMeta(data as LaundryOrder[]);
   }

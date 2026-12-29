@@ -50,6 +50,7 @@ import {
 
 const FOOD_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
 const LAUNDRY_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'orders', 'menu']);
+const merchantBizTypeCache = new Map<number, 'food' | 'laundry'>();
 
 export default function MerchantTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
@@ -59,7 +60,10 @@ export default function MerchantTabsLayout() {
   const insets = useSafeAreaInsets();
   const [activeOrderBadge, setActiveOrderBadge] = useState<number>(0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
-  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>(() => {
+    const mid = Number(profile?.id || 0);
+    return mid > 0 ? merchantBizTypeCache.get(mid) || 'food' : 'food';
+  });
   const [globalOrderBanner, setGlobalOrderBanner] = useState<{
     id: number;
     title: string;
@@ -151,8 +155,10 @@ export default function MerchantTabsLayout() {
 
     const currentMerchantId = profile.id;
     let active = true;
-    let currentBizType: 'food' | 'laundry' = 'food';
-    let currentShopName = 'ร้านค้า';
+    const cachedBizType = merchantBizTypeCache.get(currentMerchantId);
+    let currentBizType: 'food' | 'laundry' = cachedBizType || 'food';
+    let currentShopName = MerchantStaffService.getCachedShopNameSync(currentMerchantId) || 'ร้านค้า';
+    setBusinessType(currentBizType);
     let laundryChannel: ReturnType<typeof supabase.channel> | null = null;
     knownOrderIdsRef.current = new Set();
     initializedPollRef.current = false;
@@ -387,20 +393,21 @@ export default function MerchantTabsLayout() {
       } catch {}
     };
 
-    supabase
-      .from('merchant_profiles')
-      .select('business_type, is_open, shop_name')
-      .eq('user_id', currentMerchantId)
-      .maybeSingle()
-      .then(({ data: mp }) => {
+    const bootstrapProfileAndPoll = async () => {
+      try {
+        const { data: mp } = await supabase
+          .from('merchant_profiles')
+          .select('business_type, is_open, shop_name')
+          .eq('user_id', currentMerchantId)
+          .maybeSingle();
         if (!active) return;
         currentBizType = mp?.business_type === 'laundry' ? 'laundry' : 'food';
+        merchantBizTypeCache.set(currentMerchantId, currentBizType);
         if (mp?.shop_name) currentShopName = String(mp.shop_name);
         if (typeof mp?.is_open === 'boolean') {
           void OrderVoiceAlertService.setMerchantOpen(mp.is_open);
         }
         setBusinessType(currentBizType);
-        void refreshBadgeAndPoll(currentBizType, false);
         if (currentBizType === 'laundry' && !laundryChannel) {
           laundryChannel = supabase
             .channel(`merchant_global_laundry_rt_${currentMerchantId}_${Date.now()}`)
@@ -441,9 +448,12 @@ export default function MerchantTabsLayout() {
             )
             .subscribe();
         }
-      });
+      } catch {}
+      if (!active) return;
+      void refreshBadgeAndPoll(currentBizType, false);
+    };
 
-    void refreshBadgeAndPoll();
+    void bootstrapProfileAndPoll();
 
     // 1. Global Supabase Realtime channel (works on ALL tabs inside Merchant app)
     const rtChannel = supabase

@@ -49,6 +49,10 @@ export interface WithdrawalRequest {
 
 const STORAGE_KEY_WITHDRAWALS = 'dumri_withdrawal_requests_prod_v1';
 const STORAGE_KEY_MERCHANT_WALLET = 'dumri_merchant_wallet_prod_v1';
+const WITHDRAWALS_CACHE_TTL_MS = 10_000;
+const withdrawalsCache = new Map<string, { data: WithdrawalRequest[]; fetchedAt: number }>();
+const withdrawalsInFlight = new Map<string, Promise<WithdrawalRequest[]>>();
+let withdrawalsCacheGeneration = 0;
 
 // Initial realistic withdrawal requests
 export const INITIAL_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [];
@@ -137,7 +141,14 @@ export class WithdrawalService {
     };
   }
 
+  static clearMemoryCache(): void {
+    withdrawalsCacheGeneration += 1;
+    withdrawalsCache.clear();
+    withdrawalsInFlight.clear();
+  }
+
   static notifyChange(req: WithdrawalRequest, action: 'created' | 'approved' | 'rejected'): void {
+    this.clearMemoryCache();
     this.listeners.forEach((fn) => {
       try {
         fn(req, action);
@@ -160,73 +171,122 @@ export class WithdrawalService {
   }
 
   /**
+   * Lazily resolve a single withdrawal transfer slip URL for on-tap preview.
+   */
+  static async resolveTransferSlipUrl(rawUrlOrPath?: string | null): Promise<string> {
+    return StorageUploadService.resolvePrivateSlipUrl(String(rawUrlOrPath || ''), 3600);
+  }
+
+  /**
    * Get all withdrawal requests with optional filters
    */
-  static async getAllRequests(filter?: {
-    status?: WithdrawalStatus;
-    requester_type?: WithdrawalRequesterType;
-    requester_id?: number;
-  }): Promise<WithdrawalRequest[]> {
-    try {
-      let query = supabase
-        .from('withdrawal_requests')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(200);
-
-      if (filter?.status) query = query.eq('status', filter.status);
-      if (filter?.requester_type) query = query.eq('requester_type', filter.requester_type);
-      if (filter?.requester_id !== undefined) query = query.eq('requester_id', filter.requester_id);
-
-      const { data, error } = await query;
-      if (!error && Array.isArray(data)) {
-        const mapped = data.map(mapWithdrawalDbRow);
-        // Sign private payment-slips paths (e.g. admin-payouts/<id>/payout.jpg) so Admin/Merchant/Rider can view slips
-        const signed = await Promise.all(
-          mapped.map(async (item) => {
-            if (item.transfer_slip_url && !/^https?:\/\//i.test(item.transfer_slip_url)) {
-              try {
-                const resolved = await StorageUploadService.resolvePrivateSlipUrl(
-                  item.transfer_slip_url,
-                  3600
-                );
-                if (resolved) {
-                  return { ...item, transfer_slip_url: resolved };
-                }
-              } catch {}
-            }
-            return item;
-          })
-        );
-        if (!filter?.status && !filter?.requester_type && filter?.requester_id === undefined) {
-          await AsyncStorage.setItem(
-            STORAGE_KEY_WITHDRAWALS,
-            JSON.stringify(sanitizeWithdrawalsForLocalCache(signed))
-          ).catch(() => {});
-        }
-        return signed;
-      }
-      if (error && !isNetworkFailureMessage(error.message)) {
-        return [];
-      }
-    } catch {}
-
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_WITHDRAWALS);
-      let list: WithdrawalRequest[] = raw ? JSON.parse(raw) : INITIAL_WITHDRAWAL_REQUESTS;
-      if (filter?.status) {
-        list = list.filter((r) => r.status === filter.status);
-      }
-      if (filter?.requester_type) {
-        list = list.filter((r) => r.requester_type === filter.requester_type);
-      }
-      if (filter?.requester_id !== undefined) {
-        list = list.filter((r) => r.requester_id === filter.requester_id);
-      }
-      return list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    } catch {
-      return INITIAL_WITHDRAWAL_REQUESTS;
+  static async getAllRequests(
+    filter?: {
+      status?: WithdrawalStatus;
+      requester_type?: WithdrawalRequesterType;
+      requester_id?: number;
+    },
+    options?: {
+      signSlips?: boolean;
+      forceRefresh?: boolean;
     }
+  ): Promise<WithdrawalRequest[]> {
+    const signSlips = options?.signSlips === true;
+    const forceRefresh = options?.forceRefresh === true;
+    const cacheKey = `${filter?.status || ''}|${filter?.requester_type || ''}|${filter?.requester_id ?? ''}|${signSlips ? 1 : 0}`;
+
+    if (!forceRefresh) {
+      const cached = withdrawalsCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < WITHDRAWALS_CACHE_TTL_MS) {
+        return cached.data;
+      }
+      const inFlight = withdrawalsInFlight.get(cacheKey);
+      if (inFlight) {
+        return inFlight;
+      }
+    }
+
+    const gen = withdrawalsCacheGeneration;
+    const flight = (async (): Promise<WithdrawalRequest[]> => {
+      try {
+        let query = supabase
+          .from('withdrawal_requests')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        if (filter?.status) query = query.eq('status', filter.status);
+        if (filter?.requester_type) query = query.eq('requester_type', filter.requester_type);
+        if (filter?.requester_id !== undefined) query = query.eq('requester_id', filter.requester_id);
+
+        const { data, error } = await query;
+        if (!error && Array.isArray(data)) {
+          const mapped = data.map(mapWithdrawalDbRow);
+          let result = mapped;
+          if (signSlips) {
+            // Batch-sign private payment-slips paths (e.g. admin-payouts/<id>/payout.jpg) once, then resolve from cache
+            await StorageUploadService.primeBatchSignedUrls(
+              'payment-slips',
+              mapped.map((i) => i.transfer_slip_url),
+              3600
+            );
+            result = await Promise.all(
+              mapped.map(async (item) => {
+                if (item.transfer_slip_url) {
+                  try {
+                    const resolved = await StorageUploadService.resolvePrivateSlipUrl(
+                      item.transfer_slip_url,
+                      3600
+                    );
+                    if (resolved) {
+                      return { ...item, transfer_slip_url: resolved };
+                    }
+                  } catch {}
+                }
+                return item;
+              })
+            );
+          }
+          if (!filter?.status && !filter?.requester_type && filter?.requester_id === undefined) {
+            await AsyncStorage.setItem(
+              STORAGE_KEY_WITHDRAWALS,
+              JSON.stringify(sanitizeWithdrawalsForLocalCache(result))
+            ).catch(() => {});
+          }
+          if (gen === withdrawalsCacheGeneration) {
+            withdrawalsCache.set(cacheKey, { data: result, fetchedAt: Date.now() });
+          }
+          return result;
+        }
+        if (error && !isNetworkFailureMessage(error.message)) {
+          return [];
+        }
+      } catch {}
+
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY_WITHDRAWALS);
+        let list: WithdrawalRequest[] = raw ? JSON.parse(raw) : INITIAL_WITHDRAWAL_REQUESTS;
+        if (filter?.status) {
+          list = list.filter((r) => r.status === filter.status);
+        }
+        if (filter?.requester_type) {
+          list = list.filter((r) => r.requester_type === filter.requester_type);
+        }
+        if (filter?.requester_id !== undefined) {
+          list = list.filter((r) => r.requester_id === filter.requester_id);
+        }
+        return list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      } catch {
+        return INITIAL_WITHDRAWAL_REQUESTS;
+      }
+    })().finally(() => {
+      if (withdrawalsInFlight.get(cacheKey) === flight) {
+        withdrawalsInFlight.delete(cacheKey);
+      }
+    });
+
+    withdrawalsInFlight.set(cacheKey, flight);
+    return flight;
   }
 
   /**
@@ -238,7 +298,7 @@ export class WithdrawalService {
     riderCount: number;
     merchantCount: number;
   }> {
-    const all = await this.getAllRequests();
+    const all = await this.getAllRequests(undefined, { signSlips: false });
     const pending = all.filter((r) => r.status === 'pending');
     const totalAmount = pending.reduce((sum, r) => sum + r.amount, 0);
     const riderCount = pending.filter((r) => r.requester_type === 'rider').length;
@@ -330,7 +390,7 @@ export class WithdrawalService {
     this.pendingLocks.add(lockKey);
 
     try {
-      const list = await this.getAllRequests();
+      const list = await this.getAllRequests(undefined, { signSlips: false, forceRefresh: true });
 
       // Security Check #3 (Founder Rule #24 — T+1 Daily Settlement):
       // Only balance earned BEFORE today's daily cutoff is withdrawable; today's earnings unlock tomorrow.
@@ -405,6 +465,7 @@ export class WithdrawalService {
         STORAGE_KEY_WITHDRAWALS,
         JSON.stringify(sanitizeWithdrawalsForLocalCache(updated))
       );
+      this.clearMemoryCache();
       this.notifyChange(newRequest, 'created');
 
       // Notify Admin center
@@ -462,7 +523,7 @@ export class WithdrawalService {
     this.pendingLocks.add(lockKey);
 
     try {
-      const list = await this.getAllRequests();
+      const list = await this.getAllRequests(undefined, { signSlips: false, forceRefresh: true });
       const idx = list.findIndex((r) => r.id === id);
       if (idx === -1) {
         throw new Error('ไม่พบรายการคำขอถอนเงินนี้');
@@ -527,6 +588,7 @@ export class WithdrawalService {
         STORAGE_KEY_WITHDRAWALS,
         JSON.stringify(sanitizeWithdrawalsForLocalCache(list))
       );
+      this.clearMemoryCache();
 
       // Notify requester via shared notification service
       try {
@@ -569,7 +631,7 @@ export class WithdrawalService {
     this.pendingLocks.add(lockKey);
 
     try {
-      const list = await this.getAllRequests();
+      const list = await this.getAllRequests(undefined, { signSlips: false, forceRefresh: true });
       const idx = list.findIndex((r) => r.id === id);
       if (idx === -1) {
         throw new Error('ไม่พบรายการคำขอถอนเงินนี้');
@@ -621,6 +683,7 @@ export class WithdrawalService {
         STORAGE_KEY_WITHDRAWALS,
         JSON.stringify(sanitizeWithdrawalsForLocalCache(list))
       );
+      this.clearMemoryCache();
 
       try {
         await sendUserNotification(req.requester_id, {

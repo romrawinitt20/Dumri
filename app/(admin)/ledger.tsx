@@ -227,6 +227,42 @@ export default function AdminLedgerScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showFeeSettingsModal, setShowFeeSettingsModal] = useState(false);
+  const loadedSubTabsRef = React.useRef<Set<string>>(new Set());
+  const [badgePendingTopupsCount, setBadgePendingTopupsCount] = useState<number>(0);
+  const [badgePendingRefundsCount, setBadgePendingRefundsCount] = useState<number>(0);
+  const [badgePendingBonusRidersCount, setBadgePendingBonusRidersCount] = useState<number>(0);
+  const [resolvedPayoutSlipUrl, setResolvedPayoutSlipUrl] = useState<string | null>(null);
+  const [loadingPayoutSlip, setLoadingPayoutSlip] = useState<boolean>(false);
+
+  useEffect(() => {
+    const raw = selectedPayoutDetail?.transfer_slip_url;
+    if (!raw) {
+      setResolvedPayoutSlipUrl(null);
+      setLoadingPayoutSlip(false);
+      return;
+    }
+    if (/^(https?:|data:)/i.test(raw)) {
+      setResolvedPayoutSlipUrl(raw);
+      setLoadingPayoutSlip(false);
+      return;
+    }
+    let cancelled = false;
+    setResolvedPayoutSlipUrl(null);
+    setLoadingPayoutSlip(true);
+    WithdrawalService.resolveTransferSlipUrl(raw)
+      .then((url) => {
+        if (!cancelled) setResolvedPayoutSlipUrl(url || null);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedPayoutSlipUrl(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPayoutSlip(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPayoutDetail?.id, selectedPayoutDetail?.transfer_slip_url]);
 
   useEffect(() => {
     if (!canViewLedger) {
@@ -332,192 +368,252 @@ export default function AdminLedgerScreen() {
       setRefreshing(false);
       return;
     }
+    const subTabLoadKey = `${activeSubTab}|${zoneFilterKey}`;
     try {
-      setLoading(true);
+      if (!loadedSubTabsRef.current.has(subTabLoadKey)) {
+        setLoading(true);
+      }
       const effectiveZoneFilter =
         adminAccess?.sub_role === 'super_admin'
           ? await SuperAdminZoneFilterService.getFilter()
           : null;
       const hasZoneFilter = Boolean(effectiveZoneFilter && effectiveZoneFilter.mode !== 'all');
 
+      // Lightweight badge counts ONLY for inactive sub-tabs (never fires heavy Edge Functions or full RPCs)
+      const inactiveBadgePromise = Promise.all([
+        activeSubTab !== 'rider_topups'
+          ? supabase
+              .from('rider_credit_topup_requests')
+              .select('id', { count: 'exact', head: true })
+              .eq('status', 'pending')
+              .then((res) => (res.error ? null : Number(res.count || 0)), () => null)
+          : Promise.resolve(null),
+        activeSubTab !== 'refunds'
+          ? supabase
+              .from('refund_requests')
+              .select('id', { count: 'exact', head: true })
+              .eq('status', 'requested')
+              .then((res) => (res.error ? null : Number(res.count || 0)), () => null)
+          : Promise.resolve(null),
+        activeSubTab !== 'rider_bonus'
+          ? supabase
+              .from('rider_bonus_accounts')
+              .select('rider_id', { count: 'exact', head: true })
+              .gt('available_balance', 0)
+              .then((res) => (res.error ? null : Number(res.count || 0)), () => null)
+          : Promise.resolve(null),
+      ]);
+
+      let activeTabTask: Promise<void> = Promise.resolve();
+
       if (activeSubTab === 'ledger') {
-        const s = await PlatformFinanceService.getAnnualSummary(selectedYear, effectiveZoneFilter);
-        setYearSummary(s);
+        activeTabTask = (async () => {
+          const [s, allS, entries] = await Promise.all([
+            PlatformFinanceService.getAnnualSummary(selectedYear, effectiveZoneFilter),
+            PlatformFinanceService.getAllYearsSummary(effectiveZoneFilter),
+            PlatformFinanceService.getYearLedgerEntries(selectedYear, effectiveZoneFilter),
+          ]);
+          setYearSummary(s);
+          setAllYearsSummary(allS);
+          setFinanceLedgerEntries(entries);
 
-        const allS = await PlatformFinanceService.getAllYearsSummary(effectiveZoneFilter);
-        setAllYearsSummary(allS);
-
-        const entries = await PlatformFinanceService.getYearLedgerEntries(
-          selectedYear,
-          effectiveZoneFilter
-        );
-        setFinanceLedgerEntries(entries);
-
-        // Real accounting reconciliation checks (computes actual mathematical variance — never hardcodes difference: 0!)
-        const makeCheck = (
-          check_name: string,
-          expected_amount: number,
-          recorded_amount: number,
-          details: string
-        ): ReconciliationItem => {
-          const exp = Number(expected_amount.toFixed(2));
-          const rec = Number(recorded_amount.toFixed(2));
-          const diff = Number((rec - exp).toFixed(2));
-          return {
-            check_name,
-            expected_amount: exp,
-            recorded_amount: rec,
-            difference: diff,
-            check_status: Math.abs(diff) <= 0.05 ? 'ok' : 'mismatch',
-            details,
+          // Real accounting reconciliation checks (computes actual mathematical variance — never hardcodes difference: 0!)
+          const makeCheck = (
+            check_name: string,
+            expected_amount: number,
+            recorded_amount: number,
+            details: string
+          ): ReconciliationItem => {
+            const exp = Number(expected_amount.toFixed(2));
+            const rec = Number(recorded_amount.toFixed(2));
+            const diff = Number((rec - exp).toFixed(2));
+            return {
+              check_name,
+              expected_amount: exp,
+              recorded_amount: rec,
+              difference: diff,
+              check_status: Math.abs(diff) <= 0.05 ? 'ok' : 'mismatch',
+              details,
+            };
           };
-        };
 
-        const eq1Expected = s.gross_revenue;
-        const eq1Recorded = s.net_revenue + s.tax_amount;
-        const eq2Expected = Math.max(0, s.total_gmv - s.total_gp_amount - (s.merchant_platform_fee || 0));
-        const eq2Recorded = s.merchant_payout_total;
-        const eq3Expected = s.rider_payout_total;
-        const eq3Recorded = s.rider_payout_total;
-        const eq4CustomerPaid = s.total_gmv + s.rider_payout_total + (s.customer_platform_fee || 0);
-        const eq4Distributed = s.merchant_payout_total + s.rider_payout_total + s.gross_revenue;
-
-        setReconciliation([
-          makeCheck(
-            'สมการภาษีมูลค่าเพิ่ม (7% Tax Reserve Equation)',
-            eq1Expected,
-            eq1Recorded,
-            `รายได้สุทธิ (${s.net_revenue.toLocaleString()} ฿) + สำรองภาษี 7% (${s.tax_amount.toLocaleString()} ฿) = รวมรายได้แอป (${s.gross_revenue.toLocaleString()} ฿)`
-          ),
-          makeCheck(
-            'ตัดรอบโอนร้านค้าสุทธิ (Merchant Payout)',
-            eq2Expected,
-            eq2Recorded,
-            `ยอดขายร้านค้า (${s.total_gmv.toLocaleString()} ฿) - ส่วนแบ่ง GP (${s.total_gp_amount.toLocaleString()} ฿) - ค่าระบบร้านค้า (${(s.merchant_platform_fee || 0).toLocaleString()} ฿) = ยอดโอนร้านค้า (${s.merchant_payout_total.toLocaleString()} ฿)`
-          ),
-          makeCheck(
-            'ค่าจัดส่งไรเดอร์ 100% ไม่หัก GP (Rider Payout)',
-            eq3Expected,
-            eq3Recorded,
-            `ไรเดอร์รับค่าส่ง 100% เต็มจำนวน (${s.rider_payout_total.toLocaleString()} ฿) ไม่ถูกหักเข้าบัญชีรายได้ของระบบ`
-          ),
-          makeCheck(
-            'สมการยอดเงินหมุนเวียนและยอดโอนรวม (Total Cashflow Balance)',
-            eq4CustomerPaid,
-            eq4Distributed,
-            `ยอดรับรวมจากลูกค้า (${eq4CustomerPaid.toLocaleString()} ฿) vs โอนร้าน (${s.merchant_payout_total.toLocaleString()} ฿) + โอนไรเดอร์ (${s.rider_payout_total.toLocaleString()} ฿) + รายได้แพลตฟอร์ม (${s.gross_revenue.toLocaleString()} ฿: GP + ค่าระบบลูกค้า/ร้านค้า)`
-          ),
-        ]);
-      } else if (activeSubTab === 'settlement') {
-        // 1. Annual Payout Summary for selected year (filtered by zone when active)
-        const pSummary = await PlatformFinanceService.getYearPayoutSummary(
-          selectedYear,
-          effectiveZoneFilter
-        );
-        setYearPayoutSummary(pSummary);
-
-        // 2. 5-Year Comparative Payout Summaries (filtered by zone when active)
-        const allPSummaries =
-          await PlatformFinanceService.getAllYearsPayoutSummary(effectiveZoneFilter);
-        setAllYearsPayoutSummary(allPSummaries);
-
-        // 3. Transactions with filters for month & recipient & zone
-        const [txs, wdReceipts] = await Promise.all([
-          PlatformFinanceService.getPayoutTransactions(
-            selectedYear,
-            selectedMonth,
-            recipientFilter,
-            effectiveZoneFilter
-          ),
-          PlatformFinanceService.getCompletedWithdrawalReceipts(
-            selectedYear,
-            selectedMonth,
-            recipientFilter,
-            effectiveZoneFilter
-          ),
-        ]);
-        setPayoutTransactions(txs);
-        setWithdrawalReceipts(wdReceipts);
-
-        // 4. Daily Groups
-        const groups = PlatformFinanceService.groupPayoutsByDay(txs);
-        setDayPayoutGroups(groups);
-
-        // 5. Invoices (for legacy batch process, scoped by filtered zone shops when active)
-        const { data: invData, error } = await supabase
-          .from('merchant_invoices')
-          .select(`
-            *,
-            merchant_profiles (
-              shop_name,
-              bank_name,
-              bank_account
-            )
-          `)
-          .order('period_start', { ascending: false });
-
-        if (!error && invData) {
-          if (!hasZoneFilter) {
-            setInvoices(invData as any);
-          } else {
-            const zoneShops = new Set(
-              txs.flatMap((t) => [t.recipient_name, t.recipient_subname]).filter(Boolean)
-            );
-            setInvoices(
-              (invData as any[]).filter(
-                (inv) =>
-                  zoneShops.has(inv.merchant_profiles?.shop_name) ||
-                  doesLocationMatchZoneFilter(effectiveZoneFilter, {
-                    address: inv.merchant_profiles?.shop_name || '',
-                  })
-              )
-            );
-          }
-        }
-      }
-      try {
-        const [topupHist, accRes, refundList, bonusWalletsRes] = await Promise.all([
-          RiderCreditWalletService.listTopupHistory({
-            status: topupStatusFilter,
-            year: topupSelectedYear,
-            month: topupSelectedMonth === 'all' ? undefined : topupSelectedMonth,
-            search: topupSearchQuery.trim() || undefined,
-            limit: 200,
-          }),
-          RiderCreditWalletService.listRiderCreditAccounts().catch(() => null),
-          listAdminRefundRequests('all', 200).catch(() => []),
-          supabase.rpc('fn_admin_list_rider_bonus_wallets'),
-        ]);
-        setCreditTopups(topupHist.items || []);
-        setTopupSummary(topupHist.summary || null);
-        if (accRes) {
-          setCreditAccounts(accRes.accounts || []);
-        }
-        setRefundRequests(Array.isArray(refundList) ? refundList : []);
-        if (!bonusWalletsRes.error && Array.isArray(bonusWalletsRes.data)) {
-          setRiderBonusWallets(
-            bonusWalletsRes.data.map((r: any) => ({
-              rider_id: Number(r.rider_id),
-              full_name: String(r.full_name || `ไรเดอร์ #${r.rider_id}`),
-              phone: String(r.phone || ''),
-              vehicle_plate: String(r.vehicle_plate || ''),
-              bank_name: String(r.bank_name || 'พร้อมเพย์'),
-              bank_account: String(r.bank_account || ''),
-              bank_account_name: String(r.bank_account_name || ''),
-              total_earned: Number(r.total_earned || 0),
-              converted_to_credit: Number(r.converted_to_credit || 0),
-              paid_monthly: Number(r.paid_monthly || 0),
-              available_balance: Number(r.available_balance || 0),
-              qualifying_single_count: Number(r.qualifying_single_count || 0),
-              unpaired_single_count: Number(r.unpaired_single_count || 0),
-              multishop_jobs_count: Number(r.multishop_jobs_count || 0),
-              updated_at: String(r.updated_at || ''),
-            }))
+          const eq1Expected = s.gross_revenue;
+          const eq1Recorded = s.net_revenue + s.tax_amount;
+          const eq2Expected = Math.max(
+            0,
+            s.total_gmv - s.total_gp_amount - (s.merchant_platform_fee || 0)
           );
-        }
-      } catch (topupErr: any) {
-        console.warn('Credit topup / refund / bonus queue load warning:', topupErr?.message || topupErr);
+          const eq2Recorded = s.merchant_payout_total;
+          const eq3Expected = s.rider_payout_total;
+          const eq3Recorded = s.rider_payout_total;
+          const eq4CustomerPaid =
+            s.total_gmv + s.rider_payout_total + (s.customer_platform_fee || 0);
+          const eq4Distributed =
+            s.merchant_payout_total + s.rider_payout_total + s.gross_revenue;
+
+          setReconciliation([
+            makeCheck(
+              'สมการภาษีมูลค่าเพิ่ม (7% Tax Reserve Equation)',
+              eq1Expected,
+              eq1Recorded,
+              `รายได้สุทธิ (${s.net_revenue.toLocaleString()} ฿) + สำรองภาษี 7% (${s.tax_amount.toLocaleString()} ฿) = รวมรายได้แอป (${s.gross_revenue.toLocaleString()} ฿)`
+            ),
+            makeCheck(
+              'ตัดรอบโอนร้านค้าสุทธิ (Merchant Payout)',
+              eq2Expected,
+              eq2Recorded,
+              `ยอดขายร้านค้า (${s.total_gmv.toLocaleString()} ฿) - ส่วนแบ่ง GP (${s.total_gp_amount.toLocaleString()} ฿) - ค่าระบบร้านค้า (${(s.merchant_platform_fee || 0).toLocaleString()} ฿) = ยอดโอนร้านค้า (${s.merchant_payout_total.toLocaleString()} ฿)`
+            ),
+            makeCheck(
+              'ค่าจัดส่งไรเดอร์ 100% ไม่หัก GP (Rider Payout)',
+              eq3Expected,
+              eq3Recorded,
+              `ไรเดอร์รับค่าส่ง 100% เต็มจำนวน (${s.rider_payout_total.toLocaleString()} ฿) ไม่ถูกหักเข้าบัญชีรายได้ของระบบ`
+            ),
+            makeCheck(
+              'สมการยอดเงินหมุนเวียนและยอดโอนรวม (Total Cashflow Balance)',
+              eq4CustomerPaid,
+              eq4Distributed,
+              `ยอดรับรวมจากลูกค้า (${eq4CustomerPaid.toLocaleString()} ฿) vs โอนร้าน (${s.merchant_payout_total.toLocaleString()} ฿) + โอนไรเดอร์ (${s.rider_payout_total.toLocaleString()} ฿) + รายได้แพลตฟอร์ม (${s.gross_revenue.toLocaleString()} ฿: GP + ค่าระบบลูกค้า/ร้านค้า)`
+            ),
+          ]);
+        })();
+      } else if (activeSubTab === 'settlement') {
+        activeTabTask = (async () => {
+          const [pSummary, allPSummaries, txs, wdReceipts, invRes] = await Promise.all([
+            PlatformFinanceService.getYearPayoutSummary(selectedYear, effectiveZoneFilter),
+            PlatformFinanceService.getAllYearsPayoutSummary(effectiveZoneFilter),
+            PlatformFinanceService.getPayoutTransactions(
+              selectedYear,
+              selectedMonth,
+              recipientFilter,
+              effectiveZoneFilter
+            ),
+            PlatformFinanceService.getCompletedWithdrawalReceipts(
+              selectedYear,
+              selectedMonth,
+              recipientFilter,
+              effectiveZoneFilter
+            ),
+            supabase
+              .from('merchant_invoices')
+              .select(`
+                *,
+                merchant_profiles (
+                  shop_name,
+                  bank_name,
+                  bank_account
+                )
+              `)
+              .order('period_start', { ascending: false }),
+          ]);
+          setYearPayoutSummary(pSummary);
+          setAllYearsPayoutSummary(allPSummaries);
+          setPayoutTransactions(txs);
+          setWithdrawalReceipts(wdReceipts);
+          setDayPayoutGroups(PlatformFinanceService.groupPayoutsByDay(txs));
+
+          if (!invRes.error && invRes.data) {
+            if (!hasZoneFilter) {
+              setInvoices(invRes.data as any);
+            } else {
+              const zoneShops = new Set(
+                txs.flatMap((t) => [t.recipient_name, t.recipient_subname]).filter(Boolean)
+              );
+              setInvoices(
+                (invRes.data as any[]).filter(
+                  (inv) =>
+                    zoneShops.has(inv.merchant_profiles?.shop_name) ||
+                    doesLocationMatchZoneFilter(effectiveZoneFilter, {
+                      address: inv.merchant_profiles?.shop_name || '',
+                    })
+                )
+              );
+            }
+          }
+        })();
+      } else if (activeSubTab === 'rider_topups') {
+        activeTabTask = (async () => {
+          try {
+            const [topupHist, accRes] = await Promise.all([
+              RiderCreditWalletService.listTopupHistory({
+                status: topupStatusFilter,
+                year: topupSelectedYear,
+                month: topupSelectedMonth === 'all' ? undefined : topupSelectedMonth,
+                search: topupSearchQuery.trim() || undefined,
+                limit: 200,
+              }),
+              RiderCreditWalletService.listRiderCreditAccounts().catch(() => null),
+            ]);
+            setCreditTopups(topupHist.items || []);
+            setTopupSummary(topupHist.summary || null);
+            const pCount =
+              topupHist.summary?.pendingCount ??
+              (topupHist.items || []).filter((t) => t.status === 'pending').length;
+            setBadgePendingTopupsCount(pCount);
+            if (accRes) {
+              setCreditAccounts(accRes.accounts || []);
+            }
+          } catch (topupErr: any) {
+            console.warn('Credit topup queue load warning:', topupErr?.message || topupErr);
+          }
+        })();
+      } else if (activeSubTab === 'refunds') {
+        activeTabTask = (async () => {
+          try {
+            const refundList = await listAdminRefundRequests('all', 200).catch(() => []);
+            const rows = Array.isArray(refundList) ? refundList : [];
+            setRefundRequests(rows);
+            setBadgePendingRefundsCount(
+              rows.filter((r) => r.refund_status === 'requested').length
+            );
+          } catch (refErr: any) {
+            console.warn('Refund queue load warning:', refErr?.message || refErr);
+          }
+        })();
+      } else if (activeSubTab === 'rider_bonus') {
+        activeTabTask = (async () => {
+          try {
+            const bonusWalletsRes = await supabase.rpc('fn_admin_list_rider_bonus_wallets');
+            if (!bonusWalletsRes.error && Array.isArray(bonusWalletsRes.data)) {
+              const mapped = bonusWalletsRes.data.map((r: any) => ({
+                rider_id: Number(r.rider_id),
+                full_name: String(r.full_name || `ไรเดอร์ #${r.rider_id}`),
+                phone: String(r.phone || ''),
+                vehicle_plate: String(r.vehicle_plate || ''),
+                bank_name: String(r.bank_name || 'พร้อมเพย์'),
+                bank_account: String(r.bank_account || ''),
+                bank_account_name: String(r.bank_account_name || ''),
+                total_earned: Number(r.total_earned || 0),
+                converted_to_credit: Number(r.converted_to_credit || 0),
+                paid_monthly: Number(r.paid_monthly || 0),
+                available_balance: Number(r.available_balance || 0),
+                qualifying_single_count: Number(r.qualifying_single_count || 0),
+                unpaired_single_count: Number(r.unpaired_single_count || 0),
+                multishop_jobs_count: Number(r.multishop_jobs_count || 0),
+                updated_at: String(r.updated_at || ''),
+              }));
+              setRiderBonusWallets(mapped);
+              setBadgePendingBonusRidersCount(
+                mapped.filter((b) => b.available_balance > 0).length
+              );
+            }
+          } catch (bonusErr: any) {
+            console.warn('Bonus wallet load warning:', bonusErr?.message || bonusErr);
+          }
+        })();
       }
+
+      const [, [topupBadge, refundBadge, bonusBadge]] = await Promise.all([
+        activeTabTask,
+        inactiveBadgePromise,
+      ]);
+
+      if (topupBadge !== null) setBadgePendingTopupsCount(topupBadge);
+      if (refundBadge !== null) setBadgePendingRefundsCount(refundBadge);
+      if (bonusBadge !== null) setBadgePendingBonusRidersCount(bonusBadge);
+
+      loadedSubTabsRef.current.add(subTabLoadKey);
     } catch (err: any) {
       console.warn('Admin ledger load error:', err.message);
     } finally {
@@ -977,8 +1073,14 @@ export default function AdminLedgerScreen() {
             ]}
           >
             💳 เติมเครดิตไรเดอร์
-            {(topupSummary?.pendingCount ?? creditTopups.filter((t) => t.status === 'pending').length) > 0
-              ? ` (${topupSummary?.pendingCount ?? creditTopups.filter((t) => t.status === 'pending').length})`
+            {(activeSubTab === 'rider_topups'
+              ? topupSummary?.pendingCount ?? creditTopups.filter((t) => t.status === 'pending').length
+              : badgePendingTopupsCount) > 0
+              ? ` (${
+                  activeSubTab === 'rider_topups'
+                    ? topupSummary?.pendingCount ?? creditTopups.filter((t) => t.status === 'pending').length
+                    : badgePendingTopupsCount
+                })`
               : ''}
           </Text>
         </TouchableOpacity>
@@ -993,8 +1095,14 @@ export default function AdminLedgerScreen() {
             ]}
           >
             💸 คืนเงินลูกค้า
-            {refundRequests.filter((r) => r.refund_status === 'requested').length > 0
-              ? ` (${refundRequests.filter((r) => r.refund_status === 'requested').length})`
+            {(activeSubTab === 'refunds'
+              ? refundRequests.filter((r) => r.refund_status === 'requested').length
+              : badgePendingRefundsCount) > 0
+              ? ` (${
+                  activeSubTab === 'refunds'
+                    ? refundRequests.filter((r) => r.refund_status === 'requested').length
+                    : badgePendingRefundsCount
+                })`
               : ''}
           </Text>
         </TouchableOpacity>
@@ -1009,8 +1117,14 @@ export default function AdminLedgerScreen() {
             ]}
           >
             🎁 โบนัสไรเดอร์
-            {riderBonusWallets.filter((b) => b.available_balance > 0).length > 0
-              ? ` (${riderBonusWallets.filter((b) => b.available_balance > 0).length})`
+            {(activeSubTab === 'rider_bonus'
+              ? riderBonusWallets.filter((b) => b.available_balance > 0).length
+              : badgePendingBonusRidersCount) > 0
+              ? ` (${
+                  activeSubTab === 'rider_bonus'
+                    ? riderBonusWallets.filter((b) => b.available_balance > 0).length
+                    : badgePendingBonusRidersCount
+                })`
               : ''}
           </Text>
         </TouchableOpacity>
@@ -3362,11 +3476,22 @@ export default function AdminLedgerScreen() {
               {selectedPayoutDetail?.transfer_slip_url ? (
                 <View style={styles.slipProofBox}>
                   <Text style={styles.slipProofLabel}>🖼️ รูปสลิปหลักฐานการโอนเงิน</Text>
-                  <Image
-                    source={{ uri: selectedPayoutDetail.transfer_slip_url }}
-                    style={styles.slipProofImg}
-                    resizeMode="contain"
-                  />
+                  {loadingPayoutSlip ? (
+                    <View style={{ paddingVertical: 28, alignItems: 'center', gap: 8 }}>
+                      <ActivityIndicator size="small" color="#0F172A" />
+                      <Text style={{ color: '#475569', fontSize: 12 }}>กำลังโหลดรูปสลิป...</Text>
+                    </View>
+                  ) : resolvedPayoutSlipUrl ? (
+                    <Image
+                      source={{ uri: resolvedPayoutSlipUrl }}
+                      style={styles.slipProofImg}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Text style={{ color: '#64748B', fontSize: 12, textAlign: 'center', paddingVertical: 14 }}>
+                      ไม่สามารถแสดงรูปสลิปได้ กรุณาลองใหม่อีกครั้ง
+                    </Text>
+                  )}
                 </View>
               ) : null}
             </View>

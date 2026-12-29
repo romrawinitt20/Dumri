@@ -69,6 +69,7 @@ export default function RiderTabsLayout() {
   const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const [showReadinessGate, setShowReadinessGate] = useState(false);
   const dismissedStartupGateRef = useRef(false);
+  const audioSetupDoneRef = useRef(false);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -118,7 +119,10 @@ export default function RiderTabsLayout() {
     if (loading || !sessionUserId || !profile || profile.role !== 'rider' || profile.status !== 'active') return;
 
     // Configure background audio, MAX channel, POST_NOTIFICATIONS, and FCM token
-    setupBackgroundAudioAndChannel();
+    if (!audioSetupDoneRef.current) {
+      audioSetupDoneRef.current = true;
+      setupBackgroundAudioAndChannel();
+    }
     void registerDevicePushToken(profile.id, 'rider');
     void OrderVoiceAlertService.syncRiderOnlineFromDb(profile.id);
 
@@ -181,7 +185,12 @@ export default function RiderTabsLayout() {
         const isOnline = await OrderVoiceAlertService.isRiderOnline();
         if (!isOnline) return;
 
-        const [{ count: activeCount }, { count: leg1Count }, { count: leg2Count }] = await Promise.all([
+        const [
+          { count: activeCount },
+          { count: leg1Count },
+          { count: leg2Count },
+          jobsRes,
+        ] = await Promise.all([
           supabase
             .from('orders')
             .select('id', { count: 'exact', head: true })
@@ -198,10 +207,15 @@ export default function RiderTabsLayout() {
             .select('id', { count: 'exact', head: true })
             .eq('leg2_rider_id', riderId)
             .in('leg2_status', ['assigned', 'picked_up']),
+          (async () => {
+            const v2 = await supabase.rpc('fn_rider_available_jobs_v2');
+            if (!v2.error) return v2;
+            return supabase.rpc('fn_rider_available_jobs');
+          })(),
         ]);
         if ((activeCount || 0) + (leg1Count || 0) + (leg2Count || 0) >= 3) return;
 
-        const { data: jobs, error } = await supabase.rpc('fn_rider_available_jobs');
+        const { data: jobs, error } = jobsRes;
         if (error || !Array.isArray(jobs)) return;
 
         for (const job of jobs) {

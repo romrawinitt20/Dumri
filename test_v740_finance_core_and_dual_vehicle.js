@@ -189,8 +189,10 @@ console.log('PASS [7/8]: Dual-Vehicle selector preserves dual status, Rider Prof
 // 8. Merchant Reviews/Badge & Rule #53 CompactSelectDropdown Enforcement
 const merchIdx = read('app/(merchant)/index.tsx');
 assert.ok(
-  merchIdx.includes('fn_get_merchant_reviews_v2'),
-  'app/(merchant)/index.tsx must load real reviews from fn_get_merchant_reviews_v2 instead of local DemoStore'
+  !merchIdx.includes('DemoStore.getReviews') &&
+    (merchIdx.includes('fn_get_merchant_reviews_v2') ||
+      (merchIdx.includes('rating_avg') && merchIdx.includes('rating_count'))),
+  'app/(merchant)/index.tsx must load real ratings from Supabase (fn_get_merchant_reviews_v2 or merchant_profiles rating_avg/rating_count), never local DemoStore'
 );
 
 const printerModal = read('src/components/MerchantPrinterPosModal.tsx');

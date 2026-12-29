@@ -57,12 +57,84 @@ export interface SensitiveProfileUpdateInput {
   storefrontPhotoUri?: string | null;
 }
 
+type MerchantProfileResult = {
+  profile: MerchantProfile;
+  ownerName: string;
+  phone: string;
+  email: string;
+  avatarUrl: string | null;
+};
+
 export class MerchantProfileService {
+  private static readonly MERCHANT_PROFILE_CACHE_TTL_MS = 25_000;
   private static coordsCache = new Map<number, { lat: number; lng: number; fetchedAt: number }>();
   private static publicMerchantCache = new Map<number, { row: any; fetchedAt: number }>();
   private static inFlightPublicMerchant = new Map<number, Promise<any | null>>();
-  private static myChangeRequestsCache = new Map<number, { items: MerchantProfileChangeRequest[]; fetchedAt: number }>();
-  private static inFlightMyChangeRequests = new Map<number, Promise<MerchantProfileChangeRequest[]>>();
+  private static merchantProfileCache = new Map<
+    number,
+    { data: MerchantProfileResult; fetchedAt: number }
+  >();
+  private static inFlightMerchantProfile = new Map<number, Promise<MerchantProfileResult>>();
+  private static merchantProfileEpoch = new Map<number, number>();
+  private static myChangeRequestsCache = new Map<
+    string,
+    { items: MerchantProfileChangeRequest[]; fetchedAt: number }
+  >();
+  private static inFlightMyChangeRequests = new Map<
+    string,
+    Promise<MerchantProfileChangeRequest[]>
+  >();
+  private static changeRequestsEpoch = 0;
+
+  private static bumpMerchantProfileEpoch(merchantId: number): number {
+    const next = (this.merchantProfileEpoch.get(merchantId) || 0) + 1;
+    this.merchantProfileEpoch.set(merchantId, next);
+    return next;
+  }
+
+  private static invalidateMyChangeRequests(merchantId?: number): void {
+    this.changeRequestsEpoch += 1;
+    if (merchantId === undefined) {
+      this.myChangeRequestsCache.clear();
+      this.inFlightMyChangeRequests.clear();
+      return;
+    }
+    const prefix = `${merchantId}:`;
+    for (const key of Array.from(this.myChangeRequestsCache.keys())) {
+      if (key.startsWith(prefix)) this.myChangeRequestsCache.delete(key);
+    }
+    for (const key of Array.from(this.inFlightMyChangeRequests.keys())) {
+      if (key.startsWith(prefix)) this.inFlightMyChangeRequests.delete(key);
+    }
+  }
+
+  static getCachedPublicMerchantSync(merchantId: number): any | null {
+    const mId = Number(merchantId);
+    if (!Number.isFinite(mId) || mId <= 0) return null;
+    return this.publicMerchantCache.get(mId)?.row ?? null;
+  }
+
+  static getCachedMerchantProfileSync(merchantId: number): MerchantProfileResult | null {
+    const mId = Number(merchantId);
+    if (!Number.isFinite(mId) || mId <= 0) return null;
+    return this.merchantProfileCache.get(mId)?.data ?? null;
+  }
+
+  static clearMemoryCache(): void {
+    for (const id of new Set([
+      ...this.merchantProfileCache.keys(),
+      ...this.inFlightMerchantProfile.keys(),
+      ...this.merchantProfileEpoch.keys(),
+    ])) {
+      this.bumpMerchantProfileEpoch(id);
+    }
+    this.coordsCache.clear();
+    this.publicMerchantCache.clear();
+    this.inFlightPublicMerchant.clear();
+    this.merchantProfileCache.clear();
+    this.inFlightMerchantProfile.clear();
+    this.invalidateMyChangeRequests();
+  }
 
   static primePublicMerchantCache(rows: ReadonlyArray<any>): void {
     const now = Date.now();
@@ -79,9 +151,12 @@ export class MerchantProfileService {
   }
 
   private static invalidateMerchantCaches(merchantId: number): void {
+    this.bumpMerchantProfileEpoch(merchantId);
     this.publicMerchantCache.delete(merchantId);
     this.coordsCache.delete(merchantId);
-    this.myChangeRequestsCache.delete(merchantId);
+    this.merchantProfileCache.delete(merchantId);
+    this.inFlightMerchantProfile.delete(merchantId);
+    this.invalidateMyChangeRequests(merchantId);
   }
 
   static primeMerchantCoordinatesCache(merchantId: number, lat: number, lng: number): void {
@@ -290,13 +365,7 @@ export class MerchantProfileService {
   /**
    * Get full merchant profile (owner/admin direct query -> public RPC fallback -> local cache -> clean empty state)
    */
-  static async getMerchantProfile(merchantId: number): Promise<{
-    profile: MerchantProfile;
-    ownerName: string;
-    phone: string;
-    email: string;
-    avatarUrl: string | null;
-  }> {
+  static async getMerchantProfile(merchantId: number): Promise<MerchantProfileResult> {
     const mId = Number(merchantId);
     if (!Number.isFinite(mId) || mId <= 0) {
       return {
@@ -308,21 +377,49 @@ export class MerchantProfileService {
       };
     }
 
-    // 1. Online-first: Try owner/admin direct SELECT on merchant_profiles (includes bank details for owner/admin)
-    try {
-      const { data: mData } = await supabase
-        .from('merchant_profiles')
-        .select('*')
-        .eq('user_id', mId)
-        .maybeSingle();
+    const cached = this.merchantProfileCache.get(mId);
+    if (cached && Date.now() - cached.fetchedAt < this.MERCHANT_PROFILE_CACHE_TTL_MS) {
+      return cached.data;
+    }
 
-      if (mData) {
-        const { data: uData } = await supabase
+    const inFlight = this.inFlightMerchantProfile.get(mId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const startEpoch = this.merchantProfileEpoch.get(mId) || 0;
+    const flight = this.fetchMerchantProfileInternal(mId, startEpoch).finally(() => {
+      if (this.inFlightMerchantProfile.get(mId) === flight) {
+        this.inFlightMerchantProfile.delete(mId);
+      }
+    });
+    this.inFlightMerchantProfile.set(mId, flight);
+    return flight;
+  }
+
+  private static async fetchMerchantProfileInternal(
+    mId: number,
+    startEpoch: number
+  ): Promise<MerchantProfileResult> {
+    // 1. Online-first: Try owner/admin direct SELECT on merchant_profiles + users in parallel
+    try {
+      const [mRes, uRes] = await Promise.all([
+        supabase
+          .from('merchant_profiles')
+          .select('*')
+          .eq('user_id', mId)
+          .maybeSingle(),
+        supabase
           .from('users')
           .select('full_name, phone, email, avatar_url')
           .eq('id', mId)
-          .maybeSingle();
+          .maybeSingle(),
+      ]);
 
+      const mData = mRes.data;
+      const uData = uRes.data;
+
+      if (mData) {
         const effectiveIsOpen = Boolean(mData.is_open);
         try {
           if (typeof window !== 'undefined' && window?.localStorage) {
@@ -369,7 +466,7 @@ export class MerchantProfileService {
           daily_email_enabled: mData.daily_email_enabled ?? true,
         };
 
-        const result = {
+        const result: MerchantProfileResult = {
           profile,
           ownerName: uData?.full_name || '',
           phone: uData?.phone || mData.phone || '',
@@ -377,8 +474,11 @@ export class MerchantProfileService {
           avatarUrl: uData?.avatar_url || null,
         };
 
-        await AsyncStorage.setItem(`dumri_merchant_profile_${mId}`, JSON.stringify(profile)).catch(() => {});
-        await AsyncStorage.setItem(
+        if ((this.merchantProfileEpoch.get(mId) || 0) === startEpoch) {
+          this.merchantProfileCache.set(mId, { data: result, fetchedAt: Date.now() });
+        }
+        AsyncStorage.setItem(`dumri_merchant_profile_${mId}`, JSON.stringify(profile)).catch(() => {});
+        AsyncStorage.setItem(
           `dumri_merchant_user_${mId}`,
           JSON.stringify({
             full_name: result.ownerName,
@@ -433,13 +533,17 @@ export class MerchantProfileService {
         tax_registered_name: publicRow.tax_registered_name || null,
         tax_branch_code: publicRow.tax_branch_code || 'สำนักงานใหญ่',
       };
-      return {
+      const result: MerchantProfileResult = {
         profile,
         ownerName: '',
         phone: publicRow.phone || '',
         email: '',
         avatarUrl: null,
       };
+      if ((this.merchantProfileEpoch.get(mId) || 0) === startEpoch) {
+        this.merchantProfileCache.set(mId, { data: result, fetchedAt: Date.now() });
+      }
+      return result;
     }
 
     // 3. Offline local AsyncStorage fallback (zero mock defaults)
@@ -633,12 +737,34 @@ export class MerchantProfileService {
     return updatedProfile;
   }
 
-  private static async mapDbChangeRow(row: any): Promise<MerchantProfileChangeRequest> {
+  private static async primeChangeRequestKycPhotos(rows: ReadonlyArray<any>): Promise<void> {
+    const batchItems: Array<{ raw: string; expectedOwnerUserId: number | null }> = [];
+    for (const row of rows) {
+      const rd =
+        row?.requested_data && typeof row.requested_data === 'object' ? row.requested_data : {};
+      if (rd.supporting_photo_url) {
+        batchItems.push({
+          raw: String(rd.supporting_photo_url),
+          expectedOwnerUserId: Number(row?.partner_user_id || 0) || null,
+        });
+      }
+    }
+    if (batchItems.length === 0) return;
+    try {
+      await StorageUploadService.primeBatchSignedUrls('kyc-documents', batchItems, 3600);
+    } catch {}
+  }
+
+  private static async mapDbChangeRow(
+    row: any,
+    options?: { signPhotos?: boolean }
+  ): Promise<MerchantProfileChangeRequest> {
+    const signPhotos = options?.signPhotos !== false;
     const cd = row?.current_data && typeof row.current_data === 'object' ? row.current_data : {};
     const rd = row?.requested_data && typeof row.requested_data === 'object' ? row.requested_data : {};
     const partnerOwnerId = Number(row?.partner_user_id || 0) || null;
     let resolvedSupportUrl: string | null = null;
-    if (rd.supporting_photo_url) {
+    if (signPhotos && rd.supporting_photo_url) {
       const signed = await StorageUploadService.resolveKycPhotoUrl(
         String(rd.supporting_photo_url),
         3600,
@@ -833,7 +959,7 @@ export class MerchantProfileService {
       );
       filtered.unshift(mapped);
       await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS, JSON.stringify(filtered)).catch(() => {});
-      this.myChangeRequestsCache.delete(merchantId);
+      this.invalidateMerchantCaches(merchantId);
       return mapped;
     }
 
@@ -874,6 +1000,7 @@ export class MerchantProfileService {
       lng: profile.lng ?? null,
     });
 
+    this.invalidateMerchantCaches(merchantId);
     return request;
   }
 
@@ -881,42 +1008,58 @@ export class MerchantProfileService {
    * List authenticated merchant's own change requests from Supabase DB first
    */
   static async getMyChangeRequests(
-    merchantId: number
+    merchantId: number,
+    options?: { signPhotos?: boolean; limit?: number }
   ): Promise<MerchantProfileChangeRequest[]> {
     const mId = Number(merchantId);
-    const cached = this.myChangeRequestsCache.get(mId);
+    const signPhotos = options?.signPhotos !== false;
+    const limit = Math.max(1, Math.min(100, Number(options?.limit ?? 20)));
+    const cacheKey = `${mId}:${signPhotos ? '1' : '0'}:${limit}`;
+    const cached = this.myChangeRequestsCache.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAt < 5_000) {
       return cached.items;
     }
-    const inFlight = this.inFlightMyChangeRequests.get(mId);
+    const inFlight = this.inFlightMyChangeRequests.get(cacheKey);
     if (inFlight) {
       return inFlight;
     }
+    const startEpoch = this.changeRequestsEpoch;
     const flight = (async () => {
       try {
         const { data: sessData } = await supabase.auth.getSession();
         if (sessData?.session?.user) {
           const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
-            p_limit: 20,
+            p_limit: limit,
           });
           if (!error && Array.isArray(data)) {
-            const merchantRows = data.filter(
-              (r: any) => !r?.partner_role || r.partner_role === 'merchant'
+            const merchantRows = data
+              .filter((r: any) => !r?.partner_role || r.partner_role === 'merchant')
+              .slice(0, limit);
+            if (signPhotos) {
+              await this.primeChangeRequestKycPhotos(merchantRows);
+            }
+            const mapped = await Promise.all(
+              merchantRows.map((r: any) => this.mapDbChangeRow(r, { signPhotos }))
             );
-            const mapped = await Promise.all(merchantRows.map((r: any) => this.mapDbChangeRow(r)));
-            this.myChangeRequestsCache.set(mId, { items: mapped, fetchedAt: Date.now() });
+            if (this.changeRequestsEpoch === startEpoch) {
+              this.myChangeRequestsCache.set(cacheKey, { items: mapped, fetchedAt: Date.now() });
+            }
             return mapped;
           }
         }
       } catch {}
       const local = await this.getLocalChangeRequests();
-      const filtered = local.filter((r) => Number(r.merchant_id) === mId);
-      this.myChangeRequestsCache.set(mId, { items: filtered, fetchedAt: Date.now() });
+      const filtered = local.filter((r) => Number(r.merchant_id) === mId).slice(0, limit);
+      if (this.changeRequestsEpoch === startEpoch) {
+        this.myChangeRequestsCache.set(cacheKey, { items: filtered, fetchedAt: Date.now() });
+      }
       return filtered;
     })().finally(() => {
-      this.inFlightMyChangeRequests.delete(mId);
+      if (this.inFlightMyChangeRequests.get(cacheKey) === flight) {
+        this.inFlightMyChangeRequests.delete(cacheKey);
+      }
     });
-    this.inFlightMyChangeRequests.set(mId, flight);
+    this.inFlightMyChangeRequests.set(cacheKey, flight);
     return flight;
   }
 
@@ -936,34 +1079,45 @@ export class MerchantProfileService {
   static async getLatestChangeRequest(
     merchantId: number
   ): Promise<MerchantProfileChangeRequest | null> {
-    const list = await this.getMyChangeRequests(merchantId);
+    const list = await this.getMyChangeRequests(merchantId, { signPhotos: false, limit: 5 });
     return list[0] || null;
   }
 
   /**
    * Get all pending change requests for Admin review (cross-device Supabase DB-first)
    */
-  static async getPendingChangeRequests(): Promise<MerchantProfileChangeRequest[]> {
+  static async getPendingChangeRequests(
+    options?: { signPhotos?: boolean; limit?: number }
+  ): Promise<MerchantProfileChangeRequest[]> {
+    const signPhotos = options?.signPhotos !== false;
+    const limit = Math.max(1, Math.min(200, Number(options?.limit ?? 100)));
     try {
       const { data: sessData } = await supabase.auth.getSession();
       if (sessData?.session?.user) {
         const { data, error } = await supabase.rpc('fn_admin_list_partner_change_requests', {
           p_partner_role: 'merchant',
           p_status: 'pending',
-          p_limit: 100,
+          p_limit: limit,
         });
         if (!error && Array.isArray(data)) {
-          const mapped = await Promise.all(data.map((r: any) => this.mapDbChangeRow(r)));
-          await AsyncStorage.setItem(
-            STORAGE_KEY_MERCHANT_CHANGE_REQUESTS,
-            JSON.stringify(mapped)
-          ).catch(() => {});
+          if (signPhotos) {
+            await this.primeChangeRequestKycPhotos(data);
+          }
+          const mapped = await Promise.all(
+            data.map((r: any) => this.mapDbChangeRow(r, { signPhotos }))
+          );
+          if (signPhotos && limit >= 100) {
+            AsyncStorage.setItem(
+              STORAGE_KEY_MERCHANT_CHANGE_REQUESTS,
+              JSON.stringify(mapped)
+            ).catch(() => {});
+          }
           return mapped;
         }
       }
     } catch {}
     const list = await this.getLocalChangeRequests();
-    return list.filter((r) => r.status === 'pending');
+    return list.filter((r) => r.status === 'pending').slice(0, limit);
   }
 
   private static async getLocalChangeRequests(): Promise<MerchantProfileChangeRequest[]> {
@@ -988,6 +1142,7 @@ export class MerchantProfileService {
           p_limit: 100,
         });
         if (!error && Array.isArray(data)) {
+          await this.primeChangeRequestKycPhotos(data);
           return Promise.all(data.map((r: any) => this.mapDbChangeRow(r)));
         }
       }
@@ -1010,9 +1165,7 @@ export class MerchantProfileService {
       if (rpcErr) {
         throw new Error(rpcErr.message || 'ไม่สามารถอนุมัติคำขอแก้ไขข้อมูลร้านค้าได้');
       }
-      this.publicMerchantCache.clear();
-      this.coordsCache.clear();
-      this.myChangeRequestsCache.clear();
+      this.clearMemoryCache();
       const localList = await this.getLocalChangeRequests();
       const updatedLocal = localList.map((r) =>
         r.id === trimmedId
@@ -1031,9 +1184,7 @@ export class MerchantProfileService {
       return;
     }
 
-    this.publicMerchantCache.clear();
-    this.coordsCache.clear();
-    this.myChangeRequestsCache.clear();
+    this.clearMemoryCache();
     const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
@@ -1073,7 +1224,7 @@ export class MerchantProfileService {
       if (rpcErr) {
         throw new Error(rpcErr.message || 'ไม่สามารถปฏิเสธคำขอแก้ไขข้อมูลร้านค้าได้');
       }
-      this.myChangeRequestsCache.clear();
+      this.invalidateMyChangeRequests();
       const localList = await this.getLocalChangeRequests();
       const updatedLocal = localList.map((r) =>
         r.id === trimmedId
@@ -1093,9 +1244,7 @@ export class MerchantProfileService {
       return;
     }
 
-    this.publicMerchantCache.clear();
-    this.coordsCache.clear();
-    this.myChangeRequestsCache.clear();
+    this.clearMemoryCache();
     const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 

@@ -91,6 +91,11 @@ interface RestaurantCardItem {
 
 const SHOWCASE_RESTAURANTS: RestaurantCardItem[] = [];
 
+// Module-level SWR caches for 0 ms return visits (active order strictly keyed by customerId)
+let cachedHomeRestaurants: RestaurantCardItem[] | null = null;
+let cachedHomeActiveOrderByCustomer: { customerId: number; order: any | null } | null = null;
+let cachedFavoriteShopIds: Set<string> | null = null;
+
 import {
   CUSTOMER_SHOP_CATEGORY_FILTERS,
   inferStoreCategoryGroup,
@@ -139,39 +144,71 @@ export default function CustomerHomeScreen() {
     lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
   });
   const sheetBottomPad = useSafeSheetPadding(16);
-  const [showHomeMapPin, setShowHomeMapPin] = useState(true);
+  const [showHomeMapPin, setShowHomeMapPin] = useState(false);
+
+  const currentCustomerId = Number(profile?.id || 0);
+  const latestCustomerIdRef = React.useRef<number>(currentCustomerId);
+  latestCustomerIdRef.current = currentCustomerId;
+  const favShopIdsLoadedForRef = React.useRef<string | null>(
+    cachedFavoriteShopIds ? `loaded_${currentCustomerId}` : null
+  );
 
   const [viewMode, setViewMode] = useState<'home' | 'food'>('home');
   const [selectedCuisine, setSelectedCuisine] = useState<StoreCategoryFilterId>('All');
   const [activeFilterChip, setActiveFilterChip] = useState<'all' | 'open' | 'fast' | 'near' | 'rating' | 'favorites'>('all');
-  const [favoriteShopIds, setFavoriteShopIds] = useState<Set<string>>(new Set());
+  const [favoriteShopIds, setFavoriteShopIds] = useState<Set<string>>(
+    () => (cachedFavoriteShopIds ? new Set(cachedFavoriteShopIds) : new Set())
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
-  const [activeOngoingOrder, setActiveOngoingOrder] = useState<any>(null);
-  const [restaurants, setRestaurants] = useState<RestaurantCardItem[]>(SHOWCASE_RESTAURANTS);
+  const [activeOngoingOrder, setActiveOngoingOrder] = useState<any>(() =>
+    currentCustomerId > 0 && cachedHomeActiveOrderByCustomer?.customerId === currentCustomerId
+      ? cachedHomeActiveOrderByCustomer.order
+      : null
+  );
+  const [restaurants, setRestaurants] = useState<RestaurantCardItem[]>(
+    () => cachedHomeRestaurants ?? SHOWCASE_RESTAURANTS
+  );
+
+  // Sync active order cache cleanly if user switches accounts or signs out
+  useEffect(() => {
+    if (
+      currentCustomerId > 0 &&
+      cachedHomeActiveOrderByCustomer?.customerId === currentCustomerId
+    ) {
+      setActiveOngoingOrder(cachedHomeActiveOrderByCustomer.order);
+    } else {
+      setActiveOngoingOrder(null);
+    }
+  }, [currentCustomerId]);
 
   // Notifications State & Logic (100% real Supabase notifications, zero fake welcome items)
   const [notifications, setNotifications] = useState<CustomerNotificationItem[]>([]);
   const [notifModalVisible, setNotifModalVisible] = useState(false);
   const lastNotifFetchAtRef = React.useRef<number>(0);
 
-  const loadFavoriteShopIds = React.useCallback(async () => {
+  const loadFavoriteShopIds = React.useCallback(async (force = false) => {
+    const loadKey = `loaded_${latestCustomerIdRef.current}`;
+    if (!force && favShopIdsLoadedForRef.current === loadKey && cachedFavoriteShopIds) {
+      setFavoriteShopIds(new Set(cachedFavoriteShopIds));
+      return;
+    }
     try {
       const keys = await AsyncStorage.getAllKeys();
       const favKeys = keys.filter((k) => k.startsWith('dumri_fav_shop_'));
-      if (favKeys.length === 0) {
-        setFavoriteShopIds(new Set());
-        return;
-      }
-      const pairs = await AsyncStorage.multiGet(favKeys);
       const favSet = new Set<string>();
-      for (const [k, v] of pairs) {
-        if (v === '1' || v === 'true') {
-          favSet.add(k.replace('dumri_fav_shop_', ''));
+      if (favKeys.length > 0) {
+        const pairs = await AsyncStorage.multiGet(favKeys);
+        for (const [k, v] of pairs) {
+          if (v === '1' || v === 'true') {
+            favSet.add(k.replace('dumri_fav_shop_', ''));
+          }
         }
       }
-      setFavoriteShopIds(favSet);
+      cachedFavoriteShopIds = favSet;
+      favShopIdsLoadedForRef.current = loadKey;
+      setFavoriteShopIds(new Set(favSet));
     } catch {}
   }, []);
 
@@ -334,14 +371,16 @@ export default function CustomerHomeScreen() {
       'picked_up',
       'delivering',
     ];
+    const requestedCustomerId = Number(profile?.id || 0);
 
-    // 1. Load ongoing order for the authenticated customer from live Supabase
-    try {
-      if (profile?.id) {
+    // Run active-order lookup, public merchants RPC, and promotions map in parallel
+    const activeOrderPromise = (async (): Promise<any | null> => {
+      if (!requestedCustomerId) return null;
+      try {
         const { data: liveOrders, error: liveOrdersError } = await supabase
           .from('orders')
           .select('id, order_no, status, service_type, vehicle_type, delivery_mode, pickup_address, drop_address, total_amount, placed_at')
-          .eq('customer_id', profile.id)
+          .eq('customer_id', requestedCustomerId)
           .in('status', activeStatuses)
           .order('placed_at', { ascending: false })
           .limit(1);
@@ -349,41 +388,55 @@ export default function CustomerHomeScreen() {
         if (liveOrdersError) {
           const orders = await DemoStore.getOrders();
           const active = orders.find(
-            (o) => Number(o.customer_id) === Number(profile.id) && activeStatuses.includes(o.status)
+            (o) => Number(o.customer_id) === requestedCustomerId && activeStatuses.includes(o.status)
           );
-          setActiveOngoingOrder(active || null);
-        } else if (Array.isArray(liveOrders) && liveOrders.length > 0) {
+          return active || null;
+        }
+        if (Array.isArray(liveOrders) && liveOrders.length > 0) {
           const ord = liveOrders[0];
-          setActiveOngoingOrder({
+          return {
             ...ord,
             order_type: ord.service_type || 'food',
             shop_name: ord.pickup_address || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant'),
-          });
-        } else {
-          setActiveOngoingOrder(null);
+          };
         }
-      } else {
-        setActiveOngoingOrder(null);
+        return null;
+      } catch {
+        return null;
       }
-    } catch {
-      setActiveOngoingOrder(null);
+    })();
+
+    const [resolvedActiveOrder, merchantsRes, promosMap] = await Promise.all([
+      activeOrderPromise,
+      supabase.rpc('fn_list_public_merchants', {
+        p_limit: 50,
+        p_only_open: false,
+      }),
+      PromotionService.getAllActivePromotionsMap().catch(
+        () => ({} as Record<number, StorePromotion[]>)
+      ),
+    ]);
+
+    if (latestCustomerIdRef.current === requestedCustomerId) {
+      if (requestedCustomerId > 0) {
+        cachedHomeActiveOrderByCustomer = {
+          customerId: requestedCustomerId,
+          order: resolvedActiveOrder,
+        };
+      }
+      setActiveOngoingOrder(resolvedActiveOrder);
     }
 
-    // 2. Load verified public merchants via RLS-safe RPC `fn_list_public_merchants`
+    // Build verified public merchant cards via RLS-safe RPC `fn_list_public_merchants`
     const liveMerchants: RestaurantCardItem[] = [];
+    let merchantsFetchSucceeded = false;
     try {
-      const [{ data, error }, promosMap] = await Promise.all([
-        supabase.rpc('fn_list_public_merchants', {
-          p_limit: 50,
-          p_only_open: false,
-        }),
-        PromotionService.getAllActivePromotionsMap().catch(
-          () => ({} as Record<number, StorePromotion[]>)
-        ),
-      ]);
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        MerchantProfileService.primePublicMerchantCache(data);
+      const { data, error } = merchantsRes;
+      if (!error && Array.isArray(data)) {
+        merchantsFetchSucceeded = true;
+        if (data.length > 0) {
+          MerchantProfileService.primePublicMerchantCache(data);
+        }
         for (const m of data) {
           if (!m || !m.shop_name || m.shop_name === '[ร้านค้าถูกลบแล้ว]') continue;
           const uid = Number(m.user_id);
@@ -445,7 +498,10 @@ export default function CustomerHomeScreen() {
       console.warn('fn_list_public_merchants load warning:', e);
     }
 
-    setRestaurants(liveMerchants);
+    if (merchantsFetchSucceeded) {
+      cachedHomeRestaurants = liveMerchants;
+      setRestaurants(liveMerchants);
+    }
   };
 
   useEffect(() => {
@@ -470,7 +526,9 @@ export default function CustomerHomeScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
-    Promise.all([refreshLocation(), loadLiveMerchantsAndOrders()]).finally(() => setRefreshing(false));
+    Promise.all([refreshLocation(), loadLiveMerchantsAndOrders(), loadFavoriteShopIds(true)]).finally(() =>
+      setRefreshing(false)
+    );
   };
 
   const currentCoords = coords || LAUNCH_HUB_COORDINATES.siThat;
@@ -577,7 +635,7 @@ export default function CustomerHomeScreen() {
                 },
               ]}
               onPress={() => {
-                void loadFavoriteShopIds();
+                void loadFavoriteShopIds(true);
                 setActiveFilterChip((prev) => (prev === 'favorites' ? 'all' : 'favorites'));
               }}
               accessibilityLabel={tr('ร้านโปรดของฉัน', 'My favorite shops')}
