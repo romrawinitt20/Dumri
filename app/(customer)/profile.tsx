@@ -553,8 +553,8 @@ export default function CustomerProfileScreen() {
               onPress={() => router.push('/community-profile' as any)}
               activeOpacity={0.75}
             >
-              <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
-                <CleanLineIcon name="user" size={20} color="#854D0E" />
+              <View style={styles.menuIconWrap}>
+                <CleanLineIcon name="user" size={20} color="#111827" />
               </View>
               <Text style={styles.menuLabel}>
                 {tr('โปรไฟล์ช่างประจำถิ่น / อาสาสมัครกู้ชีพ', 'Local Technician / Volunteer Profile')}
@@ -603,8 +603,8 @@ export default function CustomerProfileScreen() {
             onPress={() => router.push('/user-guide?app=customer' as any)}
             activeOpacity={0.75}
           >
-            <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
-              <Text style={{ fontSize: 16 }}>📖</Text>
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="book" size={20} color="#111827" />
             </View>
             <Text style={styles.menuLabel}>
               {tr('คู่มือการใช้งานแอป (ภาพประกอบ)', 'App Visual User Guide')}
@@ -626,8 +626,8 @@ export default function CustomerProfileScreen() {
 
           {/* Language Switcher Row */}
           <View style={styles.menuRow}>
-            <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
-              <Text style={{ fontSize: 16 }}>🌐</Text>
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="globe" size={20} color="#111827" />
             </View>
             <Text style={styles.menuLabel}>
               {tr('ภาษาของแอป (ภาษา / Language)', 'App Language (ภาษา / Language)')}

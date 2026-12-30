@@ -822,6 +822,8 @@ export function CleanLineIcon({
     | 'chevron-right'
     | 'chevron-down'
     | 'camera'
+    | 'book'
+    | 'globe'
     | 'user';
   size?: number;
   color?: string;
@@ -1007,6 +1009,29 @@ export function CleanLineIcon({
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
           <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" fill={color} fillOpacity={0.14} stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
           <Circle cx="12" cy="13" r="4" fill="#FFFFFF" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      );
+    case 'book':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M2 4.5A2.5 2.5 0 0 1 4.5 2H10a2.5 2.5 0 0 1 2 1 2.5 2.5 0 0 1 2-1h5.5A2.5 2.5 0 0 1 22 4.5v14a1 1 0 0 1-1 1h-6.5a2.5 2.5 0 0 0-2.5 2 2.5 2.5 0 0 0-2.5-2H3a1 1 0 0 1-1-1v-14z"
+            fill={color}
+            fillOpacity={0.12}
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Line x1="12" y1="3.5" x2="12" y2="20.5" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+        </Svg>
+      );
+    case 'globe':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx="12" cy="12" r="9.5" fill={color} fillOpacity={0.12} stroke={color} strokeWidth={2} />
+          <Line x1="2.8" y1="12" x2="21.2" y2="12" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+          <Ellipse cx="12" cy="12" rx="4.2" ry="9.5" stroke={color} strokeWidth={1.9} />
         </Svg>
       );
     case 'user':
