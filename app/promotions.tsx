@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -69,6 +70,7 @@ export default function PromotionsScreen() {
   const { deliveryMode } = useCart();
 
   const [partnerShops, setPartnerShops] = useState<PromoRestaurantItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activePromoFilter, setActivePromoFilter] = useState<'all' | 'has_promo' | 'near' | 'rating' | 'fast'>('all');
 
@@ -78,6 +80,7 @@ export default function PromotionsScreen() {
     let active = true;
     const loadShops = async () => {
       try {
+        setLoading(true);
         const [{ data, error }, promosMap] = await Promise.all([
           supabase.rpc('fn_list_public_merchants', {
             p_limit: 50,
@@ -148,6 +151,8 @@ export default function PromotionsScreen() {
         }
       } catch (e) {
         console.warn('Failed to load partner shops:', e);
+      } finally {
+        if (active) setLoading(false);
       }
     };
     loadShops();
@@ -518,7 +523,16 @@ export default function PromotionsScreen() {
           </TouchableOpacity>
         ))}
 
-        {filteredList.length === 0 && (
+        {loading && partnerShops.length === 0 && (
+          <View style={{ alignItems: 'center', padding: 32, backgroundColor: '#FAFAFA', borderRadius: 16, marginTop: 12 }}>
+            <ActivityIndicator size="small" color="#EAB308" style={{ marginBottom: 10 }} />
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#4B5563' }}>
+              {tr('กำลังโหลดร้านค้าและโปรโมชั่น...', 'Loading stores & promotions...')}
+            </Text>
+          </View>
+        )}
+
+        {!loading && filteredList.length === 0 && (
           <View style={{ alignItems: 'center', padding: 32, backgroundColor: '#FAFAFA', borderRadius: 16, marginTop: 12 }}>
             <Text style={{ fontSize: 32, marginBottom: 8 }}>🍽️</Text>
             <Text style={{ fontSize: 16, fontWeight: '800', color: '#111827', marginBottom: 4 }}>

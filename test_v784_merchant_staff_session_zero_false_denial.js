@@ -131,7 +131,9 @@ check('All 5 sibling merchant screens prevent false staff denial / lock flashes 
     'reviews.tsx must show loading spinner before reviews permission denial'
   );
   assert.ok(
-    settingsSrc.includes('loaded: sessionLoaded') && settingsSrc.includes('{loading || !sessionLoaded ? ('),
+    settingsSrc.includes('loaded: sessionLoaded') &&
+      (settingsSrc.includes('{loading || !platformTierLoaded || !sessionLoaded ? (') ||
+        settingsSrc.includes('{loading || !sessionLoaded ? (')),
     'settings.tsx must wait for sessionLoaded before rendering locked grid'
   );
   assert.ok(

@@ -68,7 +68,7 @@ type ProfileSection = 'hub' | 'info' | 'photos' | 'hours';
 
 export default function MerchantProfileScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ section?: string }>();
+  const params = useLocalSearchParams<{ section?: string; openBankKycModal?: string }>();
   const { profile: authProfile, signOut, updateProfile } = useAuth();
   const { isOwner, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
@@ -84,10 +84,14 @@ export default function MerchantProfileScreen() {
       ? 'hours'
       : params.section === 'photos'
       ? 'photos'
-      : params.section === 'info' || params.section === 'bank_kyc'
+      : params.section === 'info' ||
+        params.section === 'bank_kyc' ||
+        params.openBankKycModal === '1' ||
+        params.openBankKycModal === 'true'
       ? 'info'
       : 'hub'
   );
+  const autoOpenedBankKycRef = useRef<string | null>(null);
   const [loading, setLoading] = useState(!cachedProf);
   const [saving, setSaving] = useState(false);
 
@@ -135,16 +139,24 @@ export default function MerchantProfileScreen() {
 
   // Bank / Store Location / Sensitive KYC Change Request Modal
   const [bankKycModalVisible, setBankKycModalVisible] = useState(false);
-  const [reqOwnerName, setReqOwnerName] = useState('');
-  const [reqPhone, setReqPhone] = useState('');
+  const [reqOwnerName, setReqOwnerName] = useState(cachedProf?.ownerName || '');
+  const [reqPhone, setReqPhone] = useState(cachedProf?.phone || '');
   const [reqBankName, setReqBankName] = useState(
     cachedProf?.profile.bank_name || 'ไทยพาณิชย์ (SCB)'
   );
-  const [reqBankAccount, setReqBankAccount] = useState('');
-  const [reqBankAccountName, setReqBankAccountName] = useState('');
-  const [reqAddressText, setReqAddressText] = useState('');
-  const [reqShopLat, setReqShopLat] = useState<number | null>(null);
-  const [reqShopLng, setReqShopLng] = useState<number | null>(null);
+  const [reqBankAccount, setReqBankAccount] = useState(cachedProf?.profile.bank_account || '');
+  const [reqBankAccountName, setReqBankAccountName] = useState(
+    cachedProf?.profile.bank_account_name || cachedProf?.ownerName || ''
+  );
+  const [reqAddressText, setReqAddressText] = useState(cachedProf?.profile.address_text || '');
+  const [reqShopLat, setReqShopLat] = useState<number | null>(() => {
+    const lat = Number(cachedProf?.profile.lat);
+    return Number.isFinite(lat) && lat !== 0 ? lat : null;
+  });
+  const [reqShopLng, setReqShopLng] = useState<number | null>(() => {
+    const lng = Number(cachedProf?.profile.lng);
+    return Number.isFinite(lng) && lng !== 0 ? lng : null;
+  });
   const [reqLocationLandmark, setReqLocationLandmark] = useState('');
   const [reqStorefrontPhoto, setReqStorefrontPhoto] = useState<string | null>(null);
   const [showReqMapPicker, setShowReqMapPicker] = useState(false);
@@ -192,16 +204,60 @@ export default function MerchantProfileScreen() {
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [deletingStore, setDeletingStore] = useState(false);
 
+  const openBankKycModal = useCallback(
+    (focusTarget: 'bank' | 'location' = 'bank') => {
+      setReqOwnerName(ownerName || authProfile?.full_name || '');
+      setReqPhone(phone || authProfile?.phone || '');
+      setReqBankName(bankName || 'ไทยพาณิชย์ (SCB)');
+      setReqBankAccount(bankAccount || '');
+      setReqBankAccountName(bankAccountName || ownerName || '');
+      setReqAddressText(addressText || '');
+      setReqShopLat(shopLat);
+      setReqShopLng(shopLng);
+      setReqLocationLandmark('');
+      setReqStorefrontPhoto(null);
+      setReqPinnedResolvedAddr('');
+      setShowReqMapPicker(focusTarget === 'location');
+      setReqPassbookPhoto(null);
+      setReqReason('');
+      setBankKycModalVisible(true);
+    },
+    [
+      ownerName,
+      authProfile?.full_name,
+      authProfile?.phone,
+      phone,
+      bankName,
+      bankAccount,
+      bankAccountName,
+      addressText,
+      shopLat,
+      shopLng,
+    ]
+  );
+
   useEffect(() => {
+    const wantsBankKyc =
+      params.section === 'bank_kyc' ||
+      params.openBankKycModal === '1' ||
+      params.openBankKycModal === 'true';
+    const triggerKey = `${params.section || ''}|${params.openBankKycModal || ''}`;
     if (params.section === 'hours') setSection('hours');
     else if (params.section === 'photos') setSection('photos');
-    else if (params.section === 'info' || params.section === 'bank_kyc') {
+    else if (params.section === 'info' || wantsBankKyc) {
       setSection('info');
-      if (params.section === 'bank_kyc' && isOwner) {
-        setBankKycModalVisible(true);
+      if (
+        wantsBankKyc &&
+        sessionLoaded &&
+        !loading &&
+        isOwner &&
+        autoOpenedBankKycRef.current !== triggerKey
+      ) {
+        autoOpenedBankKycRef.current = triggerKey;
+        openBankKycModal('bank');
       }
     } else setSection('hub');
-  }, [params.section, isOwner]);
+  }, [params.section, params.openBankKycModal, sessionLoaded, loading, isOwner, openBankKycModal]);
 
   const loadData = useCallback(async () => {
     if (!merchantId) {
@@ -259,11 +315,17 @@ export default function MerchantProfileScreen() {
       setBankName(resolvedBankName);
       setBankAccount(resolvedBankAcc);
       setBankAccountName(resolvedBankAccName);
+      const resolvedAddr = res.profile.address_text || '';
+      const resolvedLat = Number.isFinite(savedLat) && savedLat !== 0 ? savedLat : null;
+      const resolvedLng = Number.isFinite(savedLng) && savedLng !== 0 ? savedLng : null;
       setReqOwnerName((prev) => prev || resolvedOwner);
       setReqPhone((prev) => prev || resolvedPhone);
-      setReqBankName(resolvedBankName);
+      setReqBankName((prev) => prev || resolvedBankName);
       setReqBankAccount((prev) => prev || resolvedBankAcc);
       setReqBankAccountName((prev) => prev || resolvedBankAccName);
+      setReqAddressText((prev) => prev || resolvedAddr);
+      setReqShopLat((prev) => (prev !== null ? prev : resolvedLat));
+      setReqShopLng((prev) => (prev !== null ? prev : resolvedLng));
 
       setVatEnabled(Boolean(res.profile.vat_enabled));
       setVatRate(String(res.profile.vat_rate ?? 7));
@@ -287,24 +349,6 @@ export default function MerchantProfileScreen() {
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  const openBankKycModal = (focusTarget: 'bank' | 'location' = 'bank') => {
-    setReqOwnerName(ownerName || authProfile?.full_name || '');
-    setReqPhone(phone || authProfile?.phone || '');
-    setReqBankName(bankName || 'ไทยพาณิชย์ (SCB)');
-    setReqBankAccount(bankAccount || '');
-    setReqBankAccountName(bankAccountName || ownerName || '');
-    setReqAddressText(addressText || '');
-    setReqShopLat(shopLat);
-    setReqShopLng(shopLng);
-    setReqLocationLandmark('');
-    setReqStorefrontPhoto(null);
-    setReqPinnedResolvedAddr('');
-    setShowReqMapPicker(focusTarget === 'location');
-    setReqPassbookPhoto(null);
-    setReqReason('');
-    setBankKycModalVisible(true);
-  };
 
   const handlePickReqStorefrontPhoto = async () => {
     try {

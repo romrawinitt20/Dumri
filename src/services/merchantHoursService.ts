@@ -350,4 +350,9 @@ export const MerchantHoursService = {
     hoursCache.set(safeId, { data: updated, fetchedAt: Date.now() });
     return updated;
   },
+
+  clearMemoryCache(): void {
+    hoursCache.clear();
+    inFlightHours.clear();
+  },
 };

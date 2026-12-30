@@ -37,26 +37,34 @@ export default function RiderGuideScreen() {
   const safeBottom = useSafeSheetPadding(24);
   const riderId = Number(profile?.id || 0);
 
-  const initialQuery = typeof params.q === 'string' ? params.q : '';
-  const initialTab: 'visual' | 'rules' =
+  const normalizedTopic =
     typeof params.topic === 'string' && params.topic.trim().length > 0
-      ? 'visual'
-      : initialQuery.trim().length > 0
-      ? 'rules'
-      : 'visual';
+      ? params.topic.trim()
+      : undefined;
+  const initialQuery = typeof params.q === 'string' ? params.q : '';
+  const initialTab: 'visual' | 'rules' = normalizedTopic
+    ? 'visual'
+    : initialQuery.trim().length > 0
+    ? 'rules'
+    : 'visual';
   const [activeTab, setActiveTab] = useState<'visual' | 'rules'>(initialTab);
   const [query, setQuery] = useState<string>(initialQuery);
 
   useEffect(() => {
-    if (typeof params.topic === 'string' && params.topic.trim().length > 0) {
+    const qParam = typeof params.q === 'string' ? params.q : '';
+    if (normalizedTopic) {
       setActiveTab('visual');
-    } else if (typeof params.q === 'string' && params.q.trim().length > 0) {
-      setQuery(params.q);
+    } else if (qParam.trim().length > 0) {
+      setQuery(qParam);
       setActiveTab('rules');
-    } else if (params.from === 'hub') {
+    } else {
       setActiveTab('visual');
+      setQuery('');
+      setCategoryFilter('all');
+      setExpandedIds({});
+      setExpandAllMode(false);
     }
-  }, [params.topic, params.q, params.from]);
+  }, [normalizedTopic, params.q, params.from]);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [expandAllMode, setExpandAllMode] = useState(false);
@@ -155,8 +163,9 @@ export default function RiderGuideScreen() {
 
       {activeTab === 'visual' ? (
         <VisualUserGuideView
+          key={normalizedTopic ? `topic-${normalizedTopic}` : 'hub-default'}
           app="rider"
-          initialTopic={typeof params.topic === 'string' ? params.topic : undefined}
+          initialTopic={normalizedTopic}
           inlineReturn={params.from === 'inline'}
           embedded
           onBack={handleBack}

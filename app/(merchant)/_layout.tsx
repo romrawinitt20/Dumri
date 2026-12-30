@@ -23,12 +23,14 @@ import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import {
   OrderVoiceAlertService,
+  playWebAudioChime,
   setupBackgroundAudioAndChannel,
   stopAlertSequence,
 } from '../../src/services/orderVoiceAlertService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import { MerchantStaffService } from '../../src/services/merchantStaffService';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 import { HomePreloadService } from '../../src/services/homePreloadService';
 import { isScheduledOrderReadyForMerchantAlert } from '../../src/utils/scheduledOrder';
 import {
@@ -52,6 +54,9 @@ import {
 const FOOD_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
 const LAUNDRY_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'orders', 'menu']);
 const merchantBizTypeCache = new Map<number, 'food' | 'laundry'>();
+registerScreenCacheClearer('merchant:layoutBizType', () => {
+  merchantBizTypeCache.clear();
+});
 
 export default function MerchantTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
@@ -592,13 +597,78 @@ export default function MerchantTabsLayout() {
         }
 
         if (NON_NEW_ORDER_EVENTS.has(eventName)) {
+          const evLow = eventName.trim().toLowerCase();
+          const isLaundryUpdate =
+            Number(nd.laundry_order_id ?? nd.laundryOrderId ?? 0) > 0 ||
+            String(nd.service_type || '').trim().toLowerCase() === 'laundry' ||
+            evLow.startsWith('laundry_');
           showOrderBanner(
-            Number(nd.order_id || notif?.id || Date.now()),
-            notif?.title || 'อัปเดตออเดอร์',
-            notif?.body || 'แตะเพื่อดูรายละเอียดคำสั่งซื้อ',
-            currentBizType === 'laundry' ? '/(merchant)/laundry' : '/(merchant)/orders'
+            Number(nd.laundry_order_id ?? nd.laundryOrderId ?? nd.order_id ?? notif?.id ?? Date.now()),
+            notif?.title || (isLaundryUpdate ? 'อัปเดตงานซัก-อบ' : 'อัปเดตออเดอร์'),
+            notif?.body || (isLaundryUpdate ? 'แตะเพื่อดูรายละเอียดงานซัก-อบ' : 'แตะเพื่อดูรายละเอียดคำสั่งซื้อ'),
+            isLaundryUpdate || currentBizType === 'laundry'
+              ? '/(merchant)/laundry'
+              : '/(merchant)/orders'
           );
-          void refreshBadgeAndPoll(currentBizType);
+          if (isLaundryUpdate) {
+            try {
+              playWebAudioChime();
+            } catch {}
+          }
+          void refreshBadgeAndPoll(isLaundryUpdate ? 'laundry' : currentBizType);
+          return;
+        }
+
+        const eventLower = eventName.trim().toLowerCase();
+        const serviceTypeLower = String(nd.service_type || '').trim().toLowerCase();
+        const laundryOrderId = Number(nd.laundry_order_id ?? nd.laundryOrderId ?? 0);
+        const isLaundryNotif =
+          laundryOrderId > 0 ||
+          serviceTypeLower === 'laundry' ||
+          eventLower.startsWith('laundry_');
+
+        if (isLaundryNotif) {
+          const lid = laundryOrderId || Number(notif?.order_id || notif?.id || Date.now());
+          const isNonNewUpdate =
+            eventLower.includes('cancel') ||
+            eventLower.includes('complete') ||
+            eventLower.includes('deliver') ||
+            eventLower.includes('finish') ||
+            eventLower.includes('status') ||
+            eventLower.includes('reject');
+          showOrderBanner(
+            lid,
+            notif?.title || (isNonNewUpdate ? 'อัปเดตงานซัก-อบ' : 'มีงานซัก-อบใหม่!'),
+            notif?.body || 'แตะเพื่อดูรายละเอียดงานซัก-อบ',
+            '/(merchant)/laundry'
+          );
+          if (!isNonNewUpdate) {
+            if (lid > 0) knownOrderIdsRef.current.add(lid);
+            autoPopMerchantOrdersIfNeeded(
+              '/(merchant)/laundry',
+              `laundry_notif_${lid}_${eventLower || 'new'}`
+            );
+            void OrderVoiceAlertService.triggerMerchantOrderAlert(
+              {
+                id: `laundry_${lid}`,
+                merchant_id: currentMerchantId,
+                order_no: nd.order_no,
+                shop_name: currentShopName,
+                total_amount: nd.total_amount,
+              },
+              {
+                skipOpenCheck: true,
+                ...(eventLower.includes('paid')
+                  ? { bypassDedup: true, alertKeySuffix: 'paid' }
+                  : {}),
+              }
+            ).catch(() => {});
+          } else {
+            try {
+              playWebAudioChime();
+            } catch {}
+          }
+          void refreshBadgeAndPoll('laundry');
           return;
         }
 
@@ -835,9 +905,10 @@ export default function MerchantTabsLayout() {
   return (
     <View style={{ flex: 1 }}>
       <Tabs
-      screenOptions={{
-        headerShown: false,
-      }}
+        backBehavior="history"
+        screenOptions={{
+          headerShown: false,
+        }}
       tabBar={({ state, navigateToTab, insets }) => {
         const focusedRoute = state.routes[state.index];
         const focusedName = focusedRoute?.name || 'index';

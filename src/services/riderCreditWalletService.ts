@@ -481,4 +481,8 @@ export class RiderCreditWalletService {
     this.invalidateCreditWalletCache();
     return res;
   }
+
+  static clearMemoryCache(): void {
+    this.invalidateCreditWalletCache();
+  }
 }

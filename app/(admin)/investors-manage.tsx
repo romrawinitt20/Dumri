@@ -14,7 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
@@ -51,7 +51,19 @@ import type { AdminAccessAuditEntry, AdminAreaScope } from '../../src/types/data
 
 export default function InvestorsManageScreen() {
   const router = useRouter();
+  const routeParams = useLocalSearchParams<{ tab?: string }>();
   const { adminAccess } = useAuth();
+  const handledExpensesTabParamRef = React.useRef<string | null>(null);
+  const rawRouteTab = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
+  useEffect(() => {
+    if (rawRouteTab !== 'expenses') {
+      handledExpensesTabParamRef.current = null;
+      return;
+    }
+    if (handledExpensesTabParamRef.current === 'expenses') return;
+    handledExpensesTabParamRef.current = 'expenses';
+    router.replace('/(admin)/verify?tab=expenses' as any);
+  }, [rawRouteTab, router]);
   const safeBottom = useSafeSheetPadding(16);
   const { height: winHeight } = useWindowDimensions();
 
@@ -589,7 +601,7 @@ export default function InvestorsManageScreen() {
 
                         <TouchableOpacity
                           style={[styles.reportKpiBox, styles.reportKpiBoxExpense]}
-                          onPress={() => router.push('/(admin)/verify' as any)}
+                          onPress={() => router.push('/(admin)/verify?tab=expenses' as any)}
                           activeOpacity={0.8}
                         >
                           <Text style={styles.reportKpiLabel}>👔 รายจ่ายระบบรวมเงินเดือน</Text>

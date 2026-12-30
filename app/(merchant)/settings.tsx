@@ -49,6 +49,7 @@ import {
   MERCHANT_SHADOW,
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import {
   clampMerchantPrepMinutes,
   DEFAULT_MERCHANT_PREP_MIN,
@@ -110,7 +111,8 @@ export default function MerchantSettingsScreen() {
   const mountedMerchantRef = useRef<number>(merchantId);
   mountedMerchantRef.current = merchantId;
 
-  const [loading, setLoading] = useState(!cachedProf);
+  const [loading, setLoading] = useState(true);
+  const [platformTierLoaded, setPlatformTierLoaded] = useState(false);
   const [shopName, setShopName] = useState(cachedProf?.profile.shop_name || ownerName);
   const [shopAddress, setShopAddress] = useState(cachedProf?.profile.address_text || '');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(
@@ -170,6 +172,7 @@ export default function MerchantSettingsScreen() {
 
   const loadData = useCallback(async () => {
     if (!merchantId) {
+      setPlatformTierLoaded(true);
       setLoading(false);
       return;
     }
@@ -177,12 +180,13 @@ export default function MerchantSettingsScreen() {
     const fallbackName = warm?.profile.shop_name || ownerName;
     const fallbackAddr = warm?.profile.address_text || '';
     try {
-      // Run core profile + branch + staff + voice reads in parallel instead of awaiting profile first
-      const [profRes, branchRows, staffRows, savedVoiceOn] = await Promise.all([
+      // Wait for BOTH MerchantProfileService and PlatformSettingsService before showing form
+      const [profRes, branchRows, staffRows, savedVoiceOn, resolvedTier] = await Promise.all([
         MerchantProfileService.getMerchantProfile(merchantId),
         MerchantStaffService.getBranches(merchantId, fallbackName, fallbackAddr),
         MerchantStaffService.getStaffList(merchantId),
         OrderVoiceAlertService.isMerchantVoiceEnabled(),
+        PlatformSettingsService.resolveMerchantEffectiveTier(merchantId).catch(() => null),
       ]);
       if (mountedMerchantRef.current !== merchantId) return;
 
@@ -194,6 +198,10 @@ export default function MerchantSettingsScreen() {
       setBranches(branchRows);
       setStaffList(staffRows);
       setVoiceEnabled(savedVoiceOn);
+      if (resolvedTier) {
+        setEffectiveTier(resolvedTier);
+      }
+      setPlatformTierLoaded(true);
 
       const curBranch =
         branchRows.find((b) => b.id === session.activeBranchId) || branchRows[0];
@@ -218,19 +226,11 @@ export default function MerchantSettingsScreen() {
           setPrepMinInput(String(clampMerchantPrepMinutes(curBranch.prep_time_min)));
         }
       }
-
-      // Defer non-critical tier resolution to background so Settings renders immediately
-      void PlatformSettingsService.resolveMerchantEffectiveTier(merchantId)
-        .then((resolvedTier) => {
-          if (mountedMerchantRef.current === merchantId) {
-            setEffectiveTier(resolvedTier);
-          }
-        })
-        .catch(() => {});
     } catch (e) {
       console.warn('Settings load warning:', e);
     } finally {
       if (mountedMerchantRef.current === merchantId) {
+        setPlatformTierLoaded(true);
         setLoading(false);
       }
     }
@@ -475,7 +475,7 @@ export default function MerchantSettingsScreen() {
         <View style={{ width: 34 }} />
       </View>
 
-      {loading || !sessionLoaded ? (
+      {loading || !platformTierLoaded || !sessionLoaded ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
         </View>
@@ -897,8 +897,10 @@ export default function MerchantSettingsScreen() {
               <TouchableOpacity
                 style={styles.secondaryBtn}
                 onPress={() => {
-                  setSwitchBranchVisible(false);
-                  setAddBranchVisible(true);
+                  switchModalSafely(
+                    () => setSwitchBranchVisible(false),
+                    () => setAddBranchVisible(true)
+                  );
                 }}
               >
                 <Text style={styles.secondaryBtnText}>+ เพิ่มสาขาใหม่</Text>
@@ -1255,8 +1257,10 @@ export default function MerchantSettingsScreen() {
         onClose={() => setHelpGuideVisible(false)}
         audience="merchant"
         onContactSupport={() => {
-          setHelpGuideVisible(false);
-          setReportModalVisible(true);
+          switchModalSafely(
+            () => setHelpGuideVisible(false),
+            () => setReportModalVisible(true)
+          );
         }}
       />
 

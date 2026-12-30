@@ -67,7 +67,7 @@ function parseAudienceParam(raw?: string | string[]): AudienceFilter {
 
 export default function AdminPolicyGuideScreen() {
   const router = useRouter();
-  const { adminAccess } = useAuth();
+  const { adminAccess, signOut } = useAuth();
   const params = useLocalSearchParams<{ audience?: string; q?: string }>();
   const safeBottom = useSafeSheetPadding(24);
 
@@ -164,6 +164,15 @@ export default function AdminPolicyGuideScreen() {
           >
             <Text style={styles.deniedBtnText}>กลับหน้าหลักของคุณ →</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.deniedLogoutBtn}
+            onPress={async () => {
+              await signOut();
+              router.replace('/admin/login' as any);
+            }}
+          >
+            <Text style={styles.deniedLogoutText}>ออกจากระบบ</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -186,6 +195,17 @@ export default function AdminPolicyGuideScreen() {
           pageSubtitle="ตรวจสอบกฎข้อผิดพลาดและการเยียวยา แยกตาม ร้านค้า • ไรเดอร์ • ลูกค้า"
           style={{ flex: 1 }}
         />
+        <TouchableOpacity
+          onPress={async () => {
+            await signOut();
+            router.replace('/admin/login' as any);
+          }}
+          style={styles.headerLogoutBtn}
+          accessibilityLabel="ออกจากระบบ"
+          activeOpacity={0.8}
+        >
+          <Text style={styles.headerLogoutText}>ออกจากระบบ</Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView
@@ -665,4 +685,23 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   deniedBtnText: { color: '#000000', fontSize: 14, ...makeFontStyle('900') },
+  deniedLogoutBtn: {
+    marginTop: 4,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  deniedLogoutText: { color: '#B91C1C', fontSize: 13.5, ...makeFontStyle('800') },
+  headerLogoutBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  headerLogoutText: { color: '#B91C1C', fontSize: 11.5, ...makeFontStyle('800') },
 });

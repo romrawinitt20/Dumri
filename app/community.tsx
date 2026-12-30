@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   RefreshControl,
@@ -71,7 +72,7 @@ export default function CommunityServicesScreen() {
   const [searchText, setSearchText] = useState('');
   const [providers, setProviders] = useState<CommunityProviderPublic[]>([]);
   const [agreements, setAgreements] = useState<CommunityAgreementRecord[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   // Quick agreement creation modal (supports emergency vs scheduled date + note)
@@ -171,7 +172,34 @@ export default function CommunityServicesScreen() {
     }
   };
 
-  if (!flagLoading && !communityEnabled) {
+  if (flagLoading) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+            }
+            activeOpacity={0.75}
+          >
+            <Text style={styles.backText}>←</Text>
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { flex: 1 }]}>บริการชุมชน</Text>
+          <View style={styles.headerRightWrap}>
+            <ScreenGuideHelpButton app="customer" topic="customer_community_services" compact />
+            <SosHeaderButton compact />
+          </View>
+        </View>
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color="#FACC15" />
+          <Text style={styles.loadingText}>กำลังตรวจสอบสถานะบริการชุมชนในพื้นที่ของคุณ...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!communityEnabled) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.topHeader}>
@@ -473,59 +501,64 @@ export default function CommunityServicesScreen() {
         animationType="slide"
         onRequestClose={() => setBookingProvider(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalCard, { paddingBottom: sheetBottomPad }]}>
-            <Text style={styles.modalTitle}>เปิดห้องแชทตกลงงาน (ฟรี 0฿)</Text>
-            <Text style={styles.modalSub}>
-              ช่าง: {bookingProvider?.display_name} • ห้ามโอนมัดจำล่วงหน้าเด็ดขาด (จ่ายกันเองเมื่อเสร็จงาน)
-            </Text>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>เปิดห้องแชทตกลงงาน (ฟรี 0฿)</Text>
+              <Text style={styles.modalSub}>
+                ช่าง: {bookingProvider?.display_name} • ห้ามโอนมัดจำล่วงหน้าเด็ดขาด (จ่ายกันเองเมื่อเสร็จงาน)
+              </Text>
 
-            <Text style={styles.inputLabel}>นัดวันล่วงหน้า (ถ้ามี — ใส่ YYYY-MM-DD หรือเว้นว่าง)</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="เช่น 2026-12-15"
-              placeholderTextColor="#94A3B8"
-              value={scheduleDateInput}
-              onChangeText={setScheduleDateInput}
-            />
+              <Text style={styles.inputLabel}>นัดวันล่วงหน้า (ถ้ามี — ใส่ YYYY-MM-DD หรือเว้นว่าง)</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="เช่น 2026-12-15"
+                placeholderTextColor="#94A3B8"
+                value={scheduleDateInput}
+                onChangeText={setScheduleDateInput}
+              />
 
-            <Text style={styles.inputLabel}>ช่วงราคาหรือค่าอะไหล่เบื้องต้นที่อยากสอบถาม (ไม่บังคับ)</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="เช่น ล้างแอร์ 1 เครื่อง งบราวๆ 500฿"
-              placeholderTextColor="#94A3B8"
-              value={priceNoteInput}
-              onChangeText={setPriceNoteInput}
-            />
+              <Text style={styles.inputLabel}>ช่วงราคาหรือค่าอะไหล่เบื้องต้นที่อยากสอบถาม (ไม่บังคับ)</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="เช่น ล้างแอร์ 1 เครื่อง งบราวๆ 500฿"
+                placeholderTextColor="#94A3B8"
+                value={priceNoteInput}
+                onChangeText={setPriceNoteInput}
+              />
 
-            <Text style={styles.inputLabel}>ข้อความแจ้งอาการ / รายละเอียดหน้างาน</Text>
-            <TextInput
-              style={[styles.modalInput, { height: 74, textAlignVertical: 'top' }]}
-              multiline
-              value={initialMessageInput}
-              onChangeText={setInitialMessageInput}
-            />
+              <Text style={styles.inputLabel}>ข้อความแจ้งอาการ / รายละเอียดหน้างาน</Text>
+              <TextInput
+                style={[styles.modalInput, { height: 74, textAlignVertical: 'top' }]}
+                multiline
+                value={initialMessageInput}
+                onChangeText={setInitialMessageInput}
+              />
 
-            <View style={styles.modalBtnRow}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setBookingProvider(null)}
-                disabled={creatingAgreement}
-              >
-                <Text style={styles.modalCancelText}>ยกเลิก</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalConfirmBtn}
-                onPress={handleCreateAgreement}
-                disabled={creatingAgreement}
-              >
-                <Text style={styles.modalConfirmText}>
-                  {creatingAgreement ? 'กำลังเปิดห้องแชท...' : '💬 เปิดห้องข้อตกลง'}
-                </Text>
-              </TouchableOpacity>
-            </View>
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity
+                  style={styles.modalCancelBtn}
+                  onPress={() => setBookingProvider(null)}
+                  disabled={creatingAgreement}
+                >
+                  <Text style={styles.modalCancelText}>ยกเลิก</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.modalConfirmBtn}
+                  onPress={handleCreateAgreement}
+                  disabled={creatingAgreement}
+                >
+                  <Text style={styles.modalConfirmText}>
+                    {creatingAgreement ? 'กำลังเปิดห้องแชท...' : '💬 เปิดห้องข้อตกลง'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -758,6 +791,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     padding: 20,
+    maxHeight: '90%',
   },
   modalTitle: { fontSize: 17, color: '#0F172A', ...makeFontStyle('900') },
   modalSub: { fontSize: 12, color: '#B91C1C', marginTop: 4, marginBottom: 12, ...makeFontStyle('700') },

@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -107,73 +110,78 @@ export const AccountDeletionModal: React.FC<AccountDeletionModalProps> = ({
       animationType="fade"
       onRequestClose={handleClose}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={styles.box}>
-          <Text style={styles.title}>{copy.title}</Text>
-          <Text style={styles.subtitle}>
-            คุณกำลังจะลบบัญชี{' '}
-            <Text style={styles.accountName}>"{accountLabel}"</Text>{' '}
-            ออกจากระบบ Dumri อย่างถาวร การดำเนินการนี้ไม่สามารถย้อนกลับได้
-          </Text>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <Text style={styles.title}>{copy.title}</Text>
+            <Text style={styles.subtitle}>
+              คุณกำลังจะลบบัญชี{' '}
+              <Text style={styles.accountName}>"{accountLabel}"</Text>{' '}
+              ออกจากระบบ Dumri อย่างถาวร การดำเนินการนี้ไม่สามารถย้อนกลับได้
+            </Text>
 
-          <View style={styles.impactBox}>
-            {copy.impacts.map((line, i) => (
-              <Text key={i} style={styles.impactItem}>
-                {line}
-              </Text>
-            ))}
-          </View>
+            <View style={styles.impactBox}>
+              {copy.impacts.map((line, i) => (
+                <Text key={i} style={styles.impactItem}>
+                  {line}
+                </Text>
+              ))}
+            </View>
 
-          <Text style={styles.label}>เหตุผลในการลบบัญชี (ไม่บังคับ)</Text>
-          <TextInput
-            style={styles.input}
-            placeholder={copy.reasonPlaceholder}
-            placeholderTextColor="#94A3B8"
-            value={reason}
-            onChangeText={setReason}
-            editable={!submitting}
-          />
+            <Text style={styles.label}>เหตุผลในการลบบัญชี (ไม่บังคับ)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={copy.reasonPlaceholder}
+              placeholderTextColor="#94A3B8"
+              value={reason}
+              onChangeText={setReason}
+              editable={!submitting}
+            />
 
-          <Text style={styles.label}>
-            พิมพ์คำว่า{' '}
-            <Text style={styles.keywordHighlight}>{copy.confirmKeyword}</Text>{' '}
-            เพื่อยืนยัน
-          </Text>
-          <TextInput
-            style={[styles.input, styles.confirmInput]}
-            placeholder={`พิมพ์คำว่า ${copy.confirmKeyword}`}
-            placeholderTextColor="#94A3B8"
-            value={confirmText}
-            onChangeText={setConfirmText}
-            editable={!submitting}
-            autoCapitalize="none"
-          />
+            <Text style={styles.label}>
+              พิมพ์คำว่า{' '}
+              <Text style={styles.keywordHighlight}>{copy.confirmKeyword}</Text>{' '}
+              เพื่อยืนยัน
+            </Text>
+            <TextInput
+              style={[styles.input, styles.confirmInput]}
+              placeholder={`พิมพ์คำว่า ${copy.confirmKeyword}`}
+              placeholderTextColor="#94A3B8"
+              value={confirmText}
+              onChangeText={setConfirmText}
+              editable={!submitting}
+              autoCapitalize="none"
+            />
 
-          <View style={styles.actions}>
-            <TouchableOpacity
-              style={styles.cancelBtn}
-              onPress={handleClose}
-              disabled={submitting}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.cancelText}>ยกเลิก</Text>
-            </TouchableOpacity>
+            <View style={styles.actions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={handleClose}
+                disabled={submitting}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.confirmBtn, !canConfirm && styles.confirmBtnDisabled]}
-              onPress={handleConfirm}
-              disabled={!canConfirm}
-              activeOpacity={0.85}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <Text style={styles.confirmText}>{copy.confirmButtonText}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity
+                style={[styles.confirmBtn, !canConfirm && styles.confirmBtnDisabled]}
+                onPress={handleConfirm}
+                disabled={!canConfirm}
+                activeOpacity={0.85}
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.confirmText}>{copy.confirmButtonText}</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -189,6 +197,7 @@ const styles = StyleSheet.create({
   box: {
     width: '100%',
     maxWidth: 440,
+    maxHeight: '90%',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 20,

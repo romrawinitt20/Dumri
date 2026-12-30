@@ -19,6 +19,46 @@ import {
 
 export const STORAGE_KEY_OAUTH_RETURN_ROUTE = 'dumri_oauth_return_route';
 
+const BLOCKED_RETURN_PATHNAMES = new Set([
+  '/admin/login',
+  '/(auth)/login',
+  '/(auth)/register',
+  '/(auth)/forgot-password',
+  '/(auth)/verify-otp',
+  '/pending-approval',
+]);
+
+function isSafeOAuthReturnRoute(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const candidate = raw.trim();
+  if (!candidate || !candidate.startsWith('/') || candidate.startsWith('//')) return null;
+  if (/[\r\n\\]/.test(candidate)) return null;
+  const lower = candidate.toLowerCase();
+  if (lower.startsWith('http') || lower.includes('://')) return null;
+  if (lower === '/auth' || lower.startsWith('/auth/')) return null;
+  const pathOnly = candidate.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  if (BLOCKED_RETURN_PATHNAMES.has(pathOnly)) return null;
+  return candidate;
+}
+
+function isReturnRouteAllowedForRole(route: string, role: string): boolean {
+  const pathOnly = route.split('?')[0].split('#')[0];
+  if (pathOnly.startsWith('/(admin)')) return role === 'admin';
+  if (pathOnly.startsWith('/(merchant)')) return role === 'merchant';
+  if (pathOnly.startsWith('/(rider)')) return role === 'rider';
+  if (pathOnly.startsWith('/(customer)')) return role === 'customer';
+  if (pathOnly === '/(auth)/merchant-register') return role === 'merchant';
+  if (pathOnly === '/(auth)/rider-register') return role === 'rider';
+  if (
+    ['/checkout', '/cart', '/shop', '/laundry', '/ride', '/order', '/laundry-order'].some(
+      (p) => pathOnly === p || pathOnly.startsWith(`${p}/`)
+    )
+  ) {
+    return role === 'customer';
+  }
+  return true;
+}
+
 async function checkPartnerProfileSubmitted(role: 'merchant' | 'rider', userId: number): Promise<boolean> {
   if (!userId || userId <= 0) return false;
   try {
@@ -91,30 +131,33 @@ export default function OAuthCallbackScreen() {
         return;
       }
 
-      // 1. If user initiated Google linking from Merchant/Rider registration form,
-      //    return directly to that form so their name & email are auto-filled cleanly.
+      // 1. Read & ALWAYS consume saved OAuth return route immediately after role-app validation
+      let rawReturnRoute: string | null = null;
       try {
-        const returnRoute = await AsyncStorage.getItem(STORAGE_KEY_OAUTH_RETURN_ROUTE);
-        if (returnRoute) {
+        rawReturnRoute = await AsyncStorage.getItem(STORAGE_KEY_OAUTH_RETURN_ROUTE);
+        if (rawReturnRoute !== null) {
           await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE);
-          if (
-            returnRoute === '/(auth)/merchant-register' ||
-            returnRoute === '/(auth)/rider-register'
-          ) {
-            if (mountedRef.current) {
-              router.replace(returnRoute as any);
-            }
-            return;
-          }
         }
       } catch {}
 
-      if (authedProfile.status === 'suspended') {
+      if (authedProfile.status === 'suspended' || authedProfile.status === 'banned') {
         if (mountedRef.current) router.replace('/pending-approval');
         return;
       }
 
-      // 2. For pending/unverified Merchant or Rider OAuth signups:
+      // 2. If user initiated Google/Apple linking from Merchant/Rider registration form,
+      //    return directly to that form so their name & email are auto-filled cleanly.
+      if (
+        rawReturnRoute === '/(auth)/merchant-register' ||
+        rawReturnRoute === '/(auth)/rider-register'
+      ) {
+        if (mountedRef.current) {
+          router.replace(rawReturnRoute as any);
+        }
+        return;
+      }
+
+      // 3. For pending/unverified Merchant or Rider OAuth signups:
       //    route to registration form if KYC profile is not yet submitted,
       //    or to /pending-approval if already submitted and awaiting Admin review.
       if (
@@ -130,6 +173,15 @@ export default function OAuthCallbackScreen() {
           return;
         }
         router.replace('/pending-approval');
+        return;
+      }
+
+      // 4. Safe internal return route (e.g. originating checkout/shop route after Web OAuth)
+      const safeReturnRoute = isSafeOAuthReturnRoute(rawReturnRoute);
+      if (safeReturnRoute && isReturnRouteAllowedForRole(safeReturnRoute, authedProfile.role)) {
+        if (mountedRef.current) {
+          router.replace(safeReturnRoute as any);
+        }
         return;
       }
 

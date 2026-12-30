@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { useUserLocation, isLocatingPlaceholder } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
@@ -410,9 +411,61 @@ function GoldShimmerButton({
   );
 }
 
+const STORAGE_KEY_OAUTH_RETURN_ROUTE = 'dumri_oauth_return_route';
+
+const BLOCKED_RETURN_PATHNAMES = new Set([
+  '/admin/login',
+  '/(auth)/login',
+  '/(auth)/register',
+  '/(auth)/forgot-password',
+  '/(auth)/verify-otp',
+  '/pending-approval',
+]);
+
+function isSafeOAuthReturnRoute(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const candidate = raw.trim();
+  if (!candidate || !candidate.startsWith('/') || candidate.startsWith('//')) return null;
+  if (/[\r\n\\]/.test(candidate)) return null;
+  const lower = candidate.toLowerCase();
+  if (lower.startsWith('http') || lower.includes('://')) return null;
+  if (lower === '/auth' || lower.startsWith('/auth/')) return null;
+  const pathOnly = candidate.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  if (BLOCKED_RETURN_PATHNAMES.has(pathOnly)) return null;
+  return candidate;
+}
+
+function isReturnRouteAllowedForRole(route: string, role: string): boolean {
+  const pathOnly = route.split('?')[0].split('#')[0];
+  if (pathOnly.startsWith('/(admin)')) return role === 'admin';
+  if (pathOnly.startsWith('/(merchant)')) return role === 'merchant';
+  if (pathOnly.startsWith('/(rider)')) return role === 'rider';
+  if (pathOnly.startsWith('/(customer)')) return role === 'customer';
+  if (pathOnly === '/(auth)/merchant-register') return role === 'merchant';
+  if (pathOnly === '/(auth)/rider-register') return role === 'rider';
+  if (
+    ['/checkout', '/cart', '/shop', '/laundry', '/ride', '/order', '/laundry-order'].some(
+      (p) => pathOnly === p || pathOnly.startsWith(`${p}/`)
+    )
+  ) {
+    return role === 'customer';
+  }
+  return true;
+}
+
 export default function LoginScreen({ initialMode }: { initialMode?: 'login' | 'register' } = {}) {
   const router = useRouter();
-  const params = useLocalSearchParams<{ mode?: 'login' | 'register'; phone?: string; role?: string }>();
+  const params = useLocalSearchParams<{
+    mode?: 'login' | 'register';
+    phone?: string;
+    role?: string;
+    returnTo?: string;
+    next?: string;
+  }>();
+  const rawReturnParam = Array.isArray(params.returnTo)
+    ? params.returnTo[0]
+    : params.returnTo || (Array.isArray(params.next) ? params.next[0] : params.next);
+  const safeReturnRouteParam = isSafeOAuthReturnRoute(rawReturnParam);
   const [mode, setMode] = useState<'login' | 'register'>(
     initialMode || (params.mode === 'register' ? 'register' : 'login')
   );
@@ -475,6 +528,26 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       useNativeDriver: USE_NATIVE_DRIVER,
     }).start();
   }, [mode, modeSlideAnim]);
+
+  useEffect(() => {
+    if (safeReturnRouteParam) {
+      void AsyncStorage.setItem(STORAGE_KEY_OAUTH_RETURN_ROUTE, safeReturnRouteParam).catch(() => {});
+    }
+  }, [safeReturnRouteParam]);
+
+  const consumeSafeReturnRoute = async (role: string): Promise<string | null> => {
+    try {
+      const stored = await AsyncStorage.getItem(STORAGE_KEY_OAUTH_RETURN_ROUTE);
+      if (stored !== null) {
+        await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE).catch(() => {});
+      }
+      const safe = isSafeOAuthReturnRoute(stored || safeReturnRouteParam);
+      if (safe && isReturnRouteAllowedForRole(safe, role)) {
+        return safe;
+      }
+    } catch {}
+    return null;
+  };
 
   useEffect(() => {
     if (isSingleRoleApp && APP_VARIANT === 'admin') {
@@ -548,7 +621,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
         return;
       }
 
-      if (authedProfile.status === 'suspended') {
+      if (authedProfile.status === 'suspended' || authedProfile.status === 'banned') {
+        await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE).catch(() => {});
         router.replace('/pending-approval');
         return;
       }
@@ -569,6 +643,12 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
           }
         }
         router.replace('/pending-approval');
+        return;
+      }
+
+      const returnTarget = await consumeSafeReturnRoute(authedProfile.role);
+      if (returnTarget) {
+        router.replace(returnTarget as any);
         return;
       }
 
@@ -632,9 +712,13 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     const providerTitle = 'Google';
     setOauthLoadingProvider(provider);
     try {
+      if (safeReturnRouteParam) {
+        await AsyncStorage.setItem(STORAGE_KEY_OAUTH_RETURN_ROUTE, safeReturnRouteParam).catch(() => {});
+      }
       const authedProfile = await signInWithOAuthProvider(provider, effectiveRole);
       if (authedProfile) {
         if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
+          await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE).catch(() => {});
           await signOut();
           showAlert(
             tr('บัญชีไม่ตรงกับแอปนี้', 'Account App Mismatch'),
@@ -645,7 +729,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
           );
           return;
         }
-        if (authedProfile.status === 'suspended') {
+        if (authedProfile.status === 'suspended' || authedProfile.status === 'banned') {
+          await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE).catch(() => {});
           router.replace('/pending-approval');
           return;
         }
@@ -663,6 +748,11 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
             return;
           }
           router.replace('/pending-approval');
+          return;
+        }
+        const returnTarget = await consumeSafeReturnRoute(authedProfile.role);
+        if (returnTarget) {
+          router.replace(returnTarget as any);
           return;
         }
         if (authedProfile.role === 'merchant') {
@@ -704,9 +794,13 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     }
     setOauthLoadingProvider('apple');
     try {
+      if (safeReturnRouteParam) {
+        await AsyncStorage.setItem(STORAGE_KEY_OAUTH_RETURN_ROUTE, safeReturnRouteParam).catch(() => {});
+      }
       const authedProfile = await signInWithApple(effectiveRole);
       if (authedProfile) {
         if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
+          await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE).catch(() => {});
           await signOut();
           showAlert(
             tr('บัญชีไม่ตรงกับแอปนี้', 'Account App Mismatch'),
@@ -717,7 +811,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
           );
           return;
         }
-        if (authedProfile.status === 'suspended') {
+        if (authedProfile.status === 'suspended' || authedProfile.status === 'banned') {
+          await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_ROUTE).catch(() => {});
           router.replace('/pending-approval');
           return;
         }
@@ -735,6 +830,11 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
             return;
           }
           router.replace('/pending-approval');
+          return;
+        }
+        const returnTarget = await consumeSafeReturnRoute(authedProfile.role);
+        if (returnTarget) {
+          router.replace(returnTarget as any);
           return;
         }
         if (authedProfile.role === 'merchant') {
@@ -858,7 +958,9 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
               } else if (effectiveRole === 'rider') {
                 router.replace('/(auth)/rider-register');
               } else {
-                router.replace('/(customer)');
+                void consumeSafeReturnRoute(newProf.role).then((returnTarget) => {
+                  router.replace((returnTarget || '/(customer)') as any);
+                });
               }
             },
           },

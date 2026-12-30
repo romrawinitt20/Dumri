@@ -34,6 +34,7 @@ import {
   requestOrderRefund,
 } from '../src/services/orderService';
 import { DemoStore } from '../src/services/demoStore';
+import { HomePreloadService } from '../src/services/homePreloadService';
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
@@ -342,6 +343,14 @@ export default function OrderTrackingScreen() {
       } else {
         await AsyncStorage.removeItem(`dumri_fav_shop_${merchantUserId}`);
       }
+      const existingFavs = HomePreloadService.getCachedFavoriteShopIdsSync() ?? new Set<string>();
+      const nextFavs = new Set(existingFavs);
+      if (next) {
+        nextFavs.add(String(merchantUserId));
+      } else {
+        nextFavs.delete(String(merchantUserId));
+      }
+      HomePreloadService.setCachedFavoriteShopIdsSync(nextFavs);
     } catch {}
   };
 
@@ -847,14 +856,89 @@ export default function OrderTrackingScreen() {
   const effectiveTrackingOrderId = leadSurvivingBundleStop?.id
     ? Number(leadSurvivingBundleStop.id)
     : orderId;
+  const summaryBundleOrders = isBundleOrder
+    ? activeBundleOrders.length > 0
+      ? activeBundleOrders
+      : bundleOrders
+    : [];
   const bundlePayableTotal = isBundleOrder
     ? Number(
-        o.bundle_payable_total ??
-          order.bundle_payable_total ??
-          activeBundleOrders.reduce((s: number, bo: any) => s + Number(bo?.total_amount || 0), 0)
+        (activeBundleOrders.length > 0
+          ? o.bundle_payable_total ??
+            order.bundle_payable_total ??
+            activeBundleOrders.reduce((s: number, bo: any) => s + Number(bo?.total_amount || 0), 0)
+          : bundleOrders.reduce((s: number, bo: any) => s + Number(bo?.total_amount || 0), 0))
       )
     : totalAmount;
-  const effectivePayableAmount = isBundleOrder ? bundlePayableTotal : totalAmount;
+  const summarySubtotal = isBundleOrder
+    ? Number(
+        summaryBundleOrders
+          .reduce((s: number, bo: any) => {
+            const sub = bo?.subtotal;
+            if (sub !== undefined && sub !== null && Number.isFinite(Number(sub))) {
+              return s + Number(sub);
+            }
+            const boItemList = Array.isArray(bo?.items) ? bo.items : [];
+            return (
+              s +
+              boItemList.reduce(
+                (iSum: number, it: any) =>
+                  iSum + (Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1)),
+                0
+              )
+            );
+          }, 0)
+          .toFixed(2)
+      )
+    : subtotal;
+  const summaryDeliveryFee = isBundleOrder
+    ? Number(
+        summaryBundleOrders
+          .reduce((s: number, bo: any) => s + Number(bo?.delivery_fee ?? 0), 0)
+          .toFixed(2)
+      )
+    : deliveryFee;
+  const summaryPlatformFee = isBundleOrder
+    ? Number(
+        summaryBundleOrders
+          .reduce((s: number, bo: any) => s + Number(bo?.platform_fee ?? 0), 0)
+          .toFixed(2)
+      )
+    : platformFee;
+  const sumBundleMerchantDiscount = isBundleOrder
+    ? Number(
+        summaryBundleOrders
+          .reduce((s: number, bo: any) => s + Number(bo?.merchant_discount_amount ?? 0), 0)
+          .toFixed(2)
+      )
+    : 0;
+  const summaryMerchantDiscount = isBundleOrder
+    ? sumBundleMerchantDiscount > 0
+      ? sumBundleMerchantDiscount
+      : merchantDiscount
+    : merchantDiscount;
+  const sumBundleCoinDiscount = isBundleOrder
+    ? Number(
+        summaryBundleOrders
+          .reduce((s: number, bo: any) => s + Number(bo?.coin_discount_amount ?? 0), 0)
+          .toFixed(2)
+      )
+    : 0;
+  const summaryCoinDiscount = isBundleOrder
+    ? sumBundleCoinDiscount > 0
+      ? sumBundleCoinDiscount
+      : coinDiscount
+    : coinDiscount;
+  const sumBundleCoinRedeemed = isBundleOrder
+    ? summaryBundleOrders.reduce((s: number, bo: any) => s + Number(bo?.coin_redeemed ?? 0), 0)
+    : 0;
+  const summaryCoinRedeemed = isBundleOrder
+    ? sumBundleCoinRedeemed > 0
+      ? sumBundleCoinRedeemed
+      : coinRedeemed
+    : coinRedeemed;
+  const summaryTotalAmount = isBundleOrder ? bundlePayableTotal : totalAmount;
+  const effectivePayableAmount = summaryTotalAmount;
   const dropAddress = o.drop_address || order.drop_address || o.delivery_address || order.delivery_address || tr('ที่อยู่จัดส่งของคุณ', 'Your delivery address');
   const dropDetail = o.drop_detail || order.drop_detail;
   const contactPhone = o.contact_phone || order.contact_phone || '';
@@ -982,10 +1066,26 @@ export default function OrderTrackingScreen() {
     if (refundSubmitting) return;
     try {
       setRefundSubmitting(true);
-      await requestOrderRefund(
-        orderId,
-        refundReasonInput.trim() || 'ขอคืนเงินออเดอร์ที่ถูกยกเลิกหลังชำระเงินแล้ว'
-      );
+      const reasonText =
+        refundReasonInput.trim() || 'ขอคืนเงินออเดอร์ที่ถูกยกเลิกหลังชำระเงินแล้ว';
+      if (isBundleOrder) {
+        const eligibleStops = bundleOrders.filter(
+          (bo: any) =>
+            bo?.payment_status === 'paid' &&
+            bo?.payment_method !== 'cash' &&
+            ['cancelled', 'merchant_rejected'].includes(String(bo?.status || '')) &&
+            !bo?.refund_status
+        );
+        if (eligibleStops.length > 0) {
+          for (const bo of eligibleStops) {
+            await requestOrderRefund(Number(bo.id), reasonText);
+          }
+        } else {
+          await requestOrderRefund(orderId, reasonText);
+        }
+      } else {
+        await requestOrderRefund(orderId, reasonText);
+      }
       setShowRefundModal(false);
       setRefundReasonInput('');
       await loadOrder();
@@ -2103,52 +2203,111 @@ export default function OrderTrackingScreen() {
               : tr('รายการอาหาร', 'Order Items')}
           </Text>
 
-          {orderItems.map((it: any, idx: number) => {
-            const lineTotal = Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
-            return (
-              <View key={idx} style={styles.orderItemRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.orderItemName}>
-                    {it.quantity}x {it.item_name || it.name}
-                  </Text>
-                  {Array.isArray(it.options) && it.options.length > 0 && (
-                    <Text style={styles.orderItemOptions}>
-                      {it.options
-                        .map((opt: any) =>
-                          translateFoodOptionText(
-                            typeof opt === 'string' ? opt : opt.name || String(opt),
-                            language
-                          )
-                        )
-                        .join(', ')}
+          {isBundleOrder
+            ? summaryBundleOrders.map((bo: any, bIdx: number) => {
+                const boItems =
+                  Array.isArray(bo?.items) && bo.items.length > 0
+                    ? bo.items
+                    : Number(bo?.id) === Number(orderId)
+                    ? orderItems
+                    : [];
+                return (
+                  <View key={`summary-shop-${bo?.id || bIdx}`} style={{ marginBottom: 8 }}>
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        color: '#B45309',
+                        marginBottom: 4,
+                        ...makeFontStyle('800'),
+                      }}
+                      numberOfLines={1}
+                    >
+                      🏪 {tr(`จุดรับ ${bo?.bundle_sequence || bIdx + 1}`, `Stop ${bo?.bundle_sequence || bIdx + 1}`)}:{' '}
+                      {bo?.shop_name || tr('ร้านค้า', 'Store')}
                     </Text>
-                  )}
-                  {it.note && (
-                    <Text style={styles.orderItemNote}>"{it.note}"</Text>
-                  )}
-                </View>
-                <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
-              </View>
-            );
-          })}
+                    {boItems.map((it: any, idx: number) => {
+                      const lineTotal =
+                        Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
+                      return (
+                        <View key={`${bo?.id || bIdx}-${idx}`} style={styles.orderItemRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.orderItemName}>
+                              {it.quantity}x {it.item_name || it.name}
+                            </Text>
+                            {Array.isArray(it.options) && it.options.length > 0 && (
+                              <Text style={styles.orderItemOptions}>
+                                {it.options
+                                  .map((opt: any) =>
+                                    translateFoodOptionText(
+                                      typeof opt === 'string' ? opt : opt.name || String(opt),
+                                      language
+                                    )
+                                  )
+                                  .join(', ')}
+                              </Text>
+                            )}
+                            {it.note && <Text style={styles.orderItemNote}>"{it.note}"</Text>}
+                          </View>
+                          <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                );
+              })
+            : orderItems.map((it: any, idx: number) => {
+                const lineTotal = Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
+                return (
+                  <View key={idx} style={styles.orderItemRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.orderItemName}>
+                        {it.quantity}x {it.item_name || it.name}
+                      </Text>
+                      {Array.isArray(it.options) && it.options.length > 0 && (
+                        <Text style={styles.orderItemOptions}>
+                          {it.options
+                            .map((opt: any) =>
+                              translateFoodOptionText(
+                                typeof opt === 'string' ? opt : opt.name || String(opt),
+                                language
+                              )
+                            )
+                            .join(', ')}
+                        </Text>
+                      )}
+                      {it.note && (
+                        <Text style={styles.orderItemNote}>"{it.note}"</Text>
+                      )}
+                    </View>
+                    <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
+                  </View>
+                );
+              })}
 
           <View style={styles.divider} />
 
           {/* Pricing calculations */}
           <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>{tr('ค่าอาหาร', 'Subtotal')}</Text>
+            <Text style={styles.priceLabel}>
+              {isBundleOrder
+                ? tr(`ค่าอาหารรวม (${summaryBundleOrders.length} ร้าน)`, `Subtotal (${summaryBundleOrders.length} stores)`)
+                : tr('ค่าอาหาร', 'Subtotal')}
+            </Text>
             <Text style={styles.priceVal}>
-              {merchantDiscount > 0 ? Number((subtotal + merchantDiscount).toFixed(2)) : subtotal} ฿
+              {summaryMerchantDiscount > 0
+                ? Number((summarySubtotal + summaryMerchantDiscount).toFixed(2))
+                : summarySubtotal}{' '}
+              ฿
             </Text>
           </View>
-          {merchantDiscount > 0 && (
+          {summaryMerchantDiscount > 0 && (
             <View style={styles.priceRow}>
               <Text style={[styles.priceLabel, { color: '#16A34A', flex: 1, marginRight: 8 }]} numberOfLines={1}>
                 {merchantPromoTitle
                   ? tr(`🔥 ส่วนลดโปรโมชั่นร้านค้า (${merchantPromoTitle})`, `🔥 Store Promo (${merchantPromoTitle})`)
                   : tr('🔥 ส่วนลดโปรโมชั่นร้านค้า', '🔥 Store Promotion Discount')}
               </Text>
-              <Text style={[styles.priceVal, { color: '#16A34A' }]}>-{merchantDiscount} ฿</Text>
+              <Text style={[styles.priceVal, { color: '#16A34A' }]}>-{summaryMerchantDiscount} ฿</Text>
             </View>
           )}
           {merchantFreeGift ? (
@@ -2171,25 +2330,27 @@ export default function OrderTrackingScreen() {
             <Text style={styles.priceLabel}>
               {isSelfPickupOrder
                 ? tr('ค่ารับเองที่ร้าน (Self Pick-up)', 'Self Pick-up Fee')
+                : isBundleOrder
+                ? tr(`ค่าจัดส่งรวม (${summaryBundleOrders.length} ร้าน)`, `Total Delivery Fee (${summaryBundleOrders.length} stores)`)
                 : tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}
             </Text>
             <Text style={styles.priceVal}>
-              {isSelfPickupOrder && deliveryFee === 0 ? tr('ฟรี (0 ฿)', 'Free (0 ฿)') : `${deliveryFee} ฿`}
+              {isSelfPickupOrder && summaryDeliveryFee === 0 ? tr('ฟรี (0 ฿)', 'Free (0 ฿)') : `${summaryDeliveryFee} ฿`}
             </Text>
           </View>
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>{tr('ค่าระบบ', 'Platform Fee')}</Text>
-            <Text style={styles.priceVal}>{platformFee} ฿</Text>
+            <Text style={styles.priceVal}>{summaryPlatformFee} ฿</Text>
           </View>
-          {coinDiscount > 0 ? (
+          {summaryCoinDiscount > 0 ? (
             <View style={styles.priceRow}>
               <Text style={[styles.priceLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
                 {tr(
-                  `🪙 ส่วนลดเหรียญดำริ (${coinRedeemed > 0 ? `${coinRedeemed} เหรียญ` : 'DUMRI Coin'})`,
-                  `🪙 DUMRI Coin Discount (${coinRedeemed > 0 ? `${coinRedeemed} coins` : 'Coin'})`
+                  `🪙 ส่วนลดเหรียญดำริ (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} เหรียญ` : 'DUMRI Coin'})`,
+                  `🪙 DUMRI Coin Discount (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} coins` : 'Coin'})`
                 )}
               </Text>
-              <Text style={[styles.priceVal, { color: '#B45309' }]}>-{coinDiscount} ฿</Text>
+              <Text style={[styles.priceVal, { color: '#B45309' }]}>-{summaryCoinDiscount} ฿</Text>
             </View>
           ) : canRedeemCoinsOnOrder ? (
             <View
@@ -2237,7 +2398,7 @@ export default function OrderTrackingScreen() {
           <View style={styles.divider} />
           <View style={styles.priceTotalRow}>
             <Text style={styles.priceTotalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
-            <Text style={styles.priceTotalVal}>฿{totalAmount}</Text>
+            <Text style={styles.priceTotalVal}>฿{summaryTotalAmount}</Text>
           </View>
           <View style={styles.paymentMethodRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
@@ -2652,8 +2813,8 @@ export default function OrderTrackingScreen() {
             </Text>
             <Text style={styles.modalSub}>
               {tr(
-                `ยอดที่ชำระแล้ว ฿${totalAmount.toLocaleString()} — ระบบจะส่งเรื่องให้แอดมินตรวจสอบและโอนเงินคืนให้คุณโดยเร็วที่สุด`,
-                `Paid amount ฿${totalAmount.toLocaleString()} — Admin will review and transfer your refund shortly.`
+                `ยอดที่ชำระแล้ว ฿${summaryTotalAmount.toLocaleString()} — ระบบจะส่งเรื่องให้แอดมินตรวจสอบและโอนเงินคืนให้คุณโดยเร็วที่สุด`,
+                `Paid amount ฿${summaryTotalAmount.toLocaleString()} — Admin will review and transfer your refund shortly.`
               )}
             </Text>
             <TextInput

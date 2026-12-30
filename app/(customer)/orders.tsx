@@ -24,6 +24,7 @@ import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import type { OrderStatus } from '../../src/types/database.types';
 import { useLanguage } from '../../src/context/LanguageContext';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 
 type OrderListItem = {
   id: number;
@@ -54,6 +55,9 @@ type OrderListItem = {
 
 // Module-level SWR cache keyed by customerId so revisiting Orders renders in 0 ms
 const customerOrdersCache = new Map<number, OrderListItem[]>();
+registerScreenCacheClearer('customer:orders', () => {
+  customerOrdersCache.clear();
+});
 
 export default function CustomerOrdersScreen() {
   const router = useRouter();

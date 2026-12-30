@@ -17,7 +17,7 @@ import {
   Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import {
@@ -101,6 +101,7 @@ import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdow
 import { resolveAdminMapShopVisual } from '../../src/constants/storeCategories';
 import { getMerchantGpTier } from '../../src/utils/pricing';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 
 type AdminDashboardSnapshot = {
   stats: {
@@ -148,10 +149,27 @@ type AdminDashboardSnapshot = {
 };
 
 const adminDashboardCache = new Map<string, AdminDashboardSnapshot>();
+registerScreenCacheClearer('adminDashboardCache', () => {
+  adminDashboardCache.clear();
+});
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
+  const routeParams = useLocalSearchParams<{ tab?: string }>();
   const { signOut, profile, adminAccess } = useAuth();
+  const handledSlipsTabParamRef = useRef<string | null>(null);
+  const rawRouteTab = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
+  useEffect(() => {
+    if (rawRouteTab !== 'slips') {
+      handledSlipsTabParamRef.current = null;
+      return;
+    }
+    if (!adminAccess || handledSlipsTabParamRef.current === 'slips') return;
+    if (isAllowedAdminPathname('/(admin)/verify', adminAccess)) {
+      handledSlipsTabParamRef.current = 'slips';
+      router.push('/(admin)/verify?tab=slips' as any);
+    }
+  }, [rawRouteTab, adminAccess, router]);
   const isInvestorOnly = adminAccess?.sub_role === 'investor';
   const isNotSuperAdmin = Boolean(adminAccess && adminAccess.sub_role !== 'super_admin');
   const sheetBottomPad = useSafeSheetPadding(16);

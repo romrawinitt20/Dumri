@@ -90,9 +90,12 @@ check('3. Rider _layout uses custom tabBar hiding guide full-screen with all 4 v
 
 check('4. Rider guide.tsx handles params.topic, params.q, and params.from === "hub" cleanly', () => {
   assert.ok(
-    riderGuide.includes("params.from === 'hub'") &&
-      riderGuide.includes('[params.topic, params.q, params.from]'),
-    'guide.tsx useEffect must reset to visual tab when opened with from=hub'
+    (riderGuide.includes("params.from === 'hub'") &&
+      riderGuide.includes('[params.topic, params.q, params.from]')) ||
+      (riderGuide.includes('[normalizedTopic, params.q, params.from]') &&
+        riderGuide.includes("setActiveTab('visual');") &&
+        riderGuide.includes("setQuery('');")),
+    'guide.tsx useEffect must reset to visual tab when opened without topic/q (or with from=hub)'
   );
   assert.ok(
     helpBtn.includes("pathname: '/(rider)/guide'"),

@@ -49,6 +49,10 @@ export const DEFAULT_SCHEDULE: MerchantDailySchedule = {
 export class MerchantScheduleService {
   private static lastSyncedDbOpen = new Map<number, boolean>();
 
+  static clearMemoryCache(): void {
+    this.lastSyncedDbOpen.clear();
+  }
+
   private static getStorageKey(merchantId: number) {
     return `dumri_merchant_schedule_${merchantId}`;
   }

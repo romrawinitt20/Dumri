@@ -96,10 +96,19 @@ export function resolveMerchantNotificationRoute(
   const payload = data && typeof data === 'object' ? data : {};
   const chatRoute = resolveChatNotificationRoute(payload, 'merchant');
   if (chatRoute) return chatRoute;
+  const eventStr = String(payload.event || '').trim().toLowerCase();
+  const serviceTypeStr = String(payload.service_type || '').trim().toLowerCase();
   const tag = String(payload.event || payload.type || payload.service_type || '')
     .trim()
     .toLowerCase();
-  if (businessType === 'laundry' || tag.includes('laundry')) {
+  const laundryOrderId = Number(payload.laundry_order_id ?? payload.laundryOrderId ?? 0);
+  if (
+    businessType === 'laundry' ||
+    laundryOrderId > 0 ||
+    serviceTypeStr === 'laundry' ||
+    eventStr.startsWith('laundry_') ||
+    tag.includes('laundry')
+  ) {
     return '/(merchant)/laundry';
   }
   return '/(merchant)/orders';
@@ -114,13 +123,26 @@ export function resolveRiderNotificationRoute(
   const tag = String(payload.event || payload.type || '')
     .trim()
     .toLowerCase();
+  const orderId = Number(payload.order_id ?? payload.orderId ?? 0);
+  if (
+    tag.startsWith('rider_topup') ||
+    tag.includes('topup') ||
+    tag.includes('wallet') ||
+    tag.includes('bonus') ||
+    tag.includes('claim_code') ||
+    (tag === 'payment' && !(orderId > 0))
+  ) {
+    return '/(rider)/wallet';
+  }
   if (
     tag.includes('food_ready') ||
     tag.includes('ready_for_pickup') ||
     tag.includes('chat') ||
     tag.includes('active_job')
   ) {
-    return '/(rider)/active-job';
+    return orderId > 0
+      ? `/(rider)/active-job?orderId=${String(orderId)}`
+      : '/(rider)/active-job';
   }
   return '/(rider)';
 }
@@ -195,6 +217,19 @@ export function resolveCustomerNotificationRoute(
     String(payload.action_url || payload.actionUrl || '').trim() === '/sos'
   ) {
     return incidentId > 0 ? `/sos?incidentId=${incidentId}` : '/sos';
+  }
+
+  const complaintId = Number(
+    payload.complaint_id ?? payload.complaintId ?? payload.ticket_id ?? payload.ticketId ?? 0
+  );
+  if (complaintId > 0 || tag.includes('complaint') || tag.includes('ticket')) {
+    return '/(customer)/support';
+  }
+  if (tag.includes('community')) {
+    return '/community';
+  }
+  if (tag.includes('coin')) {
+    return '/(customer)/profile';
   }
 
   const laundryId = Number(payload.laundry_order_id ?? payload.laundryOrderId ?? 0);

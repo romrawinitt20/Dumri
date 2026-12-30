@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Image,
+  KeyboardAvoidingView,
   Modal,
   TextInput,
   Platform,
@@ -50,6 +51,7 @@ import {
   getPromotionTypeLabel,
 } from '../src/services/promotionService';
 import { DemoStore } from '../src/services/demoStore';
+import { HomePreloadService } from '../src/services/homePreloadService';
 import { CleanLineIcon } from '../src/components/CustomerGrabIcons';
 import { makeFontStyle } from '../src/theme/typography';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
@@ -471,6 +473,14 @@ export default function ShopDetailScreen() {
     setIsFavorite(next);
     try {
       await AsyncStorage.setItem(`dumri_fav_shop_${liveMerchant.id}`, next ? 'true' : 'false');
+      const existingFavs = HomePreloadService.getCachedFavoriteShopIdsSync() ?? new Set<string>();
+      const nextFavs = new Set(existingFavs);
+      if (next) {
+        nextFavs.add(String(liveMerchant.id));
+      } else {
+        nextFavs.delete(String(liveMerchant.id));
+      }
+      HomePreloadService.setCachedFavoriteShopIdsSync(nextFavs);
     } catch {}
   };
 
@@ -499,6 +509,9 @@ export default function ShopDetailScreen() {
   const [itemNote, setItemNote] = useState('');
   const [menuItems, setMenuItems] = useState<MenuItem[]>(
     () => (hasValidShopId ? MenuService.getCachedMenuItemsSync(numericShopId) ?? [] : [])
+  );
+  const [loadingMenu, setLoadingMenu] = useState<boolean>(
+    () => hasValidShopId && !MenuService.getCachedMenuItemsSync(numericShopId)
   );
   const [activePromotions, setActivePromotions] = useState<StorePromotion[]>([]);
   const [selectedPromo, setSelectedPromo] = useState<StorePromotion | null>(null);
@@ -541,12 +554,17 @@ export default function ShopDetailScreen() {
     let isMounted = true;
     if (!hasValidShopId) {
       setMenuItems([]);
+      setLoadingMenu(false);
       return;
     }
 
     const cachedMenu = MenuService.getCachedMenuItemsSync(numericShopId);
     if (cachedMenu) {
       setMenuItems(cachedMenu);
+      setLoadingMenu(false);
+    } else {
+      setMenuItems([]);
+      setLoadingMenu(true);
     }
 
     (async () => {
@@ -595,12 +613,15 @@ export default function ShopDetailScreen() {
         }
       } catch {
         if (isMounted) setMenuItems([]);
+      } finally {
+        if (isMounted) setLoadingMenu(false);
       }
     })();
 
     const unsubscribe = MenuService.subscribe((updated: MenuItem[], updatedMerchantId?: number) => {
       if (isMounted && updated && updatedMerchantId === numericShopId) {
         setMenuItems(updated);
+        setLoadingMenu(false);
       }
     });
 
@@ -1463,7 +1484,14 @@ export default function ShopDetailScreen() {
 
               {/* Menu Items List */}
               <View style={styles.menuListWrap}>
-                {filteredMenuItems.length === 0 ? (
+                {loadingMenu && menuItems.length === 0 ? (
+                  <View style={{ paddingVertical: 28, alignItems: 'center', gap: 8 }}>
+                    <ActivityIndicator size="small" color="#FACC15" />
+                    <Text style={{ fontSize: 14, color: '#6B7280' }}>
+                      {tr('กำลังโหลดรายการเมนู...', 'Loading menu items...')}
+                    </Text>
+                  </View>
+                ) : filteredMenuItems.length === 0 ? (
                   <View style={{ paddingVertical: 28, alignItems: 'center' }}>
                     <Text style={{ fontSize: 14, color: '#6B7280' }}>
                       {tr('ไม่พบรายการอาหารที่ตรงกับคำค้นหา', 'No matching menu items found')}
@@ -1750,7 +1778,10 @@ export default function ShopDetailScreen() {
         animationType="slide"
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
             {selectedItem && (
               <>
@@ -1925,7 +1956,7 @@ export default function ShopDetailScreen() {
               </>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Merchant Promotion Detail Modal */}

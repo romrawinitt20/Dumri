@@ -63,6 +63,9 @@ import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import { SosHeaderButton, SosHomeEmergencyBar } from '../../src/components/SosHeaderButton';
 import { useLanguage } from '../../src/context/LanguageContext';
 import { LanguageTogglePill } from '../../src/components/LanguageTogglePill';
+import { isSingleRoleApp } from '../../src/config/appVariant';
+import { resolveCustomerNotificationRoute } from '../../src/utils/notificationDeepLink';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 
 interface RestaurantCardItem {
   id: string;
@@ -98,6 +101,12 @@ let cachedHomeRestaurants: RestaurantCardItem[] | null = null;
 let cachedHomeActiveOrderByCustomer: { customerId: number; order: any | null } | null = null;
 let cachedFavoriteShopIds: Set<string> | null = null;
 
+registerScreenCacheClearer('customer:home', () => {
+  cachedHomeRestaurants = null;
+  cachedHomeActiveOrderByCustomer = null;
+  cachedFavoriteShopIds = null;
+});
+
 import {
   CUSTOMER_SHOP_CATEGORY_FILTERS,
   inferStoreCategoryGroup,
@@ -110,6 +119,8 @@ export interface CustomerNotificationItem {
   message: string;
   time: string;
   type: 'order' | 'coin' | 'promo' | 'system';
+  rawType?: string;
+  data?: Record<string, any>;
   is_read: boolean;
   orderId?: number | string;
 }
@@ -257,6 +268,8 @@ export default function CustomerHomeScreen() {
           message: r.body,
           time: formatCustomerNotifTime(r.created_at, language),
           type: mappedType,
+          rawType: String(r.type || ''),
+          data: r.data && typeof r.data === 'object' ? r.data : undefined,
           is_read: Boolean(r.is_read),
           orderId: r.data?.order_id ?? r.data?.orderId ?? undefined,
         };
@@ -363,12 +376,30 @@ export default function CustomerHomeScreen() {
       await markSingleUserNotificationRead(uid, item.id);
     }
 
-    if (item.orderId) {
-      setNotifModalVisible(false);
-      router.push(`/order?id=${item.orderId}` as any);
-    } else if (item.type === 'order') {
-      setNotifModalVisible(false);
-      router.push('/(customer)/orders');
+    const payload: Record<string, any> = {
+      ...(item.data || {}),
+      type: item.data?.type || item.rawType || item.type,
+      ...(item.orderId ? { order_id: item.data?.order_id ?? item.data?.orderId ?? item.orderId } : {}),
+    };
+    const tag = String(payload.event || payload.type || payload.client_type || '').toLowerCase();
+    const hasDeepLinkTarget =
+      Boolean(
+        payload.order_id ||
+          payload.orderId ||
+          payload.laundry_order_id ||
+          payload.laundryOrderId ||
+          payload.incident_id ||
+          payload.incidentId
+      ) ||
+      item.type === 'order' ||
+      tag.includes('chat') ||
+      tag.includes('laundry') ||
+      tag.includes('sos');
+
+    setNotifModalVisible(false);
+    if (hasDeepLinkTarget) {
+      const targetRoute = resolveCustomerNotificationRoute(payload);
+      router.push(targetRoute as any);
     }
   };
 
@@ -839,15 +870,17 @@ export default function CustomerHomeScreen() {
                   </Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity
-                style={styles.openShopNowBtn}
-                onPress={() => router.push('/(auth)/merchant-register')}
-                activeOpacity={0.88}
-              >
-                <Text style={styles.openShopNowBtnText}>
-                  {tr('＋ สมัครเปิดร้านค้ากับ DUMRI', '＋ Become a DUMRI Merchant')}
-                </Text>
-              </TouchableOpacity>
+              {!isSingleRoleApp && (
+                <TouchableOpacity
+                  style={styles.openShopNowBtn}
+                  onPress={() => router.push('/(auth)/merchant-register')}
+                  activeOpacity={0.88}
+                >
+                  <Text style={styles.openShopNowBtnText}>
+                    {tr('＋ สมัครเปิดร้านค้ากับ DUMRI', '＋ Become a DUMRI Merchant')}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : (
             <>
@@ -1447,15 +1480,17 @@ export default function CustomerHomeScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity
-              style={styles.openShopNowBtn}
-              onPress={() => router.push('/(auth)/merchant-register')}
-              activeOpacity={0.88}
-            >
-              <Text style={styles.openShopNowBtnText}>
-                {tr('＋ สมัครเปิดร้านค้ากับ DUMRI', '＋ Become a DUMRI Merchant')}
-              </Text>
-            </TouchableOpacity>
+            {!isSingleRoleApp && (
+              <TouchableOpacity
+                style={styles.openShopNowBtn}
+                onPress={() => router.push('/(auth)/merchant-register')}
+                activeOpacity={0.88}
+              >
+                <Text style={styles.openShopNowBtnText}>
+                  {tr('＋ สมัครเปิดร้านค้ากับ DUMRI', '＋ Become a DUMRI Merchant')}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
           <ScrollView

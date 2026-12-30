@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  KeyboardAvoidingView,
   TextInput,
   Modal,
 } from 'react-native';
@@ -164,7 +165,16 @@ export default function CustomerCheckoutScreen() {
   const [useCoin, setUseCoin] = useState<boolean>(false);
   const [coinCount, setCoinCount] = useState<number>(1);
   const isSubmittingOrderRef = useRef(false);
+  const didSubmitOrderRef = useRef(false);
   const quoteReqIdRef = useRef(0);
+
+  // Guard against direct/stale entry with an empty cart (prevents showing ฿2 ghost platform fee)
+  useEffect(() => {
+    if (didSubmitOrderRef.current || submittingOrder) return;
+    if (items.length === 0 || shopBuckets.length === 0) {
+      router.replace('/(customer)');
+    }
+  }, [items.length, shopBuckets.length, submittingOrder, router]);
   const [shopPromos, setShopPromos] = useState<StorePromotion[]>([]);
   const [appliedPromoCode, setAppliedPromoCode] = useState('');
   const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
@@ -887,6 +897,7 @@ export default function CustomerCheckoutScreen() {
         }
       }
 
+      didSubmitOrderRef.current = true;
       clearCart();
       router.replace(`/order?id=${orderId}` as any);
     } catch (err: any) {
@@ -901,6 +912,14 @@ export default function CustomerCheckoutScreen() {
   };
 
   const finalTotal = estimatedTotal;
+
+  if (!didSubmitOrderRef.current && (items.length === 0 || shopBuckets.length === 0)) {
+    return (
+      <SafeAreaView edges={['top']} style={[styles.safeContainer, { alignItems: 'center', justifyContent: 'center' }]}>
+        <ActivityIndicator size="large" color="#FACC15" />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
@@ -1854,7 +1873,10 @@ export default function CustomerCheckoutScreen() {
         animationType="slide"
         onRequestClose={() => setShowAddressModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>{tr('เลือกที่อยู่จัดส่ง', 'Select Delivery Address')}</Text>
@@ -1947,7 +1969,7 @@ export default function CustomerCheckoutScreen() {
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
 

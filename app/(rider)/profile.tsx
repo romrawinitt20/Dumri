@@ -33,6 +33,7 @@ import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGateModal';
 import {
   checkAlertReadiness,
@@ -202,6 +203,22 @@ export default function RiderProfileScreen() {
         skipInitialFocusRef.current = riderId;
         return;
       }
+      // Re-sync online status toggled in Home tab immediately on focus
+      AsyncStorage.getItem('dumri_rider_is_online')
+        .then((stored) => {
+          if (stored !== null) {
+            setIsOnline(stored === 'true');
+          } else {
+            RiderProfileService.getRiderProfile(riderId)
+              .then((res) => {
+                if (typeof res?.profile?.is_online === 'boolean') {
+                  setIsOnline(res.profile.is_online);
+                }
+              })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
       DemoStore.getRiderReviewSummary(riderId)
         .then((rev) => setRiderReview(rev))
         .catch(() => {});
@@ -559,6 +576,8 @@ export default function RiderProfileScreen() {
             cleanCarLicense !== (originalProfile?.car_license_no || '').trim())) ||
         cleanBankName !== (originalProfile?.bank_name || '').trim() ||
         cleanBankAccount !== (originalProfile?.bank_account || '').trim().replace(/[^0-9-]/g, '') ||
+        bankAccountName.trim() !==
+          (originalProfile?.bank_account_name || originalFullName || '').trim() ||
         driverLicensePhoto !== (originalProfile?.driver_license_photo_url || null) ||
         vehiclePhoto !== (originalProfile?.vehicle_photo_url || null) ||
         supportingPhoto !== null;
@@ -1821,28 +1840,6 @@ export default function RiderProfileScreen() {
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={{
-              backgroundColor: '#E0F2FE',
-              borderWidth: 1,
-              borderColor: '#7DD3FC',
-              borderRadius: 10,
-              paddingVertical: 11,
-              paddingHorizontal: 14,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              marginBottom: 8,
-            }}
-            onPress={() => router.push('/(rider)/guide' as any)}
-            activeOpacity={0.8}
-          >
-            <TabIcon name="book" size={16} color="#0369A1" />
-            <Text style={{ color: '#0369A1', fontSize: 13, fontWeight: '800' }}>
-              คู่มือไรเดอร์ & กฎการเงิน / เกณฑ์เคลม (ค้นหาได้)
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
             style={styles.supportHelpBtn}
             onPress={() => setReportModalVisible(true)}
             activeOpacity={0.8}
@@ -1939,11 +1936,18 @@ export default function RiderProfileScreen() {
                       {riderReview.count > 0 ? riderReview.average.toFixed(1) : '0.0'}
                     </Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginVertical: 4 }}>
-                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
-                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
-                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
-                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
-                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
+                      {[1, 2, 3, 4, 5].map((starIdx) => (
+                        <TabIcon
+                          key={starIdx}
+                          name="star"
+                          color={
+                            riderReview.count > 0 && starIdx <= Math.round(riderReview.average)
+                              ? '#FACC15'
+                              : '#64748B'
+                          }
+                          size={16}
+                        />
+                      ))}
                     </View>
                     <Text style={styles.detailScoreDesc}>
                       {riderReview.count > 0
@@ -1953,16 +1957,27 @@ export default function RiderProfileScreen() {
                   </View>
 
                   {riderReview.count > 0 ? (
-                    <>
-                      <Text style={styles.detailSectionTitle}>การกระจายคะแนนดาวรีวิว:</Text>
-                      <View style={styles.ratingBarRow}>
-                        <Text style={styles.ratingBarLabel}>5 ดาว</Text>
-                        <View style={styles.ratingBarTrack}>
-                          <View style={[styles.ratingBarFill, { width: '100%' }]} />
-                        </View>
-                        <Text style={styles.ratingBarCount}>{riderReview.count} ครั้ง</Text>
-                      </View>
-                    </>
+                    <View
+                      style={{
+                        backgroundColor: '#F8FAFC',
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                        borderRadius: 12,
+                        padding: 14,
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={styles.detailSectionTitle}>สรุปข้อมูลจริงจากฐานข้อมูล:</Text>
+                      <Text style={{ color: '#0F172A', fontSize: 13, fontWeight: '700' }}>
+                        • คะแนนเฉลี่ยจริง: {riderReview.average.toFixed(2)} / 5.00 ดาว
+                      </Text>
+                      <Text style={{ color: '#0F172A', fontSize: 13, fontWeight: '700' }}>
+                        • จำนวนรีวิวที่ได้รับ: {riderReview.count} ครั้ง
+                      </Text>
+                      <Text style={{ color: '#0F172A', fontSize: 13, fontWeight: '700' }}>
+                        • งานที่จัดส่งสำเร็จทั้งหมด: {completedOrdersCount} งาน
+                      </Text>
+                    </View>
                   ) : (
                     <View style={{ paddingVertical: 20, alignItems: 'center' }}>
                       <Text style={{ color: '#94A3B8', fontSize: 13 }}>⭐ ยังไม่มีข้อมูลรีวิวและคำชมจากลูกค้าในระบบ</Text>
@@ -2171,8 +2186,10 @@ export default function RiderProfileScreen() {
         onClose={() => setHelpGuideVisible(false)}
         audience="rider"
         onContactSupport={() => {
-          setHelpGuideVisible(false);
-          setReportModalVisible(true);
+          switchModalSafely(
+            () => setHelpGuideVisible(false),
+            () => setReportModalVisible(true)
+          );
         }}
       />
 

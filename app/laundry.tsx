@@ -131,6 +131,13 @@ export default function LaundryOrderCreateScreen() {
     [providers, selectedProviderId]
   );
 
+  // Reset wash_dry_fold back to wash_dry when switching to a provider that does not support folding
+  useEffect(() => {
+    if (selectedProvider && !selectedProvider.laundry_supports_fold && serviceMode === 'wash_dry_fold') {
+      setServiceMode('wash_dry');
+    }
+  }, [selectedProvider, serviceMode]);
+
   const activeTiers = useMemo(() => {
     const raw =
       selectedProvider?.tiers && selectedProvider.tiers.length > 0
@@ -387,7 +394,14 @@ export default function LaundryOrderCreateScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: sheetBottomPad }]}
         showsVerticalScrollIndicator={false}
       >
-        {!laundryFlagLoading && !laundryEnabled ? (
+        {laundryFlagLoading ? (
+          <View style={styles.centerBox}>
+            <ActivityIndicator size="large" color="#0284C7" />
+            <Text style={styles.mutedText}>
+              {tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่...', 'Checking laundry service availability...')}
+            </Text>
+          </View>
+        ) : !laundryEnabled ? (
           <View style={styles.card}>
             <View style={{ alignItems: 'center', paddingVertical: 20, gap: 10 }}>
               <ServiceTileSvgIcon type="laundry" size={48} />

@@ -42,6 +42,7 @@ import {
   MERCHANT_HERO_SHADOW,
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 
 type ScreenMode = 'wallet' | 'insights';
 type InsightsTab = 'overview' | 'sales' | 'traffic' | 'customers' | 'menu';
@@ -323,6 +324,9 @@ interface MerchantReportsSnapshot {
 }
 
 const merchantReportsSnapshotCache = new Map<number, MerchantReportsSnapshot>();
+registerScreenCacheClearer('merchant:reports', () => {
+  merchantReportsSnapshotCache.clear();
+});
 
 function buildDefaultEffectiveTier(): MerchantEffectiveTierInfo {
   const base = PlatformSettingsService.getMerchantGpTier(0);
@@ -1148,6 +1152,14 @@ export default function MerchantReportsScreen() {
           MODE 1: WALLET (Screenshot 7 — Strictly Owner-Only!)
          ============================================================ */}
       {effectiveMode === 'wallet' && isOwner && (
+        !hasLoadedWalletRef.current && loading ? (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+            <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+            <Text style={{ marginTop: 12, fontSize: 13.5, color: MERCHANT_COLORS.textMuted, ...makeFontStyle('700') }}>
+              กำลังโหลดข้อมูลกระเป๋าเงิน...
+            </Text>
+          </View>
+        ) : (
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
@@ -1288,6 +1300,7 @@ export default function MerchantReportsScreen() {
             )}
           </View>
         </ScrollView>
+        )
       )}
 
       {/* ============================================================

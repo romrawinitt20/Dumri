@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
@@ -18,6 +18,7 @@ import { MerchantProfileService } from '../src/services/merchantProfileService';
 import { APP_VARIANT, isRoleAllowedInCurrentApp, isSingleRoleApp } from '../src/config/appVariant';
 import { checkPartnerProfileSubmitted } from '../src/utils/partnerOnboardingHelper';
 import { showAlert } from '../src/utils/alert';
+import { callPhoneNumber } from '../src/utils/phoneCall';
 
 export default function PendingApprovalScreen() {
   const { session, profile, loading, refreshProfile, signOut } = useAuth();
@@ -34,6 +35,8 @@ export default function PendingApprovalScreen() {
 
   const effectiveStatus = dbLiveStatus || profile?.status || 'pending';
   const isSuspended = effectiveStatus === 'suspended' || effectiveStatus === 'banned';
+  const isBanned = effectiveStatus === 'banned';
+  const isCustomerRestricted = profile?.role === 'customer' && isSuspended;
   const isDisqualified = effectiveStatus === 'disqualified' && !isSuspended;
   const effectiveRevisionReason = dbRevisionReason || profile?.rejection_reason || null;
   const isRejected =
@@ -64,6 +67,8 @@ export default function PendingApprovalScreen() {
         : 'ร้านอาหาร'
       : profile?.role === 'rider'
       ? 'ไรเดอร์ส่งอาหาร'
+      : profile?.role === 'customer'
+      ? 'ลูกค้า'
       : 'ผู้ใช้งานระบบ';
 
   const loginFallbackRoute = APP_VARIANT === 'admin' ? ('/admin/login' as const) : ('/(auth)/login' as const);
@@ -119,6 +124,7 @@ export default function PendingApprovalScreen() {
           await refreshProfile();
           if (profile.role === 'merchant') router.replace('/(merchant)');
           else if (profile.role === 'rider') router.replace('/(rider)');
+          else if (profile.role === 'customer') router.replace('/(customer)');
         }
         return;
       }
@@ -241,13 +247,116 @@ export default function PendingApprovalScreen() {
     }
   };
 
+  const handleContactSupport = async () => {
+    const called = await callPhoneNumber('0627627202', 'ศูนย์ช่วยเหลือ DUMRI');
+    if (!called) {
+      showAlert(
+        'ติดต่อฝ่ายดูแลระบบ DUMRI',
+        'กรุณาติดต่อศูนย์ช่วยเหลือ DUMRI ได้ที่เบอร์ 062-762-7202 (ทุกวัน) เพื่อตรวจสอบสถานะบัญชีของคุณ'
+      );
+    }
+  };
+
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <DumriBrandHeader
-        pageTitle="สถานะการสมัคร & ตรวจสอบ"
-        pageSubtitle={`ประเภทบัญชี: ${roleText}`}
+        pageTitle={isCustomerRestricted ? 'สถานะบัญชีลูกค้า' : 'สถานะการสมัคร & ตรวจสอบ'}
+        pageSubtitle={
+          isCustomerRestricted
+            ? 'บัญชีลูกค้าถูกระงับการใช้งาน'
+            : `ประเภทบัญชี: ${roleText}`
+        }
       />
-      <View style={styles.container}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
+        {isCustomerRestricted ? (
+          <View style={styles.card}>
+            <View style={[styles.iconCircle, styles.iconCircleRejected]}>
+              <Text style={styles.icon}>🚫</Text>
+            </View>
+
+            <Text style={[styles.title, styles.titleRejected]}>
+              {isBanned
+                ? 'บัญชีลูกค้าของคุณถูกระงับการใช้งาน'
+                : 'บัญชีลูกค้าของคุณถูกระงับชั่วคราว'}
+            </Text>
+
+            <View style={[styles.roleBadge, styles.roleBadgeRejected]}>
+              <Text style={[styles.roleBadgeText, styles.roleBadgeTextRejected]}>
+                ประเภทบัญชี: ลูกค้า • สถานะ: {isBanned ? 'ถูกแบนบัญชี' : 'ถูกระงับบัญชี'}
+              </Text>
+            </View>
+
+            <View
+              style={{
+                backgroundColor: '#FFFFFF',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                marginBottom: 14,
+                width: '100%',
+              }}
+            >
+              <Text style={{ fontSize: 11.5, color: '#64748B', textAlign: 'center', fontWeight: '600' }}>
+                บัญชีที่เข้าสู่ระบบอยู่:{' '}
+                <Text style={{ color: '#0F172A', fontWeight: '800' }}>{activeAccountIdentity}</Text>
+              </Text>
+            </View>
+
+            <Text style={styles.description}>
+              {isBanned
+                ? 'บัญชีลูกค้านี้ถูกระงับการใช้งานตามนโยบายความปลอดภัยของแพลตฟอร์ม DUMRI หากคุณคิดว่าเกิดความผิดพลาดหรือต้องการสอบถามรายละเอียด กรุณาติดต่อฝ่ายดูแลระบบ'
+                : 'บัญชีลูกค้านี้ถูกระงับการใช้งานชั่วคราวเพื่อตรวจสอบความปลอดภัย กรุณาติดต่อฝ่ายดูแลระบบ DUMRI เพื่อขอรับการตรวจสอบและปลดระงับ'}
+            </Text>
+
+            {effectiveRevisionReason ? (
+              <View style={styles.rejectionBox}>
+                <Text style={styles.rejectionLabel}>⚠️ รายละเอียดจากผู้ดูแลระบบ:</Text>
+                <Text style={styles.rejectionText}>{effectiveRevisionReason}</Text>
+              </View>
+            ) : null}
+
+            <TouchableOpacity
+              style={styles.refreshButton}
+              onPress={handleContactSupport}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.refreshButtonText}>
+                📞 ติดต่อฝ่ายดูแลระบบ (062-762-7202)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.refreshButton, styles.refreshButtonSecondary]}
+              onPress={handleCheckStatus}
+              disabled={refreshing}
+              activeOpacity={0.85}
+            >
+              {refreshing ? (
+                <ActivityIndicator color="#0F172A" />
+              ) : (
+                <Text style={[styles.refreshButtonText, styles.refreshButtonTextSecondary]}>
+                  ตรวจสอบสถานะบัญชีอีกครั้ง
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.logoutButton}
+              onPress={async () => {
+                await signOut();
+                router.replace(loginFallbackRoute);
+              }}
+            >
+              <Text style={styles.logoutText}>ออกจากระบบ</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
         <View style={styles.card}>
           <View style={[styles.iconCircle, (isRejected || isDisqualified || isSuspended) && styles.iconCircleRejected]}>
             <Text style={styles.icon}>
@@ -341,9 +450,9 @@ export default function PendingApprovalScreen() {
                 style={styles.printButton}
                 onPress={() => {
                   if (profile?.role === 'merchant') {
-                    router.replace('/(auth)/merchant-register');
+                    router.push('/(auth)/merchant-register?mode=edit' as any);
                   } else {
-                    router.replace('/(auth)/rider-register');
+                    router.push('/(auth)/rider-register?mode=edit' as any);
                   }
                 }}
                 activeOpacity={0.85}
@@ -376,9 +485,9 @@ export default function PendingApprovalScreen() {
               style={styles.editDocsBtn}
               onPress={() => {
                 if (profile?.role === 'merchant') {
-                  router.replace('/(auth)/merchant-register');
+                  router.push('/(auth)/merchant-register?mode=edit' as any);
                 } else {
-                  router.replace('/(auth)/rider-register');
+                  router.push('/(auth)/rider-register?mode=edit' as any);
                 }
               }}
               activeOpacity={0.85}
@@ -392,9 +501,9 @@ export default function PendingApprovalScreen() {
               style={[styles.editDocsBtn, { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5' }]}
               onPress={() => {
                 if (profile?.role === 'merchant') {
-                  router.replace('/(auth)/merchant-register');
+                  router.push('/(auth)/merchant-register?mode=edit' as any);
                 } else {
-                  router.replace('/(auth)/rider-register');
+                  router.push('/(auth)/rider-register?mode=edit' as any);
                 }
               }}
               activeOpacity={0.85}
@@ -453,7 +562,8 @@ export default function PendingApprovalScreen() {
             <Text style={styles.logoutText}>ออกจากระบบ</Text>
           </TouchableOpacity>
         </View>
-      </View>
+        )}
+      </ScrollView>
 
       <ApplicationPrintModal
         visible={showPrintModal}
@@ -469,8 +579,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
-  container: {
+  scrollView: {
     flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  container: {
+    flexGrow: 1,
     backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     padding: 20,

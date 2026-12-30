@@ -35,6 +35,7 @@ import {
 import { makeFontStyle } from '../../src/theme/typography';
 import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 
 type ScreenView = 'list' | 'form';
 type RoleFilter = 'all' | MerchantStaffRolePreset | 'suspended';
@@ -164,11 +165,17 @@ export default function MerchantStaffScreen() {
     setRoleSheetVisible(true);
   };
 
+  const handleHeaderBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(merchant)/profile' as any);
+    }
+  };
+
   const handleContinueFromRole = () => {
     setSelectedRole(draftRole);
     setPermissions(getDefaultPermissionsForRole(draftRole));
-    setRoleSheetVisible(false);
-    // Immediately flow into Branch Scope selector matching Screenshot 4 -> Screenshot 5
     setDraftScope(branchScope);
     setDraftBranchIds(
       allowedBranchIds.length > 0
@@ -177,7 +184,10 @@ export default function MerchantStaffScreen() {
         ? [branches[0].id]
         : []
     );
-    setBranchSheetVisible(true);
+    switchModalSafely(
+      () => setRoleSheetVisible(false),
+      () => setBranchSheetVisible(true)
+    );
   };
 
   const handleConfirmBranchScope = () => {
@@ -259,7 +269,7 @@ export default function MerchantStaffScreen() {
         <View style={styles.topHeader}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.push('/(merchant)/settings' as any)}
+            onPress={handleHeaderBack}
           >
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
@@ -280,7 +290,7 @@ export default function MerchantStaffScreen() {
         <View style={styles.topHeader}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.push('/(merchant)/settings' as any)}
+            onPress={handleHeaderBack}
           >
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
@@ -313,7 +323,7 @@ export default function MerchantStaffScreen() {
           <View style={styles.topHeader}>
             <TouchableOpacity
               style={styles.backBtn}
-              onPress={() => router.push('/(merchant)/settings' as any)}
+              onPress={handleHeaderBack}
             >
               <Text style={styles.backArrow}>←</Text>
             </TouchableOpacity>
@@ -727,8 +737,10 @@ export default function MerchantStaffScreen() {
             <View style={styles.sheetTopBar}>
               <TouchableOpacity
                 onPress={() => {
-                  setBranchSheetVisible(false);
-                  setRoleSheetVisible(true);
+                  switchModalSafely(
+                    () => setBranchSheetVisible(false),
+                    () => setRoleSheetVisible(true)
+                  );
                 }}
               >
                 <Text style={styles.sheetBack}>‹</Text>

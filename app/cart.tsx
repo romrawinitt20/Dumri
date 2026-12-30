@@ -830,7 +830,16 @@ export default function CustomerCartScreen() {
                 <TouchableOpacity
                   key={rec.id}
                   style={styles.upsellCard}
-                  onPress={() => addItem(rec, 1, [], '')}
+                  onPress={() => {
+                    const hasRequiredOptions = Boolean(
+                      rec.option_groups?.some((g) => g.is_required || g.min_select > 0)
+                    );
+                    if (hasRequiredOptions && merchantId) {
+                      router.push(`/shop?id=${merchantId}` as any);
+                      return;
+                    }
+                    addItem(rec, 1, [], '', merchantName || resolvedShopName || undefined);
+                  }}
                   activeOpacity={0.85}
                 >
                   <Image source={{ uri: rec.image_url || undefined }} style={styles.upsellImg} />
@@ -850,12 +859,23 @@ export default function CustomerCartScreen() {
 
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>
-              {vatCalc.vatEnabled
+              {multiBundleCalc
+                ? multiBundleCalc.totalVat > 0
+                  ? tr('ค่าอาหารรวม (ก่อน VAT)', 'Combined Subtotal (excl. VAT)')
+                  : tr('ค่าอาหารรวม', 'Combined Subtotal')
+                : vatCalc.vatEnabled
                 ? tr('ค่าอาหาร (ก่อน VAT)', 'Subtotal (excl. VAT)')
                 : tr('ค่าอาหารรวม', 'Subtotal')}
             </Text>
             <Text style={styles.summaryValue}>
-              ฿{vatCalc.vatEnabled ? vatCalc.preVatAmount.toFixed(2) : subtotal}
+              ฿
+              {multiBundleCalc
+                ? multiBundleCalc.totalVat > 0
+                  ? (multiBundleCalc.totalFoodPayable + multiBundleCalc.totalDiscount - multiBundleCalc.totalVat).toFixed(2)
+                  : subtotal
+                : vatCalc.vatEnabled
+                ? vatCalc.preVatAmount.toFixed(2)
+                : subtotal}
             </Text>
           </View>
 
@@ -892,13 +912,25 @@ export default function CustomerCartScreen() {
             </View>
           ) : null}
 
-          {vatCalc.vatEnabled && vatCalc.vatAmount > 0 && (
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>
-                {tr(`ภาษีมูลค่าเพิ่มร้านค้า (VAT ${vatCalc.vatRate}%)`, `Merchant VAT (${vatCalc.vatRate}%)`)}
-              </Text>
-              <Text style={styles.summaryValue}>฿{vatCalc.vatAmount.toFixed(2)}</Text>
-            </View>
+          {multiBundleCalc ? (
+            multiBundleCalc.totalVat > 0 && (
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>
+                  {tr('ภาษีมูลค่าเพิ่มร้านค้ารวม (VAT)', 'Combined Merchant VAT')}
+                </Text>
+                <Text style={styles.summaryValue}>฿{multiBundleCalc.totalVat.toFixed(2)}</Text>
+              </View>
+            )
+          ) : (
+            vatCalc.vatEnabled &&
+            vatCalc.vatAmount > 0 && (
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>
+                  {tr(`ภาษีมูลค่าเพิ่มร้านค้า (VAT ${vatCalc.vatRate}%)`, `Merchant VAT (${vatCalc.vatRate}%)`)}
+                </Text>
+                <Text style={styles.summaryValue}>฿{vatCalc.vatAmount.toFixed(2)}</Text>
+              </View>
+            )
           )}
 
           <View style={styles.summaryRow}>

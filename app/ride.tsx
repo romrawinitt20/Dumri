@@ -1735,7 +1735,20 @@ export default function CustomerRideScreen() {
 
   const rideGuideTopic = isParcel ? 'customer_ride_parcel' : 'customer_passenger_ride';
 
-  // Service kill-switch gates (Parcel & Ride)
+  // Service kill-switch gates (Parcel & Ride) — show neutral loading while feature flags resolve
+  if (isParcel ? parcelFlagLoading : rideFlagLoading) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.rideGateSafe}>
+        <View style={styles.rideGateCard}>
+          <ActivityIndicator size="large" color="#FACC15" style={{ marginBottom: 12 }} />
+          <Text style={styles.rideGateBody}>
+            {tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...', 'Checking service availability in your area...')}
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (isParcel && !parcelEnabled) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.rideGateSafe}>

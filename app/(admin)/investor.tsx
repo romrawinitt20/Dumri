@@ -42,9 +42,13 @@ export default function InvestorDividendHomeScreen() {
   }, [adminAccess, adminAccessLoading, isAuthorizedInvestorView, router]);
 
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
+  const rawPreviewUserId = Array.isArray(params.previewUserId)
+    ? params.previewUserId[0]
+    : params.previewUserId;
+  const parsedPreviewUserId = rawPreviewUserId ? Number(rawPreviewUserId) : NaN;
   const previewTargetId =
-    isSuperAdmin && params.previewUserId && Number(params.previewUserId) > 0
-      ? Number(params.previewUserId)
+    isSuperAdmin && Number.isInteger(parsedPreviewUserId) && parsedPreviewUserId > 0
+      ? parsedPreviewUserId
       : null;
 
   const now = new Date();

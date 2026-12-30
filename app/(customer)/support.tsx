@@ -203,6 +203,7 @@ export default function CustomerSupportScreen() {
 
   // Admin Tickets state
   const [tickets, setTickets] = useState<ComplaintTicket[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState<ComplaintTicket | null>(null);
   const [ticketReplyModalVisible, setTicketReplyModalVisible] = useState(false);
   const [ticketReplyInput, setTicketReplyInput] = useState('');
@@ -214,6 +215,11 @@ export default function CustomerSupportScreen() {
   const [subject, setSubject] = useState('');
   const [detail, setDetail] = useState('');
   const [contactPhone, setContactPhone] = useState(profile?.phone || '');
+  const contactPhoneRef = useRef(contactPhone);
+  contactPhoneRef.current = contactPhone;
+  const selectedRiderOrderIdRef = useRef<number | null>(null);
+  selectedRiderOrderIdRef.current = selectedRiderOrder?.id ?? null;
+  const ticketsLoadedRef = useRef(false);
   const [evidencePhotoUrl, setEvidencePhotoUrl] = useState<string | null>(null);
   const [uploadingEvidence, setUploadingEvidence] = useState(false);
 
@@ -260,7 +266,14 @@ export default function CustomerSupportScreen() {
   const activeUserName = profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer');
   const sheetBottomPad = useSafeSheetPadding(14);
 
-  // Load orders and tickets
+  // Sync callback phone when profile?.phone finishes loading
+  useEffect(() => {
+    if (profile?.phone) {
+      setContactPhone((prev) => (prev.trim() ? prev : profile.phone!));
+    }
+  }, [profile?.phone]);
+
+  // Load orders and tickets (do NOT depend on selectedRiderOrder?.id so opening chat doesn't refetch)
   useEffect(() => {
     if (activeUserId) {
       void markUserNotificationsRead(activeUserId);
@@ -278,8 +291,9 @@ export default function CustomerSupportScreen() {
     });
 
     const unsubGlobalChat = OrderChatService.subscribeGlobal(() => {
-      if (selectedRiderOrder) {
-        OrderChatService.getMessages(selectedRiderOrder.id, { channel: 'customer_rider' }).then(
+      const currentOrderId = selectedRiderOrderIdRef.current;
+      if (currentOrderId) {
+        OrderChatService.getMessages(currentOrderId, { channel: 'customer_rider' }).then(
           setRiderChatMessages
         );
       }
@@ -290,7 +304,7 @@ export default function CustomerSupportScreen() {
       unsubComplaints();
       unsubGlobalChat();
     };
-  }, [profile, selectedRiderOrder?.id]);
+  }, [activeUserId]);
 
   const loadOrders = async () => {
     try {
@@ -392,23 +406,32 @@ export default function CustomerSupportScreen() {
   const loadTickets = async () => {
     if (!activeUserId) {
       setTickets([]);
+      setLoadingTickets(false);
+      ticketsLoadedRef.current = false;
       return;
+    }
+    if (!ticketsLoadedRef.current) {
+      setLoadingTickets(true);
     }
     try {
       const myTickets = await ComplaintService.getComplaintsByReporter(
         activeUserId,
-        contactPhone
+        contactPhoneRef.current || profile?.phone || ''
       );
       myTickets.sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
       setTickets(myTickets);
+      ticketsLoadedRef.current = true;
 
-      if (selectedTicket) {
-        const fresh = myTickets.find((t) => t.id === selectedTicket.id);
-        if (fresh) setSelectedTicket(fresh);
-      }
-    } catch {}
+      setSelectedTicket((prev) => {
+        if (!prev) return prev;
+        const fresh = myTickets.find((t) => t.id === prev.id);
+        return fresh || prev;
+      });
+    } catch {} finally {
+      setLoadingTickets(false);
+    }
   };
 
   // Auto-switch tab and auto-open order chat once when navigated with ?tab=...&orderId=...
@@ -1153,7 +1176,14 @@ export default function CustomerSupportScreen() {
               </TouchableOpacity>
             </View>
 
-            {tickets.length === 0 ? (
+            {loadingTickets && tickets.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <ActivityIndicator size="small" color="#FACC15" />
+                <Text style={[styles.emptySub, { marginTop: 10 }]}>
+                  {tr('กำลังโหลดรายการแจ้งปัญหา...', 'Loading your support tickets...')}
+                </Text>
+              </View>
+            ) : tickets.length === 0 ? (
               <View style={styles.emptyBox}>
                 <View style={[styles.emptyIconCircle, { backgroundColor: '#EFF6FF' }]}>
                   <Text style={{ fontSize: 34 }}>💬</Text>

@@ -61,6 +61,7 @@ export default function IndexScreen() {
 
     if (
       profile.status === 'suspended' ||
+      profile.status === 'banned' ||
       (['pending', 'rejected', 'needs_revision', 'disqualified'].includes(profile.status) &&
         (profile.role === 'merchant' || profile.role === 'rider'))
     ) {

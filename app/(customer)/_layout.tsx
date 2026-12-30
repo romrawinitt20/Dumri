@@ -285,7 +285,10 @@ export default function CustomerTabsLayout() {
       router.push(targetRoute as any);
     };
 
-    if (customerId > 0 && profile?.role === 'customer') {
+    const isRestrictedCustomer =
+      profile?.status === 'banned' || profile?.status === 'suspended';
+
+    if (customerId > 0 && profile?.role === 'customer' && !isRestrictedCustomer) {
       void registerDevicePushToken(customerId, 'customer');
 
       void consumeColdStartNotificationResponse('customer', (data) => {
@@ -425,7 +428,7 @@ export default function CustomerTabsLayout() {
         void supabase.removeChannel(customerOrderChannel);
       }
     };
-  }, [profile?.id, profile?.phone, profile?.role]);
+  }, [profile?.id, profile?.phone, profile?.role, profile?.status]);
 
   useEffect(() => {
     const cid = profile?.id ? Number(profile.id) : 0;
@@ -469,6 +472,11 @@ export default function CustomerTabsLayout() {
           router.replace('/(admin)');
           break;
       }
+      return;
+    }
+
+    if (profile.status === 'banned' || profile.status === 'suspended') {
+      router.replace('/pending-approval');
     }
   }, [session, profile, hasRealJwt, loading, router, signOut]);
 
@@ -478,7 +486,9 @@ export default function CustomerTabsLayout() {
     !session ||
     !profile ||
     !hasRealJwt ||
-    profile.role !== 'customer'
+    profile.role !== 'customer' ||
+    profile.status === 'banned' ||
+    profile.status === 'suspended'
   ) {
     return (
       <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' }}>
@@ -490,6 +500,7 @@ export default function CustomerTabsLayout() {
   return (
     <View style={{ flex: 1 }}>
       <Tabs
+      backBehavior="history"
       screenOptions={{
         headerShown: false,
         tabBarLabelPosition: 'below-icon',

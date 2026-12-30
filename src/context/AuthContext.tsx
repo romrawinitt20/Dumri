@@ -23,6 +23,11 @@ import { PlatformSettingsService } from '../services/platformSettingsService';
 import { MerchantPrinterPosService } from '../services/merchantPrinterPosService';
 import { PromotionService } from '../services/promotionService';
 import { HomePreloadService } from '../services/homePreloadService';
+import { DemoStore } from '../services/demoStore';
+import { RiderCreditWalletService } from '../services/riderCreditWalletService';
+import { MerchantHoursService } from '../services/merchantHoursService';
+import { MerchantScheduleService } from '../services/merchantScheduleService';
+import { clearAllRegisteredScreenCaches } from '../utils/screenCacheRegistry';
 import { clearOrderSummaryCache } from '../services/orderService';
 import { AppUsageService } from '../services/appUsageService';
 import {
@@ -1797,6 +1802,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       if (event === 'SIGNED_OUT') {
         adminAccessResolvedForRef.current = null;
+        clearAllRegisteredScreenCaches();
+        try {
+          AdminManagementService.clearResolvedAdminCache();
+          MerchantStaffService.clearSessionMemoryCache();
+          WithdrawalService.clearMemoryCache();
+          AdminAttentionService.clearMemoryCache();
+          MerchantProfileService.clearMemoryCache();
+          RiderProfileService.clearMemoryCache();
+          MenuService.clearMemoryCache();
+          AddressService.clearMemoryCache();
+          DumriCoinService.clearMemoryCache();
+          ComplaintService.clearMemoryCache();
+          LaundryService.clearMemoryCache();
+          FleetService.clearMemoryCache();
+          PlatformSettingsService.clearMemoryCache();
+          MerchantPrinterPosService.clearMemoryCache();
+          PromotionService.clearMemoryCache();
+          HomePreloadService.clearMemoryCache();
+          DemoStore.clearMemoryCache();
+          RiderCreditWalletService.clearMemoryCache();
+          MerchantHoursService.clearMemoryCache();
+          MerchantScheduleService.clearMemoryCache();
+          clearOrderSummaryCache();
+        } catch {}
         setSession(null);
         setUser(null);
         setProfile(null);
@@ -2106,7 +2135,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         MerchantPrinterPosService.clearMemoryCache();
         PromotionService.clearMemoryCache();
         HomePreloadService.clearMemoryCache();
+        DemoStore.clearMemoryCache();
+        RiderCreditWalletService.clearMemoryCache();
+        MerchantHoursService.clearMemoryCache();
+        MerchantScheduleService.clearMemoryCache();
         clearOrderSummaryCache();
+        clearAllRegisteredScreenCaches();
       } catch {}
       adminAccessResolvedForRef.current = null;
       setSession(null);
