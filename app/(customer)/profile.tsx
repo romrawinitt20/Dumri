@@ -533,12 +533,6 @@ export default function CustomerProfileScreen() {
               <GoldOdometerCounter value={coinSummary.coins} minDigits={3} size="sm" />
               <Text style={styles.pointsUnitText}>{tr('เหรียญ', 'Coins')}</Text>
             </View>
-            <Text style={styles.coinHintText}>
-              {tr(
-                `10 ออเดอร์ (ยอด 200฿+) = 1 เหรียญ • รอบนี้ ${coinSummary.currentCycleOrders}/10`,
-                `10 orders (฿200+) = 1 Coin • Cycle ${coinSummary.currentCycleOrders}/10`
-              )}
-            </Text>
           </View>
 
           <View style={styles.rewardsRight}>
@@ -967,7 +961,7 @@ export default function CustomerProfileScreen() {
             <View style={styles.modalHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <DumriCoin3DSvg size={26} />
-                <Text style={styles.modalTitle}>{tr('แนวคิดเหรียญดำริ (Dumri Coin)', 'DUMRI Coin Rewards')}</Text>
+                <Text style={styles.modalTitle}>{tr('เหรียญดำริ (Dumri Coin)', 'DUMRI Coin')}</Text>
               </View>
               <TouchableOpacity onPress={() => setActiveModal(null)}>
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -994,60 +988,14 @@ export default function CustomerProfileScreen() {
                       size="sm"
                     />
                   </View>
-                  <Text style={[styles.coinBalanceLabel, { marginTop: 4 }]}>
+                  <Text style={[styles.coinBalanceLabel, { marginTop: 6 }]}>
                     {tr(
                       `ได้รับทั้งหมด ${coinSummary.issuedCoins} • ใช้ไปแล้ว ${coinSummary.redeemedCoins}`,
                       `Earned ${coinSummary.issuedCoins} • Used ${coinSummary.redeemedCoins}`
                     )}
                   </Text>
-                  <Text style={[styles.coinBalanceLabel, { marginTop: 2, color: '#FDE68A' }]}>
-                    {tr(
-                      `1 เหรียญ ลดได้สูงสุด ฿${coinSummary.maxRedemptionBahtPerCoin} • ใช้ได้สูงสุด ${coinSummary.maxCoinsPerOrder} เหรียญ/บิล (ยอด ≥ ฿${coinSummary.minOrderAmountForRedeem})`,
-                      `Up to ฿${coinSummary.maxRedemptionBahtPerCoin}/coin • Max ${coinSummary.maxCoinsPerOrder}/order (min ฿${coinSummary.minOrderAmountForRedeem})`
-                    )}
-                  </Text>
-                  <Text style={[styles.coinBalanceLabel, { marginTop: 2, color: '#FEF08A', fontSize: 10.5 }]}>
-                    {tr(
-                      `สะสมเฉพาะออเดอร์ร้านค้าที่มี GP (ค่าสินค้า ≥ ฿${coinSummary.minOrderAmount} ไม่รวมค่าส่ง)`,
-                      `Earned on GP partner-store orders (subtotal ≥ ฿${coinSummary.minOrderAmount})`
-                    )}
-                  </Text>
                 </View>
                 <DumriCoin3DSvg size={52} />
-              </View>
-
-              {/* Progress towards next coin */}
-              <View style={styles.coinProgressSection}>
-                <View style={styles.coinProgressRow}>
-                  <Text style={styles.coinProgressText}>
-                    {tr('สะสมรอบนี้: ', 'Current cycle: ')}
-                    <Text style={{ color: '#FACC15', ...makeFontStyle('800') }}>
-                      {tr(`${coinSummary.currentCycleOrders}/10 ออเดอร์`, `${coinSummary.currentCycleOrders}/10 orders`)}
-                    </Text>
-                  </Text>
-                  <Text style={styles.coinProgressSub}>
-                    {tr(`อีก ${coinSummary.ordersNeededForNextCoin} ออเดอร์ รับ 1 เหรียญ`, `${coinSummary.ordersNeededForNextCoin} more for 1 Coin`)}
-                  </Text>
-                </View>
-                <View style={styles.coinProgressBarTrack}>
-                  <View
-                    style={[
-                      styles.coinProgressBarFill,
-                      { width: `${coinSummary.progressPercent}%` },
-                    ]}
-                  />
-                </View>
-                <Text style={[styles.coinBalanceLabel, { marginTop: 8 }]}>
-                  {coinSummary.systemIssuedCoins != null
-                    ? tr(
-                        `เหรียญออกแล้วทั้งระบบ ${coinSummary.systemIssuedCoins.toLocaleString('th-TH')} / ${coinSummary.maxSystemCoins.toLocaleString('th-TH')} เหรียญ`,
-                        `System issued ${coinSummary.systemIssuedCoins.toLocaleString('en-US')} / ${coinSummary.maxSystemCoins.toLocaleString('en-US')} coins`
-                      )
-                    : tr(
-                        `จำกัดทั้งระบบ ${coinSummary.maxSystemCoins.toLocaleString('th-TH')} เหรียญ (ยังโหลดยอดรวมทั้งระบบไม่ได้)`,
-                        `Capped at ${coinSummary.maxSystemCoins.toLocaleString('en-US')} coins (system total unavailable)`
-                      )}
-                </Text>
               </View>
             </View>
 
@@ -1102,49 +1050,6 @@ export default function CustomerProfileScreen() {
               )}
             </View>
 
-            {/* Dumri Coin Accumulation Rules */}
-            <View style={styles.coinRulesBox}>
-              <Text style={styles.coinRulesTitle}>
-                {tr('📋 แนวคิดและเงื่อนไขการสะสมเหรียญดำริ', '📋 DUMRI Coin Earning Rules')}
-              </Text>
-              <Text style={styles.coinRuleBullet}>
-                {tr('• จำกัดจำนวนสูงสุดเพียง ', '• Strictly capped at ')}
-                <Text style={styles.boldHighlight}>{tr('1,000,000 เหรียญ', '1,000,000 Coins')}</Text>
-                {tr(' ทั้งระบบเท่านั้น', ' platform-wide')}
-              </Text>
-              <Text style={styles.coinRuleBullet}>
-                {tr('• ทุกๆ ', '• Every ')}
-                <Text style={styles.boldHighlight}>{tr('10 ออเดอร์', '10 orders')}</Text>
-                {tr(' ที่มียอดซื้อตั้งแต่ ', ' of at least ')}
-                <Text style={styles.boldHighlight}>{tr('200 บาทขึ้นไป', '฿200')}</Text>
-                {tr(' จะได้รับ ', ' earns ')}
-                <Text style={styles.boldHighlight}>{tr('1 เหรียญดำริ', '1 DUMRI Coin')}</Text>
-              </Text>
-              <Text style={styles.coinRuleBullet}>
-                {tr('• รวมการใช้งานบริการที่เปิดให้บริการในพื้นที่ ทั้ง ', '• Counts across active services: ')}
-                <Text style={styles.boldHighlight}>{tr('สั่งอาหาร (Food)', 'Food')}</Text>
-                {rideEnabled ? (
-                  <>
-                    , <Text style={styles.boldHighlight}>{tr('เรียกรถ (Ride)', 'Ride')}</Text>
-                  </>
-                ) : null}{' '}
-                {tr('และ ', '& ')}
-                <Text style={styles.boldHighlight}>{tr('ส่งพัสดุด่วน (Express)', 'Express Parcel')}</Text>
-              </Text>
-            </View>
-
-            {/* Policy Status Notice */}
-            <View style={styles.coinPolicyNoticeBox}>
-              <Text style={styles.coinPolicyNoticeTitle}>
-                {tr('🪙 สิทธิพิเศษของผู้ถือเหรียญดำริ', '🪙 Coin Holder Perks')}
-              </Text>
-              <Text style={styles.coinPolicyNoticeText}>
-                {tr(
-                  'ใช้เป็นส่วนลดแลกเปลี่ยนค่าส่งและค่าอาหาร พร้อมรับสิทธิพิเศษสำหรับสมาชิกผู้ถือเหรียญตามที่แพลตฟอร์มกำหนด และเมื่อเหรียญออกครบ 1,000,000 เหรียญทั้งระบบ จะมีการประกาศสิทธิประโยชน์เพิ่มเติมอีกครั้ง',
-                  'Redeem Coins for food & delivery discounts and enjoy exclusive member benefits as announced by DUMRI.'
-                )}
-              </Text>
-            </View>
             </ScrollView>
 
             <TouchableOpacity
@@ -1152,7 +1057,7 @@ export default function CustomerProfileScreen() {
               onPress={() => setActiveModal(null)}
               activeOpacity={0.85}
             >
-              <Text style={styles.yellowModalBtnText}>{tr('รับทราบแนวคิดเหรียญดำริ', 'Got It')}</Text>
+              <Text style={styles.yellowModalBtnText}>{tr('ปิด', 'Close')}</Text>
             </TouchableOpacity>
           </View>
         </View>

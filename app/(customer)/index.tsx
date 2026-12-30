@@ -1832,8 +1832,8 @@ export default function CustomerHomeScreen() {
                         )
                       : item.id === 'notif_coin'
                         ? tr(
-                            'สะสมครบ 10 ออเดอร์ที่มียอดซื้อ 200฿ ขึ้นไป รับทันที 1 เหรียญดำริ แลกรับสิทธิพิเศษมากมาย',
-                            'Complete 10 orders over ฿200 to earn 1 DUMRI Coin for member perks.'
+                            'ใช้เหรียญดำริเป็นส่วนลดค่าอาหาร/ค่าส่ง และรับสิทธิพิเศษสำหรับผู้ถือเหรียญ',
+                            'Use DUMRI Coins for food & delivery discounts and member perks.'
                           )
                         : item.message;
                   const localizedTime =
