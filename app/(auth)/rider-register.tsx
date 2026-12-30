@@ -237,6 +237,7 @@ export default function RiderRegisterScreen() {
 
   // UI State
   const [submitting, setSubmitting] = useState(false);
+  const isSubmittingRegRef = useRef(false);
   const [revisionReason, setRevisionReason] = useState<string | null>(null);
   const isEditMode = rawMode === 'edit' || Boolean(revisionReason);
   const prefilledRiderRef = useRef(false);
@@ -481,6 +482,7 @@ export default function RiderRegisterScreen() {
     pickRiderDocImage('รูปถ่ายรถยนต์', 'vehicle', (uri) => setCarPhoto(uri));
 
   const handleRegister = async () => {
+    if (isSubmittingRegRef.current) return;
     // 1. Personal & Phone Validation
     if (!fullName.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุลจริงตามบัตรประชาชน');
@@ -577,6 +579,7 @@ export default function RiderRegisterScreen() {
       return;
     }
 
+    isSubmittingRegRef.current = true;
     try {
       setSubmitting(true);
 
@@ -663,6 +666,7 @@ export default function RiderRegisterScreen() {
     } catch (err: any) {
       showAlert('การสมัครไม่สำเร็จ', err.message || 'เกิดข้อผิดพลาดในการลงทะเบียน กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isSubmittingRegRef.current = false;
       setSubmitting(false);
     }
   };
@@ -1623,7 +1627,7 @@ export default function RiderRegisterScreen() {
             <View style={styles.clauseItem}>
               <Text style={styles.clauseTitle}>1. อัตราค่ารอบและค่าจัดส่ง 100% เป็นของไรเดอร์</Text>
               <Text style={styles.clauseBody}>
-                แพลตฟอร์ม <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> กำหนดค่าจัดส่ง <Text style={{ color: '#0F172A', fontWeight: '800' }}>ส่งอาหาร/สินค้าและพัสดุมอเตอร์ไซค์เริ่มต้น 15 บาท (0–1 กม., 1.01–1.5 กม. +1฿/100 ม., 1.51–2.5 กม. +1฿/200 ม., 2.51–5.0 กม. +1฿/500 ม. ถึง 30฿ และ +5/+7/+10฿/กม.)</Text> ส่วนงานเรียกรถเริ่มต้น <Text style={{ color: '#0F172A', fontWeight: '800' }}>มอเตอร์ไซค์ 20 บาท (1 กม. แรก +5฿/กม.)</Text> และ <Text style={{ color: '#0F172A', fontWeight: '800' }}>รถยนต์ 35 บาท (1 กม. แรก +10฿/กม.)</Text> โดยไรเดอร์ได้รับค่าจัดส่งเต็ม 100% ไม่หักเปอร์เซ็นต์ GP จากค่าส่ง
+                แพลตฟอร์ม <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> กำหนดค่าจัดส่ง <Text style={{ color: '#0F172A', fontWeight: '800' }}>ส่งอาหาร/ร้านค้า พัสดุมอเตอร์ไซค์ และงานซัก-อบผ้า 2 ขา (ตาราง 7 ช่วง เริ่มต้น 15 บาท/ขา: 0–1 กม. = 15฿, 1.01–1.5 กม. +1฿/100 ม., 1.51–2.5 กม. +1฿/200 ม., 2.51–5.0 กม. +1฿/500 ม. ถึง 30฿ และ +5/+7/+10฿/กม. | สั่งพ่วงสูงสุด 5 ร้าน +5฿/ร้านและ +5฿/กม.)</Text> ส่วนงานเรียกรถ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ผู้โดยสารมอเตอร์ไซค์เริ่มต้น 20 บาท (1 กม. แรก +5฿/กม.)</Text> งาน <Text style={{ color: '#0F172A', fontWeight: '800' }}>เรียกรถยนต์และส่งพัสดุรถยนต์เริ่มต้น 35 บาท (1 กม. แรก +10฿/กม.)</Text> และ <Text style={{ color: '#0F172A', fontWeight: '800' }}>พัสดุน้ำหนักเกิน 20 กก. +5฿/กก.</Text> โดยไรเดอร์ได้รับค่าจัดส่งเต็ม 100% ไม่หักเปอร์เซ็นต์ GP จากค่าส่ง
               </Text>
             </View>
 

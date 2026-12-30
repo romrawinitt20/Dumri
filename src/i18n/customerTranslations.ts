@@ -148,7 +148,7 @@ export const CUSTOMER_TRANSLATIONS = {
     'common.notice': 'Notice',
     'common.see_all': 'See all ›',
 
-    'auth.subtitle_customer': 'Local food delivery, fresh mart shopping, and parcel express',
+    'auth.subtitle_customer': 'Local food delivery, partner stores, and parcel express',
     'auth.login_title': 'Sign in to DUMRI',
     'auth.register_title': 'Create DUMRI Account',
     'auth.phone_label': 'Mobile Phone Number',

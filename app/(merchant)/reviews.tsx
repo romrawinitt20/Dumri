@@ -925,7 +925,7 @@ const styles = StyleSheet.create({
   },
   starsRow: {
     fontSize: 14,
-    color: MERCHANT_COLORS.goldDeep,
+    color: MERCHANT_COLORS.goldDark,
     letterSpacing: 1,
   },
   summaryCount: {
@@ -1030,7 +1030,7 @@ const styles = StyleSheet.create({
   },
   reviewStarsLine: {
     fontSize: 13,
-    color: MERCHANT_COLORS.goldDeep,
+    color: MERCHANT_COLORS.goldDark,
     ...makeFontStyle('800'),
   },
   reviewDate: {

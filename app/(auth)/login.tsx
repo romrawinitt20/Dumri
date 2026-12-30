@@ -517,6 +517,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     signOut,
   } = useAuth();
   const pendingRegisterPrefillRef = useRef<{ method: 'phone' | 'email'; value: string } | null>(null);
+  const isSubmittingAuthRef = useRef(false);
   const effectiveRole = isSingleRoleApp ? getDefaultRoleForCurrentApp() : selectedRole;
   const { locationName, refreshLocation } = useUserLocation({ autoDetect: effectiveRole === 'customer' });
 
@@ -583,6 +584,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   }, [mode, selectedRole, params.phone]);
 
   const handleLogin = async () => {
+    if (isSubmittingAuthRef.current) return;
     const identifier = loginMethod === 'email' ? loginEmail.trim() : loginPhone.trim();
     if (!identifier) {
       showAlert(
@@ -601,6 +603,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       return;
     }
 
+    isSubmittingAuthRef.current = true;
     setLoading(true);
     try {
       const authedProfile = await signInWithCredentials({
@@ -696,6 +699,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
         showAlert(tr('เข้าสู่ระบบไม่สำเร็จ', 'Sign In Failed'), cleanedMsg);
       }
     } finally {
+      isSubmittingAuthRef.current = false;
       setLoading(false);
     }
   };
@@ -868,15 +872,21 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const handlePhoneOtpLogin = () => {
     if (loading || oauthLoadingProvider) return;
     const safeRole = effectiveRole === 'admin' ? 'customer' : effectiveRole;
+    const otpParams: Record<string, string> = { role: safeRole };
+    if (loginPhone.trim()) {
+      otpParams.phone = loginPhone.trim();
+    }
+    if (safeReturnRouteParam) {
+      otpParams.returnTo = safeReturnRouteParam;
+    }
     router.push({
       pathname: '/(auth)/verify-otp',
-      params: {
-        role: safeRole,
-      },
+      params: otpParams,
     });
   };
 
   const handleRegister = async () => {
+    if (isSubmittingAuthRef.current) return;
     if (effectiveRole === 'admin') {
       showAlert(
         tr('ไม่สามารถสมัครแอดมินด้วยตนเองได้', 'Admin Self-Registration Disabled'),
@@ -922,6 +932,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       return;
     }
 
+    isSubmittingAuthRef.current = true;
     setLoading(true);
     try {
       const newProf = await registerCustomUser({
@@ -976,6 +987,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       );
       showAlert(tr('ไม่สามารถสมัครสมาชิกได้', 'Registration Failed'), cleanedMsg);
     } finally {
+      isSubmittingAuthRef.current = false;
       setLoading(false);
     }
   };
@@ -1012,7 +1024,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
   const getValuePillText = () => {
     if (effectiveRole === 'merchant') {
-      return tr('GP เป็นธรรม 5% • โอนยอดสุทธิโปร่งใส', 'Fair 5% GP • Transparent payouts');
+      return tr('GP เริ่มต้น 3% (3% / 7% / 10%) • โอนยอดสุทธิโปร่งใส', 'Fair 3% GP (3% / 7% / 10%) • Transparent payouts');
     }
     if (effectiveRole === 'rider') {
       return tr('รับค่าส่งเต็ม 100% • สะสมโบนัสทุกเที่ยว', 'Keep 100% delivery fee • Bonus on trips');
@@ -1481,8 +1493,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       </Text>
                       <Text style={styles.partnerBoxSub}>
                         {tr(
-                          'สัญญา GP แบบขั้นบันได (5% / 7% / 10%) • โอนยอดสุทธิโปร่งใส',
-                          'Fair tiered GP (5% / 7% / 10%) • Net payouts on your schedule'
+                          'สัญญา GP แบบขั้นบันได (3% / 7% / 10%) • โอนยอดสุทธิโปร่งใส',
+                          'Fair tiered GP (3% / 7% / 10%) • Net payouts on your schedule'
                         )}
                       </Text>
                       <Text style={styles.partnerBoxLink}>

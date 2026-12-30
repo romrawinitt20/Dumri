@@ -13,7 +13,7 @@ export interface PlatformFinancialSettings {
   /** ขั้นบันได GP ร้านค้าตามจำนวนออเดอร์สะสมต่อเดือน (Tiered GP) */
   /** ขั้นที่ 1: เพดานออเดอร์ร้านใหม่ (ออเดอร์/เดือน) ค่าเริ่มต้น: 500 (0-499 ออเดอร์) */
   gp_tier_1_max_orders: number;
-  /** ขั้นที่ 1: อัตรา GP ร้านใหม่ (%) ค่าเริ่มต้น: 5.0% */
+  /** ขั้นที่ 1: อัตรา GP ร้านใหม่ (%) ค่าเริ่มต้น: 3.0% */
   gp_tier_1_percent: number;
 
   /** ขั้นที่ 2: เพดานออเดอร์ร้านทั่วไป (ออเดอร์/เดือน) ค่าเริ่มต้น: 1000 (500-999 ออเดอร์) */
@@ -259,16 +259,16 @@ export class PlatformSettingsService {
   /**
    * คำนวณและประเมินระดับขั้นบันได GP ของร้านค้าจากยอดออเดอร์สะสมต่อเดือน
    * ขั้นบันได Dumri:
-   * • Tier 1 (ร้านใหม่): 0 - 499 ออเดอร์ -> GP 5.0%
+   * • Tier 1 (ร้านใหม่): 0 - 499 ออเดอร์ -> GP 3.0%
    * • Tier 2 (ร้านทั่วไป): 500 - 999 ออเดอร์ -> GP 7.0%
    * • Tier 3 (ร้านยอดนิยม): 1,000 ออเดอร์ขึ้นไป -> GP 10.0%
    */
   static getMerchantGpTier(monthlyOrders: number = 0): MerchantGpTierInfo {
     const s = cachedSettings;
     const t1Max = sanitizeNumber(s.gp_tier_1_max_orders, 500, 1, 1000000);
-    const t1Rate = sanitizeNumber(s.gp_tier_1_percent, 5, 0, 100);
+    const t1Rate = sanitizeNumber(s.gp_tier_1_percent, 3, 0, 100);
     const t2Max = Math.max(t1Max + 1, sanitizeNumber(s.gp_tier_2_max_orders, 1000, 2, 1000000));
-    const fallbackBaseGp = sanitizeNumber(s.gp_percent, 5, 0, 100);
+    const fallbackBaseGp = sanitizeNumber(s.gp_percent, 7, 0, 100);
     const t2Rate = sanitizeNumber(s.gp_tier_2_percent, fallbackBaseGp, 0, 100);
     const t3Rate = sanitizeNumber(s.gp_tier_3_percent, 10, 0, 100);
     const safeOrders = Math.max(0, Number.isFinite(Number(monthlyOrders)) ? Number(monthlyOrders) : 0);
@@ -377,7 +377,7 @@ export class PlatformSettingsService {
                 id: Number(tierData.id),
                 name: String(tierData.name || 'ระดับที่กำหนด'),
                 min_monthly_orders: Number(tierData.min_monthly_orders || 0),
-                gp_percent: Number(tierData.gp_percent ?? settings.gp_tier_1_percent ?? 5),
+                gp_percent: Number(tierData.gp_percent ?? settings.gp_tier_1_percent ?? 3),
               };
             }
           }
@@ -410,7 +410,7 @@ export class PlatformSettingsService {
           tier: 1 as const,
           label: 'ขั้น 1: ร้านใหม่',
           rangeText: `0 - ${t1Max - 1} ออเดอร์/เดือน`,
-          gpPercent: sanitizeNumber(settings.gp_tier_1_percent, 5, 0, 100),
+          gpPercent: sanitizeNumber(settings.gp_tier_1_percent, 3, 0, 100),
           isCurrent: activeTierNum === 1,
         },
         {
@@ -470,9 +470,9 @@ export class PlatformSettingsService {
     const updated: PlatformFinancialSettings = {
       ...current,
       ...patch,
-      gp_percent: sanitizeNumber(patch.gp_percent ?? current.gp_percent, 5, 0, 100),
+      gp_percent: sanitizeNumber(patch.gp_percent ?? current.gp_percent, 3, 0, 100),
       gp_tier_1_max_orders: safeT1Max,
-      gp_tier_1_percent: sanitizeNumber(patch.gp_tier_1_percent ?? current.gp_tier_1_percent, 5, 0, 100),
+      gp_tier_1_percent: sanitizeNumber(patch.gp_tier_1_percent ?? current.gp_tier_1_percent, 3, 0, 100),
       gp_tier_2_max_orders: Math.max(
         safeT1Max + 1,
         sanitizeNumber(patch.gp_tier_2_max_orders ?? current.gp_tier_2_max_orders, 1000, 2, 1000000)

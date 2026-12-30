@@ -222,7 +222,7 @@ function getThemeHeader(kind: VisualGuideIllustrationKind): {
     case 'customer_ride_parcel':
       return { bg: '#FACC15', fg: '#0F172A', title: 'ส่งพัสดุ Express' };
     case 'customer_laundry':
-      return { bg: '#0284C7', fg: '#FFFFFF', title: 'ซัก-อบผ้า 2 ขา' };
+      return { bg: '#0F766E', fg: '#FFFFFF', title: 'ซัก-อบผ้า 2 ขา' };
     case 'customer_sos_emergency':
       return { bg: '#DC2626', fg: '#FFFFFF', title: 'ฉุกเฉิน SOS กู้ชีพ' };
     case 'customer_community_services':
@@ -484,24 +484,24 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
       return (
         <G>
           {/* Provider Dropdown */}
-          <Rect x={66} y={55} width={188} height={24} rx={7} fill="#FFFFFF" stroke="#7DD3FC" strokeWidth={1.2} />
-          <SvgText x={74} y={70} fontSize={7.4} fontWeight="700" fill="#0369A1">🧺 ร้านซักผ่าน KYC • 2 ขา ▾</SvgText>
+          <Rect x={66} y={55} width={188} height={24} rx={7} fill="#FFFFFF" stroke="#99F6E4" strokeWidth={1.2} />
+          <SvgText x={74} y={70} fontSize={7.4} fontWeight="700" fill="#115E59">🧺 ร้านซักผ่าน KYC • 2 ขา ▾</SvgText>
           {/* Drum Tiers */}
-          <Rect x={66} y={85} width={91} height={46} rx={8} fill="#E0F2FE" stroke="#0284C7" strokeWidth={1.4} />
-          <SvgText x={111} y={103} fontSize={7.6} fontWeight="900" fill="#0C4A6E" textAnchor="middle">ถัง M (≤10 กก.)</SvgText>
-          <SvgText x={111} y={115} fontSize={7} fontWeight="700" fill="#0369A1" textAnchor="middle">ซัก ฿25 • อบ ฿35</SvgText>
-          <SvgText x={111} y={125} fontSize={6} fill="#0284C7" textAnchor="middle">GP ค่าตู้ 0%</SvgText>
+          <Rect x={66} y={85} width={91} height={46} rx={8} fill="#CCFBF1" stroke="#0F766E" strokeWidth={1.4} />
+          <SvgText x={111} y={103} fontSize={7.2} fontWeight="900" fill="#0B3D3B" textAnchor="middle">เลือกขนาดถังซัก-อบ</SvgText>
+          <SvgText x={111} y={115} fontSize={6.8} fontWeight="700" fill="#115E59" textAnchor="middle">คนซัก ฿25 / พับ ฿35</SvgText>
+          <SvgText x={111} y={125} fontSize={6} fill="#0F766E" textAnchor="middle">GP ค่าตู้ &amp; ซอง 0%</SvgText>
           <Rect x={163} y={85} width={91} height={46} rx={8} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1} />
           <SvgText x={208} y={103} fontSize={7.6} fontWeight="800" fill="#0F172A" textAnchor="middle">ซองน้ำยา</SvgText>
           <SvgText x={208} y={115} fontSize={6.8} fill="#64748B" textAnchor="middle">ซัก + ปรับผ้านุ่ม</SvgText>
           {/* Instant QR Card */}
-          <Rect x={66} y={137} width={188} height={32} rx={8} fill="#FFFFFF" stroke="#0284C7" strokeWidth={1} />
+          <Rect x={66} y={137} width={188} height={32} rx={8} fill="#F0FDFA" stroke="#0F766E" strokeWidth={1} />
           <Rect x={74} y={142} width={22} height={22} rx={3} fill="#0F172A" />
           <Rect x={77} y={145} width={6} height={6} fill="#FFFFFF" />
           <Rect x={87} y={145} width={6} height={6} fill="#FFFFFF" />
           <Rect x={77} y={155} width={6} height={6} fill="#FFFFFF" />
           <SvgText x={103} y={152} fontSize={7.5} fontWeight="800" fill="#0F172A">สั่งปุ๊บสแกนจ่าย QR ทันที</SvgText>
-          <SvgText x={103} y={163} fontSize={6.5} fill="#0284C7">คนซักเริ่มงานได้เมื่อผ้าถึงร้าน</SvgText>
+          <SvgText x={103} y={163} fontSize={6.5} fill="#0F766E">คนซักเริ่มงานได้เมื่อผ้าถึงร้าน</SvgText>
           {/* -DIFF Notice */}
           <Rect x={66} y={175} width={188} height={30} rx={8} fill="#FFFBEB" stroke="#F59E0B" strokeWidth={1} />
           <SvgText x={160} y={189} fontSize={7.2} fontWeight="800" fill="#92400E" textAnchor="middle">⚖️ น้ำหนักเกิน → QR ส่วนต่าง (-DIFF)</SvgText>
@@ -582,10 +582,8 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
           <Circle cx={228} cy={78} r={16} fill="#EAB308" />
           <Circle cx={228} cy={78} r={12.5} fill="none" stroke="#FEF08A" strokeWidth={1.2} />
           <SvgText x={228} y={83} fontSize={14} fontWeight="900" fill="#0F172A" textAnchor="middle">D</SvgText>
-          <SvgText x={76} y={70} fontSize={7.2} fontWeight="700" fill="#FDE68A">เหรียญดำริ (เพดาน 1,000,000)</SvgText>
-          <SvgText x={76} y={84} fontSize={10.5} fontWeight="900" fill="#FACC15">แลกส่วนลดได้</SvgText>
-          <Rect x={76} y={90} width={118} height={5} rx={2.5} fill="#334155" />
-          <Rect x={76} y={90} width={76} height={5} rx={2.5} fill="#FACC15" />
+          <SvgText x={76} y={73} fontSize={7.2} fontWeight="700" fill="#FDE68A">เหรียญดำริ (เพดาน 1,000,000)</SvgText>
+          <SvgText x={76} y={89} fontSize={10.5} fontWeight="900" fill="#FACC15">แลกส่วนลดได้</SvgText>
           {/* Menu Rows */}
           <Rect x={66} y={109} width={188} height={26} rx={7} fill="#FFFFFF" stroke="#E2E8F0" strokeWidth={1} />
           <SvgText x={76} y={125} fontSize={7.6} fontWeight="700" fill="#0F172A">📍 ที่อยู่จัดส่งของฉัน (ตั้งค่าหลัก)</SvgText>

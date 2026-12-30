@@ -91,8 +91,8 @@ export default function TermsOfServiceScreen() {
                 {tr('บริการเรียกรถและส่งพัสดุด่วน:', 'Rides & Express Parcel:')}
               </Text>{' '}
               {tr(
-                'มอเตอร์ไซค์เริ่ม 20 บาท (1 กม. แรก +5 บ./กม.), รถยนต์เริ่ม 35 บาท (1 กม. แรก +10 บ./กม.) พัสดุเกิน 20 กก. +5 บ./กก.',
-                'Motorcycle starts at ฿20 (first km, +฿5/km); Car starts at ฿35 (first km, +฿10/km); parcels over 20 kg add ฿5/kg.'
+                'พัสดุมอเตอร์ไซค์ 7 ช่วง เริ่มต้น 15 บาท (ฟรี ≤ 20 กก., เกิน +5฿/กก.), พัสดุรถยนต์เริ่ม 35 บาท (+10฿/กม., เกิน 20 กก. +5฿/กก.), ซัก-อบผ้า 7 ช่วง × 2 ขา (เริ่ม 15฿/ขา) + ค่าบริการคนซัก 25฿ (ซัก-อบ) / 35฿ (ซัก-อบ-พับ) + ค่าระบบ 2฿/ฝั่ง (GP ค่าตู้/ซองน้ำยา 0%), และเรียกรถมอเตอร์ไซค์เริ่ม 20 บาท (+5฿/กม.) / รถยนต์เริ่ม 35 บาท (+10฿/กม.)',
+                'Motorcycle Express Parcel uses 7 tiers starting at ฿15 (free ≤ 20 kg, +฿5/kg); Car Parcel starts at ฿35 (+฿10/km, >20 kg +฿5/kg); Laundry uses 7 tiers × 2 legs (from ฿15/leg) + washer service ฿25 (wash-dry) / ฿35 (wash-dry-fold) + ฿2 platform fee/side (0% GP on machine coins/sachets); Passenger Ride Motorcycle starts at ฿20 (+฿5/km) / Car starts at ฿35 (+฿10/km).'
               )}
             </Text>
           </View>

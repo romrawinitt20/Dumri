@@ -56,6 +56,7 @@ export interface ActingAdminContext {
   full_name?: string;
   sub_role?: string;
   is_active?: boolean;
+  permissions?: Record<string, any> | null;
 }
 
 export interface UsedSlipRecord {
@@ -519,11 +520,15 @@ export class PlatformSecurityGuard {
       throw new Error('ไม่มีสิทธิ์ปลดแบนเบอร์โทร (ต้องเป็นบัญชีแอดมินที่เปิดใช้งานอยู่เท่านั้น)');
     }
     const role = String(actingAdmin.sub_role || '');
+    const perms = (actingAdmin as any)?.permissions;
+    const hasExplicitComplaintsPerm =
+      Boolean(perms?.['complaints.manage']) || Boolean(perms?.complaints?.manage);
+    const hasExplicitComplaintsDeny = perms?.['complaints.manage'] === false;
     const hasComplaintsPerm =
       role === 'super_admin' ||
       (role !== 'investor' &&
-        (actingAdmin as any)?.permissions?.['complaints.manage'] !== false &&
-        (role === 'support' || role === 'area_supervisor'));
+        (hasExplicitComplaintsPerm ||
+          (!hasExplicitComplaintsDeny && (role === 'support' || role === 'area_supervisor'))));
     if (!hasComplaintsPerm) {
       throw new Error('เฉพาะ Super Admin หรือแอดมินที่ได้รับสิทธิ์ดูแลเรื่องร้องเรียนเท่านั้นที่สามารถจัดการแบน/ปลดแบนเบอร์ได้');
     }
@@ -622,6 +627,75 @@ export class PlatformSecurityGuard {
       };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Fetch banned phones, warnings, cash restrictions, and audit logs in a single RPC call
+   * (with local AsyncStorage fallback if offline/error).
+   */
+  static async getModerationDashboardSnapshot(logLimit: number = 50): Promise<{
+    banned: BannedPhoneRecord[];
+    warnings: WarningPhoneRecord[];
+    restricted: CashRestrictedPhoneRecord[];
+    logs: BannedPhoneAuditEntry[];
+  }> {
+    const safeLimit = Math.max(1, logLimit);
+    const remote = await this.fetchServerBanSnapshot(safeLimit);
+    if (remote) {
+      return {
+        banned: remote.banned_phones,
+        warnings: remote.warning_phones,
+        restricted: remote.cash_restricted_phones,
+        logs: remote.audit_logs.slice(0, safeLimit),
+      };
+    }
+    try {
+      const [rawBanned, rawWarnings, rawRestricted, rawLogs] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_KEY_BANNED_PHONES),
+        AsyncStorage.getItem(STORAGE_KEY_WARNING_PHONES),
+        AsyncStorage.getItem(STORAGE_KEY_CASH_RESTRICTED_PHONES),
+        AsyncStorage.getItem(STORAGE_KEY_BAN_AUDIT),
+      ]);
+      const parsedBanned = rawBanned ? JSON.parse(rawBanned) : [];
+      const parsedWarnings = rawWarnings ? JSON.parse(rawWarnings) : [];
+      const parsedRestricted = rawRestricted ? JSON.parse(rawRestricted) : [];
+      const parsedLogs = rawLogs ? JSON.parse(rawLogs) : [];
+
+      const banned: BannedPhoneRecord[] = Array.isArray(parsedBanned)
+        ? parsedBanned.map((item: any) => ({
+            phone: String(item.phone || ''),
+            normalizedPhone:
+              item.normalizedPhone || normalizeThaiPhone(item.phone),
+            orderNo: String(item.orderNo || ''),
+            bannedAt: String(item.bannedAt || new Date().toISOString()),
+            reason: String(item.reason || 'ไม่รับสายครบ 3 สายและไม่มารับสินค้า ณ จุดส่ง'),
+            bannedBy: item.bannedBy ? String(item.bannedBy) : 'ระบบอัตโนมัติ',
+            banCount: Number.isFinite(Number(item.banCount)) ? Number(item.banCount) : 1,
+          }))
+        : [];
+      const warnings: WarningPhoneRecord[] = Array.isArray(parsedWarnings)
+        ? parsedWarnings.map((item: any) => ({
+            phone: String(item.phone || ''),
+            normalizedPhone:
+              item.normalizedPhone || normalizeThaiPhone(item.phone),
+            orderNo: String(item.orderNo || '-'),
+            lastNoShowAt: String(item.lastNoShowAt || new Date().toISOString()),
+            reason: String(item.reason || 'ไม่รับสาย/ไม่มารับสินค้า ณ จุดส่ง'),
+            consecutiveNoShows: Number.isFinite(Number(item.consecutiveNoShows))
+              ? Number(item.consecutiveNoShows)
+              : 0,
+          }))
+        : [];
+      const restricted: CashRestrictedPhoneRecord[] = Array.isArray(parsedRestricted)
+        ? parsedRestricted
+        : [];
+      const logs: BannedPhoneAuditEntry[] = Array.isArray(parsedLogs)
+        ? parsedLogs.slice(0, safeLimit)
+        : [];
+      return { banned, warnings, restricted, logs };
+    } catch {
+      return { banned: [], warnings: [], restricted: [], logs: [] };
     }
   }
 

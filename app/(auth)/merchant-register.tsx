@@ -320,6 +320,7 @@ export default function MerchantRegisterScreen() {
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  const isSubmittingRegRef = useRef(false);
   const [revisionReason, setRevisionReason] = useState<string | null>(null);
   const isEditMode = rawMode === 'edit' || Boolean(revisionReason);
   const prefilledMerchantRef = useRef(false);
@@ -619,6 +620,7 @@ export default function MerchantRegisterScreen() {
   };
 
   const handleRegister = async () => {
+    if (isSubmittingRegRef.current) return;
     if (!businessType) {
       showAlert(
         'กรุณาเลือกประเภทที่ต้องการสมัคร',
@@ -728,6 +730,7 @@ export default function MerchantRegisterScreen() {
       return;
     }
 
+    isSubmittingRegRef.current = true;
     setLoading(true);
     try {
       let resolvedUserId = isOAuthLinked ? profile?.id : undefined;
@@ -801,6 +804,7 @@ export default function MerchantRegisterScreen() {
     } catch (err: any) {
       showAlert('ไม่สามารถส่งใบสมัครได้', err.message || 'เกิดข้อผิดพลาดในการลงทะเบียน');
     } finally {
+      isSubmittingRegRef.current = false;
       setLoading(false);
     }
   };
@@ -2257,7 +2261,7 @@ export default function MerchantRegisterScreen() {
                       • <Text style={{ color: '#B45309', fontWeight: '800' }}>1. การคิดค่า GP & การรีเซ็ตรอบเดือน:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักจากค่าจัดส่งของไรเดอร์ เริ่มต้นเดือนใหม่ทุกวันที่ 1 เวลา 00:00 น. จะรีเซ็ตเริ่มนับที่ Tier 1 (3%) เสมอ (อัตราค่าบริการระบบและ GP อาจปรับเปลี่ยนได้ตามประกาศของแพลตฟอร์ม)
                     </Text>
                     <Text style={styles.ruleItem}>
-                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ยอดชำระผ่านพร้อมเพย์ QR จะเข้าสู่ระบบแพลตฟอร์มก่อนและสะสมในกระเป๋าเงินร้านค้า โดยร้านค้าสามารถแจ้งถอนเงินได้ตลอดเวลาใน <Text style={{ color: '#0F172A', fontWeight: '800' }}>ยอดก่อนสรุปรายวัน (ยอดขายของวันนี้จะสามารถถอนได้ในวันพรุ่งนี้)</Text> ส่วนออเดอร์เงินสด (เปิดเฉพาะลูกค้าที่มีประวัติรับของดีและยอดรวมไม่เกิน 500 บาท) ไรเดอร์จะสำรองจ่ายเงินสดให้ร้านค้า ณ ตอนรับอาหาร
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ยอดชำระผ่านพร้อมเพย์ QR จะเข้าสู่ระบบแพลตฟอร์มก่อนและสะสมในกระเป๋าเงินร้านค้า โดยร้านค้าสามารถแจ้งถอนเงินได้ตลอดเวลาใน <Text style={{ color: '#0F172A', fontWeight: '800' }}>ยอดก่อนสรุปรายวัน (ยอดขายของวันนี้จะสามารถถอนได้ในวันพรุ่งนี้)</Text> ส่วนออเดอร์เงินสด (เปิดให้ลูกค้าทุกกลุ่มรวมถึงลูกค้าใหม่ยอดรวมไม่เกิน 500 บาท ยกเว้นเบอร์ที่เคยถูกแบนและปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น) หักผ่านกระเป๋าเติมเงินไรเดอร์ล่วงหน้า (Rider Prepaid 100%) ร้านค้าจึงรับยอดขายแบบไร้เงินสดหน้าร้านและโอนสุทธิเข้าบัญชีในวันถัดไป (T+1)
                     </Text>
                     <Text style={styles.ruleItem}>
                       • <Text style={{ color: '#B45309', fontWeight: '800' }}>3. กฎการยกเลิกออเดอร์ & การสลับไรเดอร์:</Text> ลูกค้ากดยกเลิกได้เฉพาะ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ก่อนร้านค้ากดรับออเดอร์</Text> เท่านั้น หากร้านค้าเป็นฝ่ายกดยกเลิกเองจะไม่มีการชดเชยใดๆ และหากร้านค้าทำอาหารแล้วแต่ไรเดอร์ยกเลิก ระบบจะจัดหาไรเดอร์คนใหม่มารับอาหารแทนทันที

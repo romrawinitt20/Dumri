@@ -2430,7 +2430,7 @@ export default function AdminDashboardScreen() {
               activeOpacity={0.8}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                <TabIcon name="shield" size={14} color={MERCHANT_COLORS.gold} />
+                <TabIcon name="shield" size={14} color={MERCHANT_COLORS.goldDark} />
                 <Text style={styles.hubHeroBottomText} numberOfLines={1}>
                   สถานะระบบปกติ • {activeZonePillLabel}
                 </Text>
@@ -3852,7 +3852,7 @@ export default function AdminDashboardScreen() {
                                 </View>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                                   <Text style={[styles.orderFinText, { color: '#15803D' }]}>
-                                    GP ({o.gp_percent || 5}%): <Text style={[styles.orderFinBold, { color: '#15803D' }]}>฿{o.gp_amount.toFixed(2)}</Text>
+                                    GP ({o.gp_percent ?? 3}%): <Text style={[styles.orderFinBold, { color: '#15803D' }]}>฿{o.gp_amount.toFixed(2)}</Text>
                                     </Text>
                                     <Text style={[styles.orderFinText, { color: '#EF4444' }]}>
                                       ค่าระบบ: <Text style={[styles.orderFinBold, { color: '#EF4444' }]}>-฿{Number((o as any).merchant_platform_fee ?? 2).toFixed(2)}</Text>
@@ -3955,7 +3955,7 @@ export default function AdminDashboardScreen() {
                     <View style={styles.annualStatDivider} />
                     <View style={styles.annualStatBox}>
                       <Text style={styles.annualStatLabel}>ออเดอร์สำเร็จทั้งปี</Text>
-                      <Text style={[styles.annualStatVal, { color: '#0369A1' }]}>
+                      <Text style={[styles.annualStatVal, { color: MERCHANT_COLORS.teal }]}>
                         {annualSummary.annual_orders.toLocaleString()}
                       </Text>
                       <Text style={styles.annualStatHint}>รายการอาหาร</Text>
@@ -4355,7 +4355,7 @@ export default function AdminDashboardScreen() {
                   🏷️ 1. รายได้จาก GP แยกตามแต่ละอัตรา %
                 </Text>
                 <Text style={{ color: '#475569', fontSize: 12, marginBottom: 10 }}>
-                  แสดงยอดเงินจริงที่เก็บได้จากแต่ละระดับ GP (เช่น 5%, 7%, 10% หรืออัตราที่ปรับเอง)
+                  แสดงยอดเงินจริงที่เก็บได้จากแต่ละระดับ GP (เช่น 3%, 7%, 10% หรืออัตราที่ปรับเอง)
                 </Text>
 
                 {selectedRevenueReport.gpByRate.length === 0 ? (
@@ -4858,7 +4858,7 @@ export default function AdminDashboardScreen() {
                 {
                   label: '🧾 สลิปอาหาร/ซักผ้ารอตรวจ',
                   count: watchdogStatus?.live_queues.pending_slips ?? 0,
-                  route: '/(admin)/verify',
+                  route: '/(admin)/verify?tab=slips',
                 },
                 {
                   label: '💳 เติมเครดิตไรเดอร์รอตรวจ',
@@ -6474,7 +6474,7 @@ const styles = StyleSheet.create({
   },
   breakdownKpiDivider: {
     width: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: MERCHANT_COLORS.border,
   },
   netPayoutCallout: {
     backgroundColor: '#DCFCE7',
@@ -6957,7 +6957,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
     borderRadius: 10,
     padding: 12,
     marginBottom: 14,
@@ -6969,7 +6971,7 @@ const styles = StyleSheet.create({
   annualStatDivider: {
     width: 1,
     height: 36,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: MERCHANT_COLORS.border,
   },
   annualStatLabel: {
     fontSize: 11,

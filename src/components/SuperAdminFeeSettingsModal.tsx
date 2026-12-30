@@ -46,9 +46,9 @@ export function SuperAdminFeeSettingsModal({
   const [activeTab, setActiveTab] = useState<FeeSettingsModalTab>(initialTab);
 
   // Form State — GP & Platform Fees
-  const [gpPercent, setGpPercent] = useState('5');
+  const [gpPercent, setGpPercent] = useState('3');
   const [gpTier1MaxOrders, setGpTier1MaxOrders] = useState('500');
-  const [gpTier1Percent, setGpTier1Percent] = useState('5');
+  const [gpTier1Percent, setGpTier1Percent] = useState('3');
   const [gpTier2MaxOrders, setGpTier2MaxOrders] = useState('1000');
   const [gpTier2Percent, setGpTier2Percent] = useState('7');
   const [gpTier3Percent, setGpTier3Percent] = useState('10');
@@ -349,7 +349,7 @@ export function SuperAdminFeeSettingsModal({
 
       showAlert(
         'บันทึกการตั้งค่าสำเร็จ 🎉',
-        `• ส่งอาหาร 7 ช่วง: เริ่มต้น ${updated.food_base_fare ?? 15}฿ • พ่วงร้าน +${updated.bundle_hop_base_fee ?? 5}฿ (+${updated.bundle_hop_per_km_rate ?? 5}฿/กม.)\n• ส่งพัสดุ (Express): มอไซค์อิงเรตอาหาร 7 ช่วง • รถยนต์ ${updated.parcel_car_base_fare ?? 35}฿ (+${updated.parcel_car_km_rate ?? 10}฿/กม.) • ฟรี ≤${updated.parcel_free_weight_kg ?? 20} กก. เกิน +${updated.parcel_overweight_per_kg ?? 5}฿/กก.\n• เรียกรถ/มาร์ท: มอไซค์ ${updated.ride_bike_base_fare}฿ (+${updated.ride_bike_km_rate}฿/กม.) | รถยนต์ ${updated.ride_car_base_fare}฿ (+${updated.ride_car_km_rate}฿/กม.)\n• ซัก-อบผ้า: ค่าบริการ ${updated.laundry_wash_dry_fee ?? 25}฿ / พับ ${updated.laundry_wash_dry_fold_fee ?? 35}฿ • ค่าระบบ ${updated.laundry_platform_fee ?? 2}฿/ฝั่ง • เกิน 20 กก. +${updated.laundry_overweight_per_kg ?? 5}฿/กก./ขา\n\nซิงก์ลงฐานข้อมูลกลาง Supabase เรียบร้อยแล้ว!`
+        `• ส่งอาหาร 7 ช่วง: เริ่มต้น ${updated.food_base_fare ?? 15}฿ • พ่วงร้าน +${updated.bundle_hop_base_fee ?? 5}฿ (+${updated.bundle_hop_per_km_rate ?? 5}฿/กม.)\n• ส่งพัสดุ (Express): มอไซค์อิงเรตอาหาร 7 ช่วง • รถยนต์ ${updated.parcel_car_base_fare ?? 35}฿ (+${updated.parcel_car_km_rate ?? 10}฿/กม.) • ฟรี ≤${updated.parcel_free_weight_kg ?? 20} กก. เกิน +${updated.parcel_overweight_per_kg ?? 5}฿/กก.\n• เรียกรถผู้โดยสาร: มอไซค์ ${updated.ride_bike_base_fare}฿ (+${updated.ride_bike_km_rate}฿/กม.) | รถยนต์ ${updated.ride_car_base_fare}฿ (+${updated.ride_car_km_rate}฿/กม.)\n• ซัก-อบผ้า: ค่าบริการ ${updated.laundry_wash_dry_fee ?? 25}฿ / พับ ${updated.laundry_wash_dry_fold_fee ?? 35}฿ • ค่าระบบ ${updated.laundry_platform_fee ?? 2}฿/ฝั่ง • เกิน 20 กก. +${updated.laundry_overweight_per_kg ?? 5}฿/กก./ขา\n\nซิงก์ลงฐานข้อมูลกลาง Supabase เรียบร้อยแล้ว!`
       );
       if (onSaved) onSaved(updated);
       onClose();
@@ -367,12 +367,12 @@ export function SuperAdminFeeSettingsModal({
     try {
       setSaving(true);
       const reset = await PlatformSettingsService.resetToDefaults(adminAccess);
-      setGpPercent('5');
+      setGpPercent(String(reset.gp_percent ?? reset.gp_tier_1_percent ?? 3));
       setGpTier1MaxOrders('500');
-      setGpTier1Percent('5');
+      setGpTier1Percent(String(reset.gp_tier_1_percent ?? 3));
       setGpTier2MaxOrders('1000');
-      setGpTier2Percent('7');
-      setGpTier3Percent('10');
+      setGpTier2Percent(String(reset.gp_tier_2_percent ?? 7));
+      setGpTier3Percent(String(reset.gp_tier_3_percent ?? 10));
       setCustomerFeeEnabled(reset.customer_fee_enabled);
       setCustomerFeeAmount(String(reset.customer_fee_amount));
       setMerchantFeeEnabled(reset.merchant_fee_enabled);
@@ -563,7 +563,7 @@ export function SuperAdminFeeSettingsModal({
                           value={gpTier1Percent}
                           onChangeText={setGpTier1Percent}
                           keyboardType="numeric"
-                          placeholder="5"
+                          placeholder="3"
                           placeholderTextColor="#94A3B8"
                         />
                         <Text style={styles.suffixText}>%</Text>
@@ -1402,7 +1402,7 @@ export function SuperAdminFeeSettingsModal({
                     <Text style={styles.simVal}>฿{simParcelCarFee}</Text>
                   </View>
                   <View style={styles.simRow}>
-                    <Text style={styles.simLabel}>🛵/🚗 เรียกรถ &amp; มาร์ท:</Text>
+                    <Text style={styles.simLabel}>🛵/🚗 เรียกรถผู้โดยสาร:</Text>
                     <Text style={styles.simVal}>฿{simRideBikeFee} / ฿{simRideCarFee}</Text>
                   </View>
                   <View style={[styles.simRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
@@ -1458,7 +1458,7 @@ export function SuperAdminFeeSettingsModal({
                   </Text>
                 </View>
                 <View style={styles.recapLine}>
-                  <Text style={styles.recapRole}>🚗 เรียกรถ/มาร์ท:</Text>
+                  <Text style={styles.recapRole}>🚗 เรียกรถผู้โดยสาร:</Text>
                   <Text style={styles.recapDesc}>
                     🛵 มอไซค์ {rideBikeBaseFare}฿ (+{rideBikeKmRate}฿/กม.) | 🚗 รถยนต์ {rideCarBaseFare}฿ (+{rideCarKmRate}฿/กม.) • คนขับรับ 100%
                   </Text>

@@ -119,6 +119,7 @@ export default function CustomerProfileScreen() {
   const [refreshingFormGps, setRefreshingFormGps] = useState<boolean>(false);
   const [formGpsAccuracy, setFormGpsAccuracy] = useState<number | null>(userGpsAccuracy);
   const [savingAddress, setSavingAddress] = useState(false);
+  const isSavingAddressRef = useRef(false);
   const formPinTouchedRef = useRef<boolean>(false);
   const formAddressManuallyEditedRef = useRef<boolean>(false);
 
@@ -286,11 +287,13 @@ export default function CustomerProfileScreen() {
   };
 
   const handleSaveForm = async () => {
+    if (isSavingAddressRef.current) return;
     if (!formAddressText.trim()) {
       showAlert(tr('ข้อมูลไม่ครบถ้วน', 'Missing Information'), tr('กรุณาระบุที่อยู่สำหรับจัดส่ง', 'Please enter a delivery address.'));
       return;
     }
 
+    isSavingAddressRef.current = true;
     try {
       setSavingAddress(true);
       if (editingAddr) {
@@ -328,6 +331,7 @@ export default function CustomerProfileScreen() {
     } catch (err: any) {
       showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err.message);
     } finally {
+      isSavingAddressRef.current = false;
       setSavingAddress(false);
     }
   };
@@ -1560,7 +1564,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#F8FAFC',
+    borderBottomColor: '#ECEAE3',
   },
   menuIconWrap: {
     width: 36,

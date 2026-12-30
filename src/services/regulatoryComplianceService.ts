@@ -240,8 +240,8 @@ export const RegulatoryComplianceService = {
     const tariffLogs: TariffAuditRow[] = (tariffRes.data || []).map((t: any) => ({
       id: t.id,
       gp_tier_1_percent: Number(t.gp_tier_1_percent || 3),
-      gp_tier_2_percent: Number(t.gp_tier_2_percent || 5),
-      gp_tier_3_percent: Number(t.gp_tier_3_percent || 7),
+      gp_tier_2_percent: Number(t.gp_tier_2_percent || 7),
+      gp_tier_3_percent: Number(t.gp_tier_3_percent || 10),
       customer_fee_amount: Number(t.customer_fee_amount || 2),
       merchant_fee_type: String(t.merchant_fee_type || 'tiered'),
       merchant_flat_fee: Number(t.merchant_flat_fee || 2),

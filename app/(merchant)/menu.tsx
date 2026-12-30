@@ -124,6 +124,7 @@ export default function MerchantMenuScreen() {
   const router = useRouter();
   const { profile } = useAuth();
   const { can, isOwner } = useMerchantStaffSession();
+  const canEditCatalog = can('can_edit_menu_catalog');
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
   const initialMenu = merchantId ? MenuService.getCachedMenuItemsSync(merchantId) : null;
@@ -141,6 +142,12 @@ export default function MerchantMenuScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [reorderMode, setReorderMode] = useState(false);
+
+  useEffect(() => {
+    if (!canEditCatalog && reorderMode) {
+      setReorderMode(false);
+    }
+  }, [canEditCatalog, reorderMode]);
 
   const [menuItems, setMenuItems] = useState<MenuItem[]>(initialMenu ?? []);
   const [savedCategories, setSavedCategories] = useState<MerchantMenuCategory[]>(initialCats ?? []);
@@ -843,6 +850,7 @@ export default function MerchantMenuScreen() {
   };
 
   const handleMoveItem = async (itemId: number, direction: -1 | 1) => {
+    if (!can('can_edit_menu_catalog')) return;
     if (!merchantId) return;
     const idx = menuItems.findIndex((i) => i.id === itemId);
     const nextIdx = idx + direction;

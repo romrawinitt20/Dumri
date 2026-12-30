@@ -128,9 +128,15 @@ export function DumriLogoWordmark({
 
   // For the standard brand logo, use the official high-resolution, ultra-crisp transparent PNG image
   // with mathematically aligned dot and natural tittle spacing (switching to monochrome B&W when mourningMode is active)
-  const isDefaultDarkNavy = !color || color === '#0F172A' || color === '#0B192C' || color === '#111827';
+  const isDefaultDarkNavy =
+    !color || color === '#0F172A' || color === '#0B192C' || color === '#111827' || color === '#0A0A0A';
   const isGoldDot =
-    !dotColor || dotColor === '#FACC15' || dotColor === '#FFC700' || dotColor === '#EAB308';
+    !dotColor ||
+    dotColor === '#FACC15' ||
+    dotColor === '#FFC700' ||
+    dotColor === '#EAB308' ||
+    dotColor === '#F5B800' ||
+    dotColor === '#D99B00';
   if (variant === 'dot' && isDefaultDarkNavy && isGoldDot) {
     const aspectRatio = 826 / 221;
     const width = Math.round(size * aspectRatio);
@@ -344,13 +350,13 @@ export function ServiceTileSvgIcon({
     return (
       <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">
         <Rect x="6" y="4" width="24" height="28" rx="5.5" fill="#FFFFFF" stroke="#111827" strokeWidth={2.1} />
-        <Rect x="6" y="4" width="24" height="6.5" rx="4" fill="#FACC15" stroke="#111827" strokeWidth={2} />
+        <Rect x="6" y="4" width="24" height="6.5" rx="4" fill="#F5B800" stroke="#111827" strokeWidth={2} />
         <Circle cx="10.5" cy="7.3" r="1.1" fill="#111827" />
         <Rect x="21" y="6.2" width="6" height="2.2" rx="1.1" fill="#111827" />
         <Circle cx="18" cy="20.5" r="8.2" fill="#0F172A" stroke="#111827" strokeWidth={1.6} />
-        <Circle cx="18" cy="20.5" r="5.8" fill="#38BDF8" />
-        <Path d="M12.5 20.5c1.8-2.2 3.8-2.2 5.5 0 1.7 2.2 3.7 2.2 5.5 0-.3 3.2-2.7 5.5-5.5 5.5-2.8 0-5.2-2.3-5.5-5.5Z" fill="#0284C7" />
-        <Circle cx="26.5" cy="11.5" r="3.4" fill="#FACC15" stroke="#FFFFFF" strokeWidth={1.2} />
+        <Circle cx="18" cy="20.5" r="5.8" fill="#2DD4BF" />
+        <Path d="M12.5 20.5c1.8-2.2 3.8-2.2 5.5 0 1.7 2.2 3.7 2.2 5.5 0-.3 3.2-2.7 5.5-5.5 5.5-2.8 0-5.2-2.3-5.5-5.5Z" fill="#0F766E" />
+        <Circle cx="26.5" cy="11.5" r="3.4" fill="#F5B800" stroke="#FFFFFF" strokeWidth={1.2} />
       </Svg>
     );
   }

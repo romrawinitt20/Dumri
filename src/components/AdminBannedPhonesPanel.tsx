@@ -67,14 +67,11 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
   );
 
   const loadAll = useCallback(async () => {
+    if (!canManageBans) return;
     try {
       setLoading(true);
-      const [banned, warnings, restricted, logs] = await Promise.all([
-        PlatformSecurityGuard.getBannedPhones(),
-        PlatformSecurityGuard.getWarningPhones(),
-        PlatformSecurityGuard.getCashRestrictedPhones(),
-        PlatformSecurityGuard.getBanAuditLogs(50),
-      ]);
+      const { banned, warnings, restricted, logs } =
+        await PlatformSecurityGuard.getModerationDashboardSnapshot(50);
       setBannedList(banned);
       setWarningList(warnings);
       setCashRestrictedList(restricted);
@@ -84,15 +81,16 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canManageBans]);
 
   useEffect(() => {
+    if (!canManageBans) return;
     loadAll();
     const unsub = PlatformSecurityGuard.subscribeBannedPhones(() => {
       loadAll();
     });
     return unsub;
-  }, [loadAll]);
+  }, [canManageBans, loadAll]);
 
   const filteredBanned = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

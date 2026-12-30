@@ -728,7 +728,7 @@ export default function CustomerHomeScreen() {
           style={styles.scrollArea}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F5B800" />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#9A6B00" />}
         >
           {/* Search Bar */}
           <View style={styles.searchBarContainer}>
@@ -1194,7 +1194,7 @@ export default function CustomerHomeScreen() {
         style={styles.scrollArea}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F5B800" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#9A6B00" />}
       >
         <SosHomeEmergencyBar />
         {/* Auto-Detected Real GPS Location Row + Interactive Google Maps Pin Check */}

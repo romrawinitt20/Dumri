@@ -119,7 +119,7 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderWidth: 1.5,
-    borderColor: '#FACC15',
+    borderColor: '#F5B800',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000000',
@@ -147,8 +147,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
   },
   pillGold: {
-    backgroundColor: '#FEF9C3',
-    borderColor: '#FACC15',
+    backgroundColor: '#FFF8E1',
+    borderColor: '#F5B800',
   },
   pillLight: {
     backgroundColor: '#FFFFFF',
@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   textGold: {
-    color: '#854D0E',
+    color: '#9A6B00',
   },
   textLight: {
     color: '#0F172A',

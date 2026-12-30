@@ -902,7 +902,7 @@ export default function CustomerCheckoutScreen() {
       }
 
       // v7.41: redeem DUMRI Coins BEFORE navigating to the order / QR screen (PromptPay only).
-      if (useCoin && effectivePaymentMethod !== 'cash' && maxCoinsUsable > 0 && orderId) {
+      if (coinActive && coinPreviewDiscount > 0 && effectivePaymentMethod !== 'cash' && safeCoinCount > 0 && orderId) {
         try {
           const res = await DumriCoinService.redeemCoinsOnOrder(Number(orderId), safeCoinCount);
           setCoinBalance(res.balance_after);
@@ -987,8 +987,16 @@ export default function CustomerCheckoutScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.deliveryModeBtn, deliveryMode === 'pickup' && styles.deliveryModeBtnActive]}
+            style={[
+              styles.deliveryModeBtn,
+              deliveryMode === 'pickup' && styles.deliveryModeBtnActive,
+              isMultiShop && { opacity: 0.55 },
+            ]}
             onPress={() => {
+              if (isMultiShop) {
+                setDeliveryMode('pickup');
+                return;
+              }
               setDeliveryMode('pickup');
               setPaymentMethod('promptpay');
             }}
@@ -1077,6 +1085,7 @@ export default function CustomerCheckoutScreen() {
                   style={[
                     styles.scheduleModeBtn,
                     orderScheduleMode === 'scheduled' && styles.scheduleModeBtnActive,
+                    isMultiShop && { opacity: 0.55 },
                   ]}
                   onPress={() => toggleMode('scheduled')}
                   activeOpacity={0.85}
@@ -1412,7 +1421,9 @@ export default function CustomerCheckoutScreen() {
           >
             <TouchableOpacity
               activeOpacity={0.8}
+              disabled={coinBelowMinOrder || coinBudgetExhausted}
               onPress={() => {
+                if (coinBelowMinOrder || coinBudgetExhausted) return;
                 if (coinActive) {
                   setUseCoin(false);
                 } else {
@@ -2037,7 +2048,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F8FAFC',
+    borderBottomColor: '#E5E2D9',
   },
   headerIconBtn: {
     width: 38,
@@ -2120,7 +2131,7 @@ const styles = StyleSheet.create({
   },
   sectionDivider: {
     height: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#ECEAE3',
     marginVertical: 18,
   },
   paymentInlineRow: {

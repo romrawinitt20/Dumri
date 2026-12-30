@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { useUserLocation } from '../src/utils/userLocation';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
@@ -42,6 +42,10 @@ import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
  */
 export default function SosEmergencyScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ incidentId?: string }>();
+  const targetIncidentId = Number(
+    Array.isArray(params.incidentId) ? params.incidentId[0] : params.incidentId || 0
+  );
   const { profile } = useAuth();
   const { locationName, coords } = useUserLocation();
   const bottomPad = useSafeSheetPadding(20);
@@ -97,6 +101,7 @@ export default function SosEmergencyScreen() {
 
   // Active SOS Session
   const [activeIncident, setActiveIncident] = useState<SosIncidentRecord | null>(null);
+  const [viewedIncident, setViewedIncident] = useState<SosIncidentRecord | null>(null);
   const [responderName, setResponderName] = useState<string | null>(null);
   const [responderPhone, setResponderPhone] = useState<string | null>(null);
   const [nearbyVolunteers, setNearbyVolunteers] = useState<number>(0);
@@ -114,15 +119,32 @@ export default function SosEmergencyScreen() {
       if (openOne) {
         const detail = await SosService.getIncidentDetail(openOne.id);
         setActiveIncident(detail.incident);
+        setViewedIncident(null);
         setResponderName(detail.responder_name);
         setResponderPhone(detail.responder_phone);
       } else {
         setActiveIncident(null);
+        if (Number.isFinite(targetIncidentId) && targetIncidentId > 0) {
+          try {
+            const detail = await SosService.getIncidentDetail(targetIncidentId);
+            if (detail?.incident) {
+              setViewedIncident(detail.incident);
+              setResponderName(detail.responder_name);
+              setResponderPhone(detail.responder_phone);
+            } else {
+              setViewedIncident(null);
+            }
+          } catch {
+            setViewedIncident(null);
+          }
+        } else {
+          setViewedIncident(null);
+        }
       }
     } catch {} finally {
       setLoading(false);
     }
-  }, [profile?.id, sosEnabled]);
+  }, [profile?.id, sosEnabled, targetIncidentId]);
 
   useEffect(() => {
     loadActiveIncident();
@@ -450,6 +472,38 @@ export default function SosEmergencyScreen() {
             </View>
           </>
         ) : (
+          <>
+          {viewedIncident ? (
+            <View style={styles.statusPanel}>
+              <Text style={styles.activeHeadline}>
+                สถานะเคส {viewedIncident.incident_code}:{' '}
+                {viewedIncident.status === 'resolved'
+                  ? '✅ ช่วยเหลือเรียบร้อยแล้ว'
+                  : viewedIncident.status === 'cancelled'
+                  ? 'ยกเลิกแล้ว'
+                  : viewedIncident.status === 'open'
+                  ? '🔍 กำลังหาอาสากู้ชีพ'
+                  : viewedIncident.status === 'accepted'
+                  ? `🚑 ${responderName || 'อาสากู้ชีพ'} รับเคสแล้ว`
+                  : '📍 อาสากู้ชีพถึงจุดเกิดเหตุแล้ว'}
+              </Text>
+              <Text style={styles.statusDetail}>
+                📍 {viewedIncident.address_text || '-'}
+              </Text>
+              {viewedIncident.ai_summary_th ? (
+                <View style={styles.triageBox}>
+                  <Text style={styles.triageLabel}>สรุปเหตุ:</Text>
+                  <Text style={styles.triageText}>{viewedIncident.ai_summary_th}</Text>
+                </View>
+              ) : null}
+              <TouchableOpacity
+                style={styles.cancelSosBtn}
+                onPress={() => setViewedIncident(null)}
+              >
+                <Text style={styles.cancelSosText}>ปิดสรุปเคสนี้</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
           <View style={styles.formCard}>
             <Text style={styles.sectionTitle}>แจ้งเหตุอุบัติเหตุ / ขอความช่วยเหลือกู้ชีพ</Text>
 
@@ -520,6 +574,7 @@ export default function SosEmergencyScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+          </>
         )}
       </ScrollView>
 

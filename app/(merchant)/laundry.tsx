@@ -543,14 +543,14 @@ export default function MerchantLaundryControlScreen() {
       <SafeAreaView style={styles.safeContainer} edges={['top']}>
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 10 }}>
           <Text style={{ fontSize: 38 }}>🍲</Text>
-          <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800'), textAlign: 'center' }}>
+          <Text style={{ fontSize: 16, color: '#0A0A0A', ...makeFontStyle('800'), textAlign: 'center' }}>
             บัญชีนี้ลงทะเบียนเป็นร้านค้าอาหาร/เครื่องดื่ม ไม่ใช่ร้านซัก-อบผ้า
           </Text>
           <TouchableOpacity
             onPress={() => router.replace('/(merchant)' as any)}
-            style={{ backgroundColor: '#0F172A', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}
+            style={{ backgroundColor: '#0A0A0A', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}
           >
-            <Text style={{ color: '#FACC15', ...makeFontStyle('800') }}>กลับหน้าหลักร้านค้า</Text>
+            <Text style={{ color: '#F5B800', ...makeFontStyle('800') }}>กลับหน้าหลักร้านค้า</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -718,7 +718,7 @@ export default function MerchantLaundryControlScreen() {
                               minWidth: 130,
                               backgroundColor: '#CCFBF1',
                               borderWidth: 1,
-                              borderColor: '#7DD3FC',
+                              borderColor: '#99F6E4',
                               borderRadius: 10,
                               paddingVertical: 8,
                               paddingHorizontal: 10,
@@ -1209,14 +1209,14 @@ export default function MerchantLaundryControlScreen() {
                 </View>
                 <TouchableOpacity
                   style={{
-                    backgroundColor: '#0F172A',
+                    backgroundColor: '#0A0A0A',
                     paddingHorizontal: 10,
                     paddingVertical: 7,
                     borderRadius: 10,
                   }}
                   onPress={handleAddDrumTier}
                 >
-                  <Text style={{ color: '#FACC15', fontSize: 11.5, ...makeFontStyle('800') }}>
+                  <Text style={{ color: '#F5B800', fontSize: 11.5, ...makeFontStyle('800') }}>
                     + เพิ่มขนาดถัง
                   </Text>
                 </TouchableOpacity>
@@ -1491,9 +1491,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
   },
-  modePillActive: { borderColor: '#0F172A', backgroundColor: '#0F172A' },
+  modePillActive: { borderColor: '#0A0A0A', backgroundColor: '#0A0A0A' },
   modePillText: { fontSize: 12, color: '#334155', ...makeFontStyle('700') },
-  modePillTextActive: { color: '#FACC15', ...makeFontStyle('800') },
+  modePillTextActive: { color: '#F5B800', ...makeFontStyle('800') },
   fieldLabel: { fontSize: 12.5, color: '#334155', marginBottom: 4, ...makeFontStyle('700') },
   tierRowCard: {
     marginTop: 10,
@@ -1503,7 +1503,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
-  tierLabel: { fontSize: 13, color: '#0F172A', marginBottom: 6, ...makeFontStyle('800') },
+  tierLabel: { fontSize: 13, color: '#0A0A0A', marginBottom: 6, ...makeFontStyle('800') },
   fourCol: { flexDirection: 'row', gap: 6 },
   miniLabel: { fontSize: 10.5, color: '#64748B', marginBottom: 2 },
   miniInput: {
@@ -1513,7 +1513,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
     fontSize: 12.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     backgroundColor: '#FFFFFF',
     textAlign: 'center',
   },

@@ -347,7 +347,7 @@ export default function AdminTabsLayout() {
   if (loading || adminAccessLoading || !isRoleAllowedInCurrentApp('admin') || !session || !profile || !hasRealJwt || profile.role !== 'admin') {
     return (
       <View style={{ flex: 1, backgroundColor: '#F6F5F0', justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color="#F5B800" />
+        <ActivityIndicator size="large" color="#9A6B00" />
       </View>
     );
   }
@@ -707,7 +707,7 @@ export default function AdminTabsLayout() {
           },
         ]}
       >
-        <ActivityIndicator size="large" color="#F5B800" />
+        <ActivityIndicator size="large" color="#9A6B00" />
       </View>
     )}
     </View>

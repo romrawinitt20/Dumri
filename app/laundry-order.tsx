@@ -214,7 +214,7 @@ export default function LaundryOrderTrackingScreen() {
     return (
       <SafeAreaView style={styles.safeContainer} edges={['top', 'bottom']}>
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#0284C7" />
+          <ActivityIndicator size="large" color="#0F766E" />
         </View>
       </SafeAreaView>
     );
@@ -299,7 +299,7 @@ export default function LaundryOrderTrackingScreen() {
               setRefreshing(true);
               loadOrder();
             }}
-            tintColor="#0284C7"
+            tintColor="#0F766E"
           />
         }
       >
@@ -364,7 +364,11 @@ export default function LaundryOrderTrackingScreen() {
             ) : null}
 
             <View style={styles.twoCol}>
-              <TouchableOpacity style={styles.outlineBtn} onPress={handlePickSlip}>
+              <TouchableOpacity
+                style={[styles.outlineBtn, paying && { opacity: 0.6 }]}
+                onPress={handlePickSlip}
+                disabled={paying}
+              >
                 <Text style={styles.outlineBtnText}>
                   {slipUri ? tr('เปลี่ยนสลิป', 'Change Slip') : tr('แนบสลิป PromptPay', 'Attach PromptPay Slip')}
                 </Text>
@@ -400,7 +404,7 @@ export default function LaundryOrderTrackingScreen() {
         )}
 
         {awaitingExtraDiff && (
-          <View style={[styles.qrAlertCard, { borderColor: '#0284C7', backgroundColor: '#F0F9FF' }]}>
+          <View style={[styles.qrAlertCard, { borderColor: '#0F766E', backgroundColor: '#F0FDFA' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.qrAlertTitle}>
                 {tr(
@@ -429,7 +433,7 @@ export default function LaundryOrderTrackingScreen() {
               )}
             </Text>
             {order.extra_charge_note ? (
-              <Text style={[styles.qrAlertSub, { fontWeight: '700', color: '#0369A1' }]}>
+              <Text style={[styles.qrAlertSub, { fontWeight: '700', color: '#115E59' }]}>
                 📝 {order.extra_charge_note}
               </Text>
             ) : null}
@@ -443,7 +447,11 @@ export default function LaundryOrderTrackingScreen() {
             ) : null}
 
             <View style={styles.twoCol}>
-              <TouchableOpacity style={styles.outlineBtn} onPress={handlePickSlip}>
+              <TouchableOpacity
+                style={[styles.outlineBtn, paying && { opacity: 0.6 }]}
+                onPress={handlePickSlip}
+                disabled={paying}
+              >
                 <Text style={styles.outlineBtnText}>
                   {slipUri ? tr('เปลี่ยนสลิป', 'Change Slip') : tr('แนบสลิปส่วนต่าง', 'Attach Difference Slip')}
                 </Text>
@@ -571,7 +579,7 @@ export default function LaundryOrderTrackingScreen() {
                   ) : null}
                   {activeRiderPhone ? (
                     <TouchableOpacity
-                      style={[styles.outlineBtn, { borderColor: '#0284C7', backgroundColor: '#F0F9FF' }]}
+                      style={[styles.outlineBtn, { borderColor: '#0F766E', backgroundColor: '#F0FDFA' }]}
                       onPress={() =>
                         void callPhoneNumber(
                           activeRiderPhone,
@@ -580,7 +588,7 @@ export default function LaundryOrderTrackingScreen() {
                       }
                       activeOpacity={0.82}
                     >
-                      <Text style={[styles.outlineBtnText, { color: '#0369A1' }]}>
+                      <Text style={[styles.outlineBtnText, { color: '#115E59' }]}>
                         {tr('📞 โทรหาไรเดอร์', '📞 Call Rider')}
                       </Text>
                     </TouchableOpacity>
@@ -700,7 +708,7 @@ export default function LaundryOrderTrackingScreen() {
             {photoProofs.map((p) => (
               <TouchableOpacity
                 key={p.key}
-                style={[styles.proofCell, !p.url && { backgroundColor: '#F8FAFC' }]}
+                style={[styles.proofCell, !p.url && { backgroundColor: '#F6F5F0' }]}
                 disabled={!p.url}
                 onPress={() => p.url && setPreviewPhoto(p.url)}
               >
@@ -748,7 +756,7 @@ export default function LaundryOrderTrackingScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeContainer: { flex: 1, backgroundColor: '#F8FAFC' },
+  safeContainer: { flex: 1, backgroundColor: '#F6F5F0' },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   header: {
     flexDirection: 'row',
@@ -758,7 +766,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#E5E2D9',
   },
   backBtn: {
     width: 34,
@@ -778,7 +786,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     padding: 14,
   },
   qrAlertCard: {
@@ -789,10 +797,10 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   pendingVerifyCard: {
-    backgroundColor: '#E0F2FE',
+    backgroundColor: '#CCFBF1',
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: '#0284C7',
+    borderColor: '#0F766E',
     padding: 14,
     gap: 4,
   },
@@ -843,15 +851,15 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 14, color: '#0F172A', marginBottom: 8, ...makeFontStyle('800') },
   mutedSmall: { fontSize: 11.5, color: '#64748B' },
   countdownPill: {
-    backgroundColor: '#E0F2FE',
+    backgroundColor: '#CCFBF1',
     borderWidth: 1,
-    borderColor: '#7DD3FC',
+    borderColor: '#99F6E4',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 8,
     alignItems: 'center',
   },
-  countdownType: { fontSize: 11, color: '#0369A1', ...makeFontStyle('700') },
+  countdownType: { fontSize: 11, color: '#115E59', ...makeFontStyle('700') },
   countdownVal: { fontSize: 18, color: '#0C4A6E', ...makeFontStyle('800') },
   waitingNote: {
     marginTop: 10,
@@ -870,18 +878,18 @@ const styles = StyleSheet.create({
   billRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6, gap: 8 },
   billLabel: { flex: 1, fontSize: 12.5, color: '#475569' },
   billVal: { fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') },
-  divider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 10 },
+  divider: { height: 1, backgroundColor: '#E5E2D9', marginVertical: 10 },
   totalAmount: { fontSize: 18, color: '#0F172A', ...makeFontStyle('800') },
   proofGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   proofCell: {
     width: '48%',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     overflow: 'hidden',
     padding: 6,
   },
-  proofThumb: { width: '100%', height: 92, borderRadius: 8, backgroundColor: '#E2E8F0' },
+  proofThumb: { width: '100%', height: 92, borderRadius: 8, backgroundColor: '#E5E2D9' },
   proofEmpty: {
     width: '100%',
     height: 92,
@@ -892,7 +900,7 @@ const styles = StyleSheet.create({
   },
   proofLabel: { fontSize: 11.5, color: '#334155', marginTop: 5, ...makeFontStyle('600') },
   logItem: { flexDirection: 'row', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
-  logTime: { fontSize: 11.5, color: '#0284C7', width: 46, ...makeFontStyle('700') },
+  logTime: { fontSize: 11.5, color: '#0F766E', width: 46, ...makeFontStyle('700') },
   logText: { flex: 1, fontSize: 12.5, color: '#334155' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.88)', alignItems: 'center', justifyContent: 'center', padding: 16 },
   modalImage: { width: '100%', height: '80%' },

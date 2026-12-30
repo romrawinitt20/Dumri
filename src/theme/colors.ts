@@ -40,13 +40,15 @@ export const Colors = {
 
   // 4. Green Numbers (Profit / Net Earnings / Payouts)
   profit: '#22C55E',
-  profitText: '#15803D',
+  profitText: '#4ADE80',
+  profitTextOnLight: '#15803D',
   profitLight: '#4ADE80',
   profitBg: 'rgba(34, 197, 94, 0.12)',
 
   // 5. Red Numbers (Deductions / GP / Penalties)
   deduction: '#EF4444',
-  deductionText: '#DC2626',
+  deductionText: '#F87171',
+  deductionTextOnLight: '#DC2626',
   deductionLight: '#F87171',
   deductionBg: 'rgba(239, 68, 68, 0.12)',
 };

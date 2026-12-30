@@ -2027,7 +2027,7 @@ export default function RiderProfileScreen() {
                       <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
                     </Text>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ <Text style={{ color: '#15803D', fontWeight: 'bold' }}>+฿1</Text> เข้ากระเป๋าเงินทันที
+                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> งานเดี่ยวยอดสินค้า ≥ ฿100 ส่งสำเร็จครบทุก 2 งาน รับโบนัส <Text style={{ color: '#15803D', fontWeight: 'bold' }}>+฿1.00</Text> และงานพ่วงหลายร้าน (2–5 ร้าน) รับโบนัส <Text style={{ color: '#15803D', fontWeight: 'bold' }}>+฿1.00</Text> ทันทีทุกงาน (สรุปโอนทุกสิ้นเดือน หรือกดโยกเข้ากระเป๋าเติมเงินรับงานเงินสดได้ทันทีฟรี 0฿)
                     </Text>
                     <Text style={styles.policyItem}>
                       <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>ถอนเงินรอบ T+1:</Text> แจ้งถอนเข้าบัญชีธนาคารได้ตลอดเวลาในยอดก่อนสรุปรายวัน (ยอดวันนี้ถอนได้พรุ่งนี้หลัง 00:00 น.) และโยกค่ารอบวันนี้เข้ากระเป๋าเติมเงินได้ทันทีฟรี 0฿
@@ -2051,11 +2051,13 @@ export default function RiderProfileScreen() {
                     <View style={styles.rateRow}><Text style={styles.rateCol1}>มากกว่า 15.0 กม.</Text><Text style={styles.rateCol2}>฿90 + 10฿/กม.</Text></View>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 14 }]}>อัตราค่ารอบเรียกรถ / ส่งพัสดุ:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 14 }]}>อัตราค่ารอบเรียกรถ / ส่งพัสดุ / ซัก-อบผ้า:</Text>
                   <View style={styles.rateTable}>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🛵 มอเตอร์ไซค์ (0 - 1 กม.)</Text><Text style={styles.rateCol2}>เริ่ม ฿20 + 5฿/กม.</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🚗 รถยนต์ (0 - 1 กม.)</Text><Text style={styles.rateCol2}>เริ่ม ฿35 + 10฿/กม.</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>📦 พัสดุเกิน 20 กก.</Text><Text style={styles.rateCol2}>+5฿/กก. (ให้ไรเดอร์เต็ม)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>📦 ส่งพัสดุมอเตอร์ไซค์ (≤ 20 กก.)</Text><Text style={styles.rateCol2}>7 ช่วง เริ่ม ฿15 (เหมือนส่งอาหาร)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🧺 ซัก-อบผ้า (แยก 2 ขาอิสระ)</Text><Text style={styles.rateCol2}>7 ช่วง เริ่มขาละ ฿15</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🛵 เรียกรถผู้โดยสาร มอเตอร์ไซค์</Text><Text style={styles.rateCol2}>เริ่ม ฿20 (1 กม. แรก) + 5฿/กม.</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🚗 รถยนต์ (เรียกรถ &amp; ส่งพัสดุ)</Text><Text style={styles.rateCol2}>เริ่ม ฿35 (1 กม. แรก) + 10฿/กม.</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>⚖️ พัสดุ / ผ้าซักเกิน 20 กก.</Text><Text style={styles.rateCol2}>+5฿/กก. (ให้ไรเดอร์เต็ม 100%)</Text></View>
                   </View>
 
                   <TouchableOpacity

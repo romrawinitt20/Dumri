@@ -321,7 +321,7 @@ export default function AdminRegulatoryComplianceScreen() {
               </View>
               <View style={styles.reconCell}>
                 <Text style={styles.reconCellLabel}>รายได้จริง DUMRI</Text>
-                <Text style={[styles.reconCellVal, { color: MERCHANT_COLORS.gold }]}>
+                <Text style={[styles.reconCellVal, { color: MERCHANT_COLORS.emerald }]}>
                   ฿{snapshot.reconciliation.totalAllPlatformRevenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </Text>
               </View>
@@ -809,33 +809,46 @@ const styles = StyleSheet.create({
   },
   exportDarkText: { fontSize: 12.5, color: MERCHANT_COLORS.gold, ...makeFontStyle('800') },
   heroCard: {
-    backgroundColor: MERCHANT_COLORS.navy,
+    backgroundColor: MERCHANT_COLORS.surface,
     borderRadius: MERCHANT_RADIUS.xl,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderTopWidth: 3,
+    borderTopColor: MERCHANT_COLORS.gold,
     padding: 16,
   },
   heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   goldPill: {
-    backgroundColor: MERCHANT_COLORS.gold,
+    backgroundColor: MERCHANT_COLORS.goldSoft,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldBorder,
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
   },
-  goldPillText: { fontSize: 11, color: MERCHANT_COLORS.navy, ...makeFontStyle('800') },
-  heroMeta: { fontSize: 11, color: '#94A3B8', ...makeFontStyle('600') },
-  heroLabel: { fontSize: 12, color: '#CBD5E1', ...makeFontStyle('500') },
-  heroAmount: { fontSize: 28, color: '#FFFFFF', marginTop: 2, ...makeFontStyle('900') },
-  heroSub: { fontSize: 11.5, color: '#94A3B8', marginTop: 4, ...makeFontStyle('500') },
+  goldPillText: { fontSize: 11, color: MERCHANT_COLORS.goldDark, ...makeFontStyle('800') },
+  heroMeta: { fontSize: 11, color: MERCHANT_COLORS.textMuted, ...makeFontStyle('600') },
+  heroLabel: { fontSize: 12, color: MERCHANT_COLORS.textMuted, ...makeFontStyle('500') },
+  heroAmount: { fontSize: 28, color: MERCHANT_COLORS.textPrimary, marginTop: 2, ...makeFontStyle('900') },
+  heroSub: { fontSize: 11.5, color: MERCHANT_COLORS.textMuted, marginTop: 4, ...makeFontStyle('500') },
   reconGrid: {
     flexDirection: 'row',
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.12)',
+    borderTopColor: MERCHANT_COLORS.divider,
     gap: 8,
   },
-  reconCell: { flex: 1 },
-  reconCellLabel: { fontSize: 11, color: '#94A3B8', ...makeFontStyle('500') },
-  reconCellVal: { fontSize: 14, color: '#FFFFFF', marginTop: 2, ...makeFontStyle('800') },
+  reconCell: {
+    flex: 1,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    borderRadius: MERCHANT_RADIUS.md,
+    padding: 8,
+  },
+  reconCellLabel: { fontSize: 11, color: MERCHANT_COLORS.textMuted, ...makeFontStyle('500') },
+  reconCellVal: { fontSize: 14, color: MERCHANT_COLORS.textPrimary, marginTop: 2, ...makeFontStyle('800') },
   card: {
     backgroundColor: MERCHANT_COLORS.surface,
     borderRadius: MERCHANT_RADIUS.lg,

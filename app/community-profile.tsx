@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { useUserLocation } from '../src/utils/userLocation';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
@@ -51,6 +51,10 @@ const CATEGORY_FORM_OPTIONS = COMMUNITY_CATEGORIES.map((c) => ({
 
 export default function CommunityProviderProfileScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ incidentId?: string }>();
+  const highlightedIncidentId = Number(
+    Array.isArray(params.incidentId) ? params.incidentId[0] : params.incidentId || 0
+  );
   const { profile } = useAuth();
   const { locationName, coords } = useUserLocation();
   const bottomPad = useSafeSheetPadding(20);
@@ -573,8 +577,45 @@ export default function CommunityProviderProfileScreen() {
                   {sosQueue.length === 0 ? (
                     <Text style={styles.mutedText}>ยังไม่มีเหตุฉุกเฉินเปิดรับในขณะนี้</Text>
                   ) : (
-                    sosQueue.map((sos) => (
-                      <View key={sos.id} style={styles.sosItem}>
+                    [...sosQueue]
+                      .sort((a, b) => {
+                        if (highlightedIncidentId > 0) {
+                          const aMatch = Number(a.id) === highlightedIncidentId ? 0 : 1;
+                          const bMatch = Number(b.id) === highlightedIncidentId ? 0 : 1;
+                          if (aMatch !== bMatch) return aMatch - bMatch;
+                        }
+                        return 0;
+                      })
+                      .map((sos) => {
+                        const isHighlighted =
+                          highlightedIncidentId > 0 && Number(sos.id) === highlightedIncidentId;
+                        return (
+                      <View
+                        key={sos.id}
+                        style={[
+                          styles.sosItem,
+                          isHighlighted && {
+                            borderWidth: 2,
+                            borderColor: '#F5B800',
+                            backgroundColor: '#FFFBEB',
+                          },
+                        ]}
+                      >
+                        {isHighlighted ? (
+                          <View
+                            style={{
+                              alignSelf: 'flex-start',
+                              backgroundColor: '#F5B800',
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 6,
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, color: '#0A0A0A', ...makeFontStyle('800') }}>
+                              🔔 แจ้งเตือนเคสนี้
+                            </Text>
+                          </View>
+                        ) : null}
                         <View style={styles.sosHead}>
                           <Text style={styles.sosCode}>🆘 {sos.incident_code}</Text>
                           <Text style={styles.sosSev}>{sos.ai_severity.toUpperCase()}</Text>
@@ -699,7 +740,8 @@ export default function CommunityProviderProfileScreen() {
                           )}
                         </View>
                       </View>
-                    ))
+                        );
+                      })
                   )}
                 </View>
               )}

@@ -132,7 +132,7 @@ export default function PromotionsScreen() {
                     (topPromo ? `🔥 ${getPromotionTypeLabel(topPromo.promo_type)}` : '🪙 สะสมเหรียญดำริ'),
                   promoTitle: topPromo
                     ? topPromo.title
-                    : 'สะสมเหรียญดำริทุกออเดอร์ 200฿ ขึ้นไป',
+                    : 'สะสมเหรียญดำริเมื่อสั่งสินค้าร้านค้าครบ 200฿ ขึ้นไป',
                   promoDetail: topPromo
                     ? `${getPromotionSummaryText(topPromo)}${extraCount > 0 ? ` (+อีก ${extraCount} โปร)` : ''} • หักส่วนลดอัตโนมัติตอนสั่งซื้อ`
                     : 'ราคาเท่าหน้าร้านจริง ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาอาหาร',
@@ -198,7 +198,7 @@ export default function PromotionsScreen() {
             : tr('🪙 สะสมเหรียญดำริ', '🪙 Earn Dumri Coin')),
         promoTitle: topPromo
           ? topPromo.title
-          : tr('สะสมเหรียญดำริทุกออเดอร์ 200฿ ขึ้นไป', 'Earn 1 Dumri Coin per 10 orders (฿200+)'),
+          : tr('สะสมเหรียญดำริเมื่อสั่งสินค้าร้านค้าครบ 200฿ ขึ้นไป', 'Earn 1 Dumri Coin per 10 store orders (subtotal ฿200+)'),
         promoDetail: topPromo
           ? `${getPromotionSummaryText(topPromo, language)}${
               extraCount > 0
@@ -315,7 +315,7 @@ export default function PromotionsScreen() {
           >
             {[
               { code: 'FAIR-PRICE', label: tr('ราคาหน้าร้าน', 'Dine-in Price'), desc: tr('ไม่บวกเพิ่มเกินจริง', 'Zero menu markup') },
-              { code: 'COIN-200', label: tr('1 เหรียญดำริ', '1 Dumri Coin'), desc: tr('10 ออเดอร์ (200฿+)', '10 orders (฿200+)') },
+              { code: 'COIN-200', label: tr('1 เหรียญดำริ', '1 Dumri Coin'), desc: tr('10 ออเดอร์ (ค่าสินค้า 200฿+)', '10 store orders (฿200+)') },
               { code: 'RIDER-100', label: tr('ค่าส่งอาหารเริ่ม 15฿', 'Food fee from ฿15'), desc: tr('คิดตามระยะทางจริง', 'True distance pricing') },
             ].map((v) => (
               <View key={v.code} style={styles.voucherTicket}>

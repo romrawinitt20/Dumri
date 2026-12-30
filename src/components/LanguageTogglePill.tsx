@@ -66,9 +66,9 @@ const styles = StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F7F7F5',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E5E2D9',
     borderRadius: 999,
     padding: 2,
     gap: 2,
@@ -92,10 +92,10 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   btnActive: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
   },
   btnActiveDark: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
   },
   label: {
     fontSize: 11.5,
@@ -106,12 +106,12 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
   },
   labelOnDarkSurface: {
-    color: '#CBD5E1',
+    color: '#E5E2D9',
   },
   labelActive: {
-    color: '#FACC15',
+    color: '#F5B800',
   },
   labelActiveDark: {
-    color: '#0F172A',
+    color: '#0A0A0A',
   },
 });

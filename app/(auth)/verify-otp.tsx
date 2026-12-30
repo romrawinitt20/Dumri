@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View,
   Text,
@@ -67,7 +68,26 @@ export default function VerifyOtpScreen() {
     e164?: string;
     role?: string;
     sent?: string;
+    returnTo?: string;
+    next?: string;
   }>();
+  const isSubmittingOtpRef = useRef(false);
+  const rawReturnParam = Array.isArray(params.returnTo)
+    ? params.returnTo[0]
+    : params.returnTo || (Array.isArray(params.next) ? params.next[0] : params.next);
+  const isSafeCustomerReturnRoute = (val?: string | null): string | null => {
+    const s = String(val || '').trim();
+    if (!s) return null;
+    if (
+      s.startsWith('/') &&
+      !s.startsWith('//') &&
+      !s.startsWith('/(auth)') &&
+      !s.startsWith('/admin')
+    ) {
+      return s;
+    }
+    return null;
+  };
   const router = useRouter();
   const { tr } = useLanguage();
   const { requestPhoneOtp, verifyPhoneOtp, signOut } = useAuth();
@@ -96,6 +116,7 @@ export default function VerifyOtpScreen() {
   }, [countdown]);
 
   const handleSendOtp = async () => {
+    if (isSubmittingOtpRef.current) return;
     const formatted = formatThaiPhoneToE164(phoneInput);
     if (!formatted) {
       showAlert(
@@ -105,6 +126,7 @@ export default function VerifyOtpScreen() {
       return;
     }
 
+    isSubmittingOtpRef.current = true;
     setLoading(true);
     try {
       const res = await requestPhoneOtp(formatted.local, initialRole);
@@ -118,11 +140,13 @@ export default function VerifyOtpScreen() {
         err?.message || tr('ไม่สามารถส่งรหัส SMS OTP ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง', 'Unable to send SMS OTP right now. Please try again.')
       );
     } finally {
+      isSubmittingOtpRef.current = false;
       setLoading(false);
     }
   };
 
   const handleVerify = async (codeOverride?: string) => {
+    if (isSubmittingOtpRef.current) return;
     const code = (codeOverride ?? otpCode).trim().replace(/[^0-9]/g, '');
     if (code.length !== 6) {
       showAlert(
@@ -132,6 +156,7 @@ export default function VerifyOtpScreen() {
       return;
     }
 
+    isSubmittingOtpRef.current = true;
     setLoading(true);
     try {
       const authedProfile = await verifyPhoneOtp({
@@ -152,7 +177,8 @@ export default function VerifyOtpScreen() {
         return;
       }
 
-      if (authedProfile.status === 'suspended') {
+      if (authedProfile.status === 'suspended' || authedProfile.status === 'banned') {
+        await AsyncStorage.removeItem('dumri_oauth_return_route').catch(() => {});
         router.replace('/pending-approval');
         return;
       }
@@ -176,6 +202,21 @@ export default function VerifyOtpScreen() {
         return;
       }
 
+      if (authedProfile.role === 'customer') {
+        let storedReturn: string | null = null;
+        try {
+          storedReturn = await AsyncStorage.getItem('dumri_oauth_return_route');
+          if (storedReturn !== null) {
+            await AsyncStorage.removeItem('dumri_oauth_return_route').catch(() => {});
+          }
+        } catch {}
+        const safeReturn = isSafeCustomerReturnRoute(storedReturn || rawReturnParam);
+        if (safeReturn) {
+          router.replace(safeReturn as any);
+          return;
+        }
+      }
+
       if (authedProfile.role === 'merchant') {
         router.replace('/(merchant)');
       } else if (authedProfile.role === 'rider') {
@@ -191,6 +232,7 @@ export default function VerifyOtpScreen() {
         err?.message || tr('รหัส OTP ไม่ถูกต้องหรือหมดอายุ', 'Invalid or expired OTP code')
       );
     } finally {
+      isSubmittingOtpRef.current = false;
       setLoading(false);
     }
   };

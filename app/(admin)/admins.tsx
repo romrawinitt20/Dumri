@@ -754,7 +754,7 @@ export default function AdminManagementScreen() {
               <View style={styles.feeItem}>
                 <Text style={styles.feeItemLabel}>อัตรา GP ร้านค้า (ขั้นบันได):</Text>
                 <Text style={styles.feeItemValue}>
-                  {platformSettings.gp_tier_1_percent || 5}% / {platformSettings.gp_tier_2_percent || platformSettings.gp_percent || 7}% / {platformSettings.gp_tier_3_percent || 10}%
+                  {platformSettings.gp_tier_1_percent ?? 3}% / {platformSettings.gp_tier_2_percent || platformSettings.gp_percent || 7}% / {platformSettings.gp_tier_3_percent || 10}%
                 </Text>
               </View>
               <View style={styles.feeItem}>

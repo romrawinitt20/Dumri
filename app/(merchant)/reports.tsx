@@ -1212,7 +1212,7 @@ export default function MerchantReportsScreen() {
               onPress={() => setShowAllWithdrawalsModal(true)}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <TabIcon name="wallet" size={16} color={MERCHANT_COLORS.gold} />
+                <TabIcon name="wallet" size={16} color={MERCHANT_COLORS.goldDark} />
                 <Text style={styles.walletHistoryStripText}>รายละเอียดการถอนเงินทั้งหมด</Text>
               </View>
               <Text style={styles.walletHistoryArrow}>›</Text>

@@ -905,6 +905,29 @@ export default function MerchantProfileScreen() {
          ============================================================ */}
       {section === 'info' && (
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.formScrollContent}>
+          {!isOwner && (
+            <View
+              style={{
+                backgroundColor: MERCHANT_COLORS.goldSoft,
+                borderWidth: 1,
+                borderColor: MERCHANT_COLORS.goldBorder,
+                borderRadius: MERCHANT_RADIUS.md,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  color: MERCHANT_COLORS.goldDark,
+                  lineHeight: 18,
+                  ...makeFontStyle('700'),
+                }}
+              >
+                🔒 โหมดอ่านอย่างเดียว (พนักงาน) — เฉพาะเจ้าของร้านเท่านั้นที่แก้ไขข้อมูลร้าน ข้อมูลภาษี อีเมลรับรายงาน และรูปภาพร้านได้
+              </Text>
+            </View>
+          )}
           <View style={styles.formCard}>
             <Text style={styles.formSectionTitle}>
               {originalProfile?.business_type === 'laundry'
@@ -914,9 +937,10 @@ export default function MerchantProfileScreen() {
 
             <Text style={styles.fieldLabel}>ชื่อร้านค้า *</Text>
             <TextInput
-              style={styles.textInput}
+              style={[styles.textInput, !isOwner && styles.readOnlyInput]}
               value={shopName}
               onChangeText={setShopName}
+              editable={isOwner}
               placeholder="ชื่อร้านค้าของคุณ"
               placeholderTextColor={MERCHANT_COLORS.textSubtle}
             />
@@ -929,19 +953,33 @@ export default function MerchantProfileScreen() {
                   value={category}
                   options={buildStoreCategoryDropdownOptions(category)}
                   onSelect={setCategory}
+                  disabled={!isOwner}
                 />
 
                 <Text style={styles.fieldLabel}>เวลาเตรียมอาหารโดยประมาณ</Text>
-                <PrepTimeSelectDropdown value={prepTimeMin} onChange={setPrepTimeMin} />
+                {isOwner ? (
+                  <PrepTimeSelectDropdown value={prepTimeMin} onChange={setPrepTimeMin} />
+                ) : (
+                  <TextInput
+                    style={[styles.textInput, styles.readOnlyInput]}
+                    value={`${prepTimeMin} นาที`}
+                    editable={false}
+                  />
+                )}
               </>
             )}
 
             <Text style={styles.fieldLabel}>รายละเอียดร้าน</Text>
             <TextInput
-              style={[styles.textInput, { minHeight: 72, textAlignVertical: 'top' }]}
+              style={[
+                styles.textInput,
+                { minHeight: 72, textAlignVertical: 'top' },
+                !isOwner && styles.readOnlyInput,
+              ]}
               multiline
               value={description}
               onChangeText={setDescription}
+              editable={isOwner}
               placeholder="แนะนำจุดเด่นร้านค้าของคุณ..."
               placeholderTextColor={MERCHANT_COLORS.textSubtle}
             />
@@ -1093,93 +1131,97 @@ export default function MerchantProfileScreen() {
             </View>
           )}
 
-          <View style={styles.formCard}>
-            <View style={styles.switchHeaderRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.formSectionTitle}>ภาษีมูลค่าเพิ่ม (VAT ภ.พ.20 — ไม่บังคับ)</Text>
-                <Text style={styles.helperText}>
-                  เปิดใช้งานเฉพาะร้านที่จดทะเบียน VAT (DUMRI คิด GP จากฐานราคาก่อน VAT)
-                </Text>
-              </View>
-              <DumriSwitch value={vatEnabled} onValueChange={setVatEnabled} />
-            </View>
-
-            {vatEnabled && (
-              <View style={{ marginTop: 10 }}>
-                <Text style={styles.fieldLabel}>เลขประจำตัวผู้เสียภาษี 13 หลัก</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={formatThaiTaxId(taxId)}
-                  onChangeText={(t) => setTaxId(cleanThaiTaxIdDigits(t))}
-                  keyboardType="number-pad"
-                  placeholder="0-0000-00000-00-0"
-                />
-                <Text style={styles.fieldLabel}>ชื่อจดทะเบียนภาษี</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={taxRegisteredName}
-                  onChangeText={setTaxRegisteredName}
-                />
-                <Text style={styles.fieldLabel}>อัตรา VAT (%)</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={vatRate}
-                  onChangeText={setVatRate}
-                  keyboardType="numeric"
-                />
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                  {[
-                    { k: 'exclusive' as VatMode, l: 'ยังไม่รวม VAT (บวกเพิ่ม)' },
-                    { k: 'inclusive' as VatMode, l: 'ราคารวม VAT แล้ว' },
-                  ].map((m) => (
-                    <TouchableOpacity
-                      key={m.k}
-                      style={[styles.modeChip, vatMode === m.k && styles.modeChipActive]}
-                      onPress={() => setVatMode(m.k)}
-                    >
-                      <Text
-                        style={[
-                          styles.modeChipText,
-                          vatMode === m.k && styles.modeChipTextActive,
-                        ]}
-                      >
-                        {m.l}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+          {isOwner && (
+            <>
+              <View style={styles.formCard}>
+                <View style={styles.switchHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.formSectionTitle}>ภาษีมูลค่าเพิ่ม (VAT ภ.พ.20 — ไม่บังคับ)</Text>
+                    <Text style={styles.helperText}>
+                      เปิดใช้งานเฉพาะร้านที่จดทะเบียน VAT (DUMRI คิด GP จากฐานราคาก่อน VAT)
+                    </Text>
+                  </View>
+                  <DumriSwitch value={vatEnabled} onValueChange={setVatEnabled} />
                 </View>
-              </View>
-            )}
-          </View>
 
-          <View style={styles.formCard}>
-            <View style={styles.switchHeaderRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.formSectionTitle}>อีเมลรับรายงานสรุปยอดรายวัน</Text>
-                <Text style={styles.helperText}>ส่งสรุปยอดขายและยอดโอน T+1 ทุกเช้า 06:00 น.</Text>
+                {vatEnabled && (
+                  <View style={{ marginTop: 10 }}>
+                    <Text style={styles.fieldLabel}>เลขประจำตัวผู้เสียภาษี 13 หลัก</Text>
+                    <TextInput
+                      style={styles.textInput}
+                      value={formatThaiTaxId(taxId)}
+                      onChangeText={(t) => setTaxId(cleanThaiTaxIdDigits(t))}
+                      keyboardType="number-pad"
+                      placeholder="0-0000-00000-00-0"
+                    />
+                    <Text style={styles.fieldLabel}>ชื่อจดทะเบียนภาษี</Text>
+                    <TextInput
+                      style={styles.textInput}
+                      value={taxRegisteredName}
+                      onChangeText={setTaxRegisteredName}
+                    />
+                    <Text style={styles.fieldLabel}>อัตรา VAT (%)</Text>
+                    <TextInput
+                      style={styles.textInput}
+                      value={vatRate}
+                      onChangeText={setVatRate}
+                      keyboardType="numeric"
+                    />
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                      {[
+                        { k: 'exclusive' as VatMode, l: 'ยังไม่รวม VAT (บวกเพิ่ม)' },
+                        { k: 'inclusive' as VatMode, l: 'ราคารวม VAT แล้ว' },
+                      ].map((m) => (
+                        <TouchableOpacity
+                          key={m.k}
+                          style={[styles.modeChip, vatMode === m.k && styles.modeChipActive]}
+                          onPress={() => setVatMode(m.k)}
+                        >
+                          <Text
+                            style={[
+                              styles.modeChipText,
+                              vatMode === m.k && styles.modeChipTextActive,
+                            ]}
+                          >
+                            {m.l}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                )}
               </View>
-              <DumriSwitch value={dailyEmailEnabled} onValueChange={setDailyEmailEnabled} />
-            </View>
-            <TextInput
-              style={[styles.textInput, { marginTop: 10 }]}
-              value={reportEmail}
-              onChangeText={setReportEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              placeholder="shop@example.com"
-              placeholderTextColor={MERCHANT_COLORS.textSubtle}
-            />
-          </View>
 
-          <TouchableOpacity
-            style={styles.primarySaveBtn}
-            onPress={handleSaveGeneralInfo}
-            disabled={saving}
-          >
-            <Text style={styles.primarySaveBtnText}>
-              {saving ? 'กำลังบันทึก...' : 'บันทึกข้อมูลร้านค้า (มีผลทันที)'}
-            </Text>
-          </TouchableOpacity>
+              <View style={styles.formCard}>
+                <View style={styles.switchHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.formSectionTitle}>อีเมลรับรายงานสรุปยอดรายวัน</Text>
+                    <Text style={styles.helperText}>ส่งสรุปยอดขายและยอดโอน T+1 ทุกเช้า 06:00 น.</Text>
+                  </View>
+                  <DumriSwitch value={dailyEmailEnabled} onValueChange={setDailyEmailEnabled} />
+                </View>
+                <TextInput
+                  style={[styles.textInput, { marginTop: 10 }]}
+                  value={reportEmail}
+                  onChangeText={setReportEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  placeholder="shop@example.com"
+                  placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                />
+              </View>
+
+              <TouchableOpacity
+                style={styles.primarySaveBtn}
+                onPress={handleSaveGeneralInfo}
+                disabled={saving}
+              >
+                <Text style={styles.primarySaveBtnText}>
+                  {saving ? 'กำลังบันทึก...' : 'บันทึกข้อมูลร้านค้า (มีผลทันที)'}
+                </Text>
+              </TouchableOpacity>
+            </>
+          )}
         </ScrollView>
       )}
 
@@ -1188,6 +1230,29 @@ export default function MerchantProfileScreen() {
          ============================================================ */}
       {section === 'photos' && (
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.formScrollContent}>
+          {!isOwner && (
+            <View
+              style={{
+                backgroundColor: MERCHANT_COLORS.goldSoft,
+                borderWidth: 1,
+                borderColor: MERCHANT_COLORS.goldBorder,
+                borderRadius: MERCHANT_RADIUS.md,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  color: MERCHANT_COLORS.goldDark,
+                  lineHeight: 18,
+                  ...makeFontStyle('700'),
+                }}
+              >
+                🔒 โหมดอ่านอย่างเดียว (พนักงาน) — เฉพาะเจ้าของร้านเท่านั้นที่เปลี่ยนรูปโลโก้ หน้าปก และรูปหน้าร้านได้
+              </Text>
+            </View>
+          )}
           <View style={styles.formCard}>
             <Text style={styles.formSectionTitle}>รูปโลโก้ประจำร้าน (1:1)</Text>
             <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
@@ -1203,9 +1268,9 @@ export default function MerchantProfileScreen() {
                 style={styles.avatarPreview}
               />
               <TouchableOpacity
-                style={styles.uploadBtn}
+                style={[styles.uploadBtn, !isOwner && { opacity: 0.5 }]}
                 onPress={() => handlePickMedia('avatar')}
-                disabled={saving}
+                disabled={saving || !isOwner}
               >
                 <Text style={styles.uploadBtnText}>เปลี่ยนโลโก้ร้าน</Text>
               </TouchableOpacity>
@@ -1220,7 +1285,7 @@ export default function MerchantProfileScreen() {
             <TouchableOpacity
               style={styles.coverBox}
               onPress={() => handlePickMedia('cover')}
-              disabled={saving}
+              disabled={saving || !isOwner}
             >
               {coverUrl ? (
                 <Image source={{ uri: coverUrl }} style={styles.coverImg} />
@@ -1229,9 +1294,9 @@ export default function MerchantProfileScreen() {
               )}
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.uploadBtn, { marginTop: 10, alignSelf: 'flex-start' }]}
+              style={[styles.uploadBtn, { marginTop: 10, alignSelf: 'flex-start' }, !isOwner && { opacity: 0.5 }]}
               onPress={() => handlePickMedia('cover')}
-              disabled={saving}
+              disabled={saving || !isOwner}
             >
               <Text style={styles.uploadBtnText}>เปลี่ยนรูปหน้าปก</Text>
             </TouchableOpacity>
@@ -1245,7 +1310,7 @@ export default function MerchantProfileScreen() {
             <TouchableOpacity
               style={styles.coverBox}
               onPress={() => handlePickMedia('banner')}
-              disabled={saving}
+              disabled={saving || !isOwner}
             >
               {bannerUrl ? (
                 <Image source={{ uri: bannerUrl }} style={styles.coverImg} />
@@ -1254,9 +1319,9 @@ export default function MerchantProfileScreen() {
               )}
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.uploadBtn, { marginTop: 10, alignSelf: 'flex-start' }]}
+              style={[styles.uploadBtn, { marginTop: 10, alignSelf: 'flex-start' }, !isOwner && { opacity: 0.5 }]}
               onPress={() => handlePickMedia('banner')}
-              disabled={saving}
+              disabled={saving || !isOwner}
             >
               <Text style={styles.uploadBtnText}>เปลี่ยนรูปหน้าร้าน</Text>
             </TouchableOpacity>

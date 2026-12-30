@@ -238,6 +238,7 @@ export default function CustomerRideScreen() {
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [isSearchingDriver, setIsSearchingDriver] = useState(false);
   const isSubmittingRideRef = useRef(false);
+  const isVerifyingRideSlipRef = useRef(false);
   const lastAppliedGpsRef = useRef<{ lat: number; lng: number } | null>(null);
   const [matchedDriver, setMatchedDriver] = useState<any | null>(null);
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
@@ -1453,7 +1454,7 @@ export default function CustomerRideScreen() {
 
     if (profile.phone) {
       await PlatformSecurityGuard.assertCustomerNotBanned(profile.phone);
-      if (isParcel && effectiveMethod === 'cash') {
+      if (effectiveMethod === 'cash') {
         const cashRestricted = await PlatformSecurityGuard.isPhoneCashRestricted(profile.phone);
         if (cashRestricted) {
           throw new Error(
@@ -1513,7 +1514,7 @@ export default function CustomerRideScreen() {
   };
 
   const handleVerifyAndConfirmRideSlip = async () => {
-    if (verifyingRideSlip || isSearchingDriver) return;
+    if (isVerifyingRideSlipRef.current || verifyingRideSlip || isSearchingDriver) return;
     if (!profile?.id) {
       showAlert(
         tr('กรุณาเข้าสู่ระบบ', 'Please sign in'),
@@ -1536,6 +1537,7 @@ export default function CustomerRideScreen() {
       return;
     }
 
+    isVerifyingRideSlipRef.current = true;
     try {
       setVerifyingRideSlip(true);
       setRideSlipStatus(null);
@@ -1601,6 +1603,7 @@ export default function CustomerRideScreen() {
       });
       showAlert(tr('สลิปไม่ผ่านการตรวจสอบ', 'Slip verification failed'), errMsg);
     } finally {
+      isVerifyingRideSlipRef.current = false;
       setVerifyingRideSlip(false);
     }
   };
@@ -3065,7 +3068,7 @@ export default function CustomerRideScreen() {
           const targetId = pendingPromptPayOrder?.orderId;
           setShowPromptPayModal(false);
           if (targetId) {
-            router.push(`/order?id=${targetId}`);
+            router.replace(`/order?id=${targetId}`);
           }
         }}
       >
@@ -3083,7 +3086,7 @@ export default function CustomerRideScreen() {
                   const targetId = pendingPromptPayOrder?.orderId;
                   setShowPromptPayModal(false);
                   if (targetId) {
-                    router.push(`/order?id=${targetId}`);
+                    router.replace(`/order?id=${targetId}`);
                   }
                 }}
                 style={{ padding: 4 }}
@@ -3126,7 +3129,7 @@ export default function CustomerRideScreen() {
                     onPress={() => {
                       const targetId = pendingPromptPayOrder.orderId;
                       setShowPromptPayModal(false);
-                      router.push(`/order?id=${targetId}`);
+                      router.replace(`/order?id=${targetId}`);
                     }}
                     activeOpacity={0.8}
                   >

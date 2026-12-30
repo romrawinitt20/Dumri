@@ -194,7 +194,6 @@ export default function ShopDetailScreen() {
   const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
   const [hoursLoadedShopId, setHoursLoadedShopId] = useState<number | null>(null);
   const autoScheduleAppliedKeyRef = useRef<string>('');
-  const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(0);
   const sheetBottomPad = useSafeSheetPadding(16);
 
   useEffect(() => {
@@ -372,6 +371,34 @@ export default function ShopDetailScreen() {
     setOrderSchedule,
   } = useCart();
   const { coords } = useUserLocation();
+  const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(() => {
+    if (!scheduledForIso) return 0;
+    const d = new Date(scheduledForIso);
+    if (Number.isNaN(d.getTime())) return 0;
+    const now = new Date();
+    const diffDays = Math.round(
+      (new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() -
+        new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) /
+        86_400_000
+    );
+    return diffDays >= 1 ? 1 : 0;
+  });
+
+  useEffect(() => {
+    if (!scheduledForIso) {
+      setScheduleDayOffset(0);
+      return;
+    }
+    const d = new Date(scheduledForIso);
+    if (Number.isNaN(d.getTime())) return;
+    const now = new Date();
+    const diffDays = Math.round(
+      (new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() -
+        new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) /
+        86_400_000
+    );
+    setScheduleDayOffset(diffDays >= 1 ? 1 : 0);
+  }, [scheduledForIso]);
 
   const currentCoords = coords || LAUNCH_HUB_COORDINATES.siThat;
   const shopCoords =

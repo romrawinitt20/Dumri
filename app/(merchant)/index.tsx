@@ -900,7 +900,7 @@ export default function MerchantHomeScreen() {
       <SafeAreaView
         style={[styles.safeContainer, { justifyContent: 'center', alignItems: 'center' }]}
       >
-        <ActivityIndicator size="large" color={MERCHANT_COLORS.gold} />
+        <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
         <Text
           style={{
             marginTop: 12,
@@ -1057,7 +1057,7 @@ export default function MerchantHomeScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.heroMetricLabel}>ยอดขายทั้งหมดวันนี้ (฿)</Text>
               {loading || !sessionLoaded ? (
-                <ActivityIndicator size="small" color={MERCHANT_COLORS.gold} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
+                <ActivityIndicator size="small" color={MERCHANT_COLORS.goldDark} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
               ) : can('can_view_insights') ? (
                 <Text style={styles.heroSalesAmount}>
                   {todaySales.toLocaleString('th-TH', {
@@ -1096,7 +1096,7 @@ export default function MerchantHomeScreen() {
             activeOpacity={0.85}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <TabIcon name="shield" size={16} color={MERCHANT_COLORS.gold} />
+              <TabIcon name="shield" size={16} color={MERCHANT_COLORS.goldDark} />
               <Text style={styles.heroQualityLabel}>คะแนนคุณภาพของร้าน</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1608,7 +1608,7 @@ const styles = StyleSheet.create({
   },
   heroQualityArrow: {
     fontSize: 16,
-    color: '#94A3B8',
+    color: MERCHANT_COLORS.textMuted,
     marginLeft: 2,
   },
   pendingBanner: {

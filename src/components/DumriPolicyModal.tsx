@@ -110,7 +110,7 @@ export function DumriPolicyModal({
               <View style={styles.policyBody}>
                 <View style={styles.introCard}>
                   <Text style={styles.introTitle}>ข้อกำหนดและเงื่อนไขการใช้บริการแพลตฟอร์ม Dumri</Text>
-                  <Text style={styles.introDate}>ฉบับปรับปรุงล่าสุด: พฤศจิกายน 2026 • มีผลบังคับใช้ทันที</Text>
+                  <Text style={styles.introDate}>ฉบับปรับปรุงล่าสุด: ธันวาคม 2026 • มีผลบังคับใช้ทันที</Text>
                   <Text style={styles.introDesc}>
                     ยินดีต้อนรับสู่ <Text style={styles.boldText}>Dumri Delivery & Mobility Platform</Text> ข้อกำหนดนี้มีผลผูกพันทางกฎหมายระหว่างผู้ใช้บริการ (ลูกค้า, ร้านค้าพาร์ทเนอร์, และไรเดอร์ผู้ให้บริการ) กับบริษัท ดำริ แพลตฟอร์ม จำกัด
                   </Text>
@@ -122,7 +122,7 @@ export function DumriPolicyModal({
                   <View style={styles.highlightRow}>
                     <Text style={styles.highlightDot}>•</Text>
                     <Text style={styles.highlightText}>
-                      <Text style={styles.boldText}>ค่าส่งเริ่มต้นที่เป็นธรรม:</Text> ส่งอาหาร/สินค้าและพัสดุมอเตอร์ไซค์เริ่มต้น 15 บาท (0–1 กม. | 1.01–1.5 กม. +1฿/100 ม. | 1.51–2.5 กม. +1฿/200 ม. | 2.51–5.0 กม. +1฿/500 ม. ถึง 30฿ | 5.01–10 กม. +5฿/กม. | 10.01–15 กม. +7฿/กม. | &gt;15 กม. +10฿/กม.) | เรียกรถ: มอเตอร์ไซค์เริ่มต้น 20 บาท (+5 บ./กม.), รถยนต์เริ่มต้น 35 บาท (+10 บ./กม.), ค่าบริการระบบ 2 บาท (ไรเดอร์รับค่ารอบ 100% ไม่หัก GP)
+                      <Text style={styles.boldText}>ค่าส่งและบริการที่เป็นธรรม:</Text> ส่งอาหาร/สินค้า, พัสดุมอเตอร์ไซค์ และซัก-อบผ้า (2 ขา) คิดแบบ 7 ช่วงเริ่มต้น 15 บาท/ขา (0–1 กม. | 1.01–1.5 กม. +1฿/100 ม. | 1.51–2.5 กม. +1฿/200 ม. | 2.51–5.0 กม. +1฿/500 ม. ถึง 30฿ | 5.01–10 กม. +5฿/กม. | 10.01–15 กม. +7฿/กม. | &gt;15 กม. +10฿/กม.) | สั่งพ่วงสูงสุด 5 ร้าน (+5฿/จุดแวะ +5฿/กม. ส่วนต่าง) | พัสดุฟรี ≤20 กก. (เกิน +5฿/กก.) และพัสดุรถยนต์เริ่ม 35฿ (+10฿/กม.) | ซัก-อบผ้า: ค่าบริการคนซัก 25฿ (ซัก-อบ) / 35฿ (ซัก-อบ-พับ) + ค่าระบบ 2฿/ฝั่ง (GP ค่าตู้และซองน้ำยา 0%) | เรียกรถ: มอเตอร์ไซค์เริ่มต้น 20 บาท (+5 บ./กม.), รถยนต์เริ่มต้น 35 บาท (+10 บ./กม.), ค่าระบบ 2 บาท (ไรเดอร์รับค่ารอบ 100% ไม่หัก GP)
                     </Text>
                   </View>
                   <View style={styles.highlightRow}>
@@ -211,7 +211,7 @@ export function DumriPolicyModal({
                 <View style={styles.sectionBlock}>
                   <Text style={styles.sectionHeading}>6. เงื่อนไขเหรียญ DUMRI Coin (แต้มสะสมระบบปิด • Closed-Loop Loyalty Points)</Text>
                   <Text style={styles.sectionParagraph}>
-                    6.1 เหรียญ DUMRI Coin จำกัดจำนวนสูงสุดทั้งระบบไม่เกิน <Text style={styles.boldText}>1,000,000 เหรียญ</Text> มอบให้สมาชิกที่สั่งซื้อครบตามเงื่อนไข (10 ออเดอร์ ยอด 200 บาทขึ้นไป = 1 เหรียญ) เพื่อ <Text style={styles.boldText}>ใช้เป็นส่วนลดแลกค่าส่ง/ค่าอาหาร และรับสิทธิพิเศษภายในแอปพลิเคชัน DUMRI เท่านั้น</Text> (โดยมีเพดานมูลค่าส่วนลดสูงสุดต่อเหรียญตามประกาศของแพลตฟอร์ม)
+                    6.1 เหรียญ DUMRI Coin จำกัดจำนวนสูงสุดทั้งระบบไม่เกิน <Text style={styles.boldText}>1,000,000 เหรียญ</Text> มอบให้สมาชิกที่สั่งซื้ออาหาร/ร้านค้าพาร์ทเนอร์ที่มี GP สำเร็จครบทุก <Text style={styles.boldText}>10 ออเดอร์ (เฉพาะยอดสินค้า ≥ 200 บาท ไม่รวมค่าส่งและบริการ GP 0%)</Text> เพื่อใช้เป็นส่วนลดค่าส่ง/ค่าอาหารในรายการชำระผ่าน <Text style={styles.boldText}>พร้อมเพย์ QR</Text> เท่านั้น (ค่าเริ่มต้น: ยอดขั้นต่ำ 100 บาท, ใช้ได้สูงสุด 2 เหรียญ/ออเดอร์, มูลค่าสูงสุด 5 บาท/เหรียญ ตามประกาศของแพลตฟอร์ม)
                   </Text>
                   <Text style={styles.sectionParagraph}>
                     6.2 <Text style={styles.boldText}>สถานะทางกฎหมาย:</Text> เหรียญ DUMRI Coin เป็น <Text style={styles.boldText}>แต้มสะสมระบบปิด (Closed-Loop Loyalty Points)</Text> <Text style={styles.boldText}>ไม่ใช่เงินอิเล็กทรอนิกส์ (e-Money) ไม่ใช่สินทรัพย์ดิจิทัล และไม่ใช่หุ้นหรือหลักทรัพย์</Text> ไม่สามารถแลกเปลี่ยนหรือขอคืนเป็นเงินสด และไม่สามารถโอนซื้อขายนอกแพลตฟอร์มได้
@@ -231,7 +231,7 @@ export function DumriPolicyModal({
               <View style={styles.policyBody}>
                 <View style={styles.introCard}>
                   <Text style={styles.introTitle}>นโยบายความเป็นส่วนตัวและการคุ้มครองข้อมูลส่วนบุคคล (PDPA)</Text>
-                  <Text style={styles.introDate}>สอดคล้องตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562 • ปรับปรุง พฤศจิกายน 2026</Text>
+                  <Text style={styles.introDate}>สอดคล้องตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562 • ปรับปรุง ธันวาคม 2026</Text>
                   <Text style={styles.introDesc}>
                     Dumri ยึดมั่นในการปกป้องสิทธิความเป็นส่วนตัวของท่าน เอกสารฉบับนี้ชี้แจงวิธีที่แพลตฟอร์มจัดเก็บ ประมวลผล ใช้ และปกป้องข้อมูลส่วนบุคคลของท่าน
                   </Text>
@@ -241,17 +241,17 @@ export function DumriPolicyModal({
                 <View style={styles.privacyFeatureBox}>
                   <Text style={styles.privacyFeatureTitle}>🔒 นโยบายความมั่นคงปลอดภัยขั้นสูงเฉพาะของ Dumri</Text>
 
-                  {/* Feature 1: No Raw Image Storage */}
+                  {/* Feature 1: Rule 16A KYC Auto-Purge */}
                   <View style={styles.featureItem}>
                     <View style={styles.featureBadge}>
-                      <Text style={styles.featureBadgeText}>รหัสเข้ารหัส</Text>
+                      <Text style={styles.featureBadgeText}>ลบอัตโนมัติ</Text>
                     </View>
                     <View style={styles.featureContent}>
                       <Text style={styles.featureItemTitle}>
-                        รูปเอกสารยืนยันตัวตนถูกจัดเก็บเป็นรหัส (Zero-Raw-Image Tokenization)
+                        ลบทำลายไฟล์ภาพเอกสาร KYC ถาวรอัตโนมัติทันทีหลังอนุมัติ (Rule 16A)
                       </Text>
                       <Text style={styles.featureItemDesc}>
-                        ภาพถ่ายเอกสารยืนยันตัวตน (บัตรประจำตัวประชาชน, ใบอนุญาตขับขี่, ทะเบียนรถ, สมุดบัญชีธนาคาร) <Text style={styles.boldText}>จะไม่ถูกจัดเก็บเป็นไฟล์ภาพดิบบนเซิร์ฟเวอร์ส่วนกลาง</Text> โดยระบบจะแปลงข้อมูลภาพเป็น "รหัสความปลอดภัยเข้ารหัส" (Cryptographic Token เช่น DMR-KYC-SHA256) ทันทีที่กระบวนการตรวจสอบเสร็จสิ้น เพื่อป้องกันการรั่วไหลและการคัดลอกภาพเอกสารโดยเด็ดขาด
+                        ภาพถ่ายเอกสารยืนยันตัวตน (บัตรประจำตัวประชาชน, ใบอนุญาตขับขี่, ทะเบียนรถ, สมุดบัญชีธนาคาร) ถูกอัปโหลดแบบเข้ารหัสในพื้นที่จัดเก็บส่วนตัว (Encrypted Private Bucket) เพื่อให้แอดมินตรวจสอบความถูกต้องเท่านั้น และระบบจะ <Text style={styles.boldText}>ลบไฟล์ภาพทิ้งถาวรอัตโนมัติทันทีที่อนุมัติหรือปฏิเสธคำขอ</Text> (หรือภายใน 14 วันหากคำขอค้างไม่สมบูรณ์) เพื่อลดความเสี่ยงการรั่วไหลตามหลัก PDPA Data Minimization
                       </Text>
                     </View>
                   </View>
@@ -293,14 +293,14 @@ export function DumriPolicyModal({
                   <Text style={styles.subBullet}>• <Text style={styles.boldText}>ข้อมูลบัญชีผู้ใช้:</Text> ชื่อ-นามสกุล, หมายเลขโทรศัพท์, อีเมล, รหัสผ่านที่เข้ารหัส</Text>
                   <Text style={styles.subBullet}>• <Text style={styles.boldText}>ข้อมูลตำแหน่ง (Location Data):</Text> พิกัด GPS ขณะสั่งอาหาร เรียกรถ หรือจัดส่งพัสดุ เพื่อการนำทางและการคำนวณค่าจัดส่งที่แม่นยำ</Text>
                   <Text style={styles.subBullet}>• <Text style={styles.boldText}>ข้อมูลธุรกรรม:</Text> รายการคำสั่งซื้อ, ยอดชำระเงิน, สลิปโอนเงิน PromptPay, บัญชีธนาคารสำหรับรับเงินโอน</Text>
-                  <Text style={styles.subBullet}>• <Text style={styles.boldText}>ข้อมูลยืนยันตัวตน (KYC):</Text> เลขประจำตัวประชาชนและใบขับขี่ที่ถูกเข้ารหัสเป็น Token ไม่จัดเก็บไฟล์รูปภาพต้นฉบับ</Text>
+                  <Text style={styles.subBullet}>• <Text style={styles.boldText}>ข้อมูลยืนยันตัวตน (KYC):</Text> อัปโหลดเอกสารในพื้นที่ส่วนตัวเข้ารหัส (Encrypted Private Bucket) เพื่อตรวจอนุมัติ และลบไฟล์ภาพถาวรอัตโนมัติทันทีหลังอนุมัติ/ปฏิเสธ (หรือภายใน 14 วันหากคำขอค้าง)</Text>
                 </View>
 
                 {/* Section 2: Purposes */}
                 <View style={styles.sectionBlock}>
                   <Text style={styles.sectionHeading}>2. วัตถุประสงค์ในการประมวลผลข้อมูล</Text>
                   <Text style={styles.subBullet}>• เพื่อดำเนินการจับคู่ออเดอร์ระหว่างลูกค้า ร้านค้า และไรเดอร์</Text>
-                  <Text style={styles.subBullet}>• เพื่อคำนวณระยะทางและค่าจัดส่งตามจริง (ส่งอาหารเริ่ม 15 บาท, มอเตอร์ไซค์เริ่ม 20 บาท และรถยนต์เริ่ม 35 บาท)</Text>
+                  <Text style={styles.subBullet}>• เพื่อคำนวณระยะทางและค่าบริการตามจริง (อาหาร/พัสดุมอเตอร์ไซค์/ซัก-อบ 2 ขา 7 ช่วงเริ่ม 15฿/ขา, พ่วง 5 ร้าน +5฿/+5฿/กม., พัสดุฟรี ≤20 กก. +5฿/กก., พัสดุรถยนต์ 35฿+10฿/กม., คนซัก 25฿/35฿ + ค่าระบบ 2฿/ฝั่ง GP ตู้/ซอง 0%, เรียกรถมอเตอร์ไซค์เริ่ม 20฿+5฿/กม. และรถยนต์เริ่ม 35฿+10฿/กม.)</Text>
                   <Text style={styles.subBullet}>• เพื่อรักษาความปลอดภัย ป้องกันการทุจริต และตรวจสอบข้อพิพาทผ่าน Audit Logs</Text>
                   <Text style={styles.subBullet}>• เพื่อปฏิบัติตามกฎหมายที่เกี่ยวข้องในประเทศไทย</Text>
                 </View>

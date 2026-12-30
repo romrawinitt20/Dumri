@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -81,6 +81,7 @@ export default function CommunityServicesScreen() {
   const [priceNoteInput, setPriceNoteInput] = useState('');
   const [initialMessageInput, setInitialMessageInput] = useState('');
   const [creatingAgreement, setCreatingAgreement] = useState(false);
+  const isCreatingAgreementRef = useRef(false);
 
   const loadData = useCallback(async () => {
     if (!communityEnabled) return;
@@ -144,12 +145,13 @@ export default function CommunityServicesScreen() {
   };
 
   const handleCreateAgreement = async () => {
-    if (!bookingProvider) return;
+    if (!bookingProvider || isCreatingAgreementRef.current) return;
     const trimmedDate = scheduleDateInput.trim();
     if (trimmedDate && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) {
       showAlert('รูปแบบวันที่ไม่ถูกต้อง', 'กรุณาระบุวันที่เป็น YYYY-MM-DD เช่น 2026-12-15 หรือเว้นว่างไว้');
       return;
     }
+    isCreatingAgreementRef.current = true;
     try {
       setCreatingAgreement(true);
       const created = await CommunityService.createAgreement({
@@ -168,6 +170,7 @@ export default function CommunityServicesScreen() {
     } catch (err: any) {
       showAlert('ไม่สามารถสร้างข้อตกลงได้', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isCreatingAgreementRef.current = false;
       setCreatingAgreement(false);
     }
   };

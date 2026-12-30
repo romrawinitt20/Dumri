@@ -187,6 +187,7 @@ export default function OrderTrackingScreen() {
   const isSubmittingSlipRef = useRef(false);
   const isCancellingRef = useRef(false);
   const isSubmittingReviewRef = useRef(false);
+  const isSubmittingRefundRef = useRef(false);
   const isRedeemingOrderCoinRef = useRef(false);
   const loadOrderRef = useRef<() => void>(() => {});
 
@@ -1044,8 +1045,8 @@ export default function OrderTrackingScreen() {
     Boolean(profile?.id) &&
     maxOrderCoinsUsable > 0 &&
     orderCoinCap > 0 &&
-    coinRedeemed <= 0 &&
-    coinDiscount <= 0 &&
+    summaryCoinRedeemed <= 0 &&
+    summaryCoinDiscount <= 0 &&
     isPaymentPending &&
     !hasPendingPayment &&
     (orderStatus === 'placed' || orderStatus === 'pending_payment') &&
@@ -1080,7 +1081,8 @@ export default function OrderTrackingScreen() {
   };
 
   const handleSubmitRefundRequest = async () => {
-    if (refundSubmitting) return;
+    if (isSubmittingRefundRef.current || refundSubmitting) return;
+    isSubmittingRefundRef.current = true;
     try {
       setRefundSubmitting(true);
       const reasonText =
@@ -1119,6 +1121,7 @@ export default function OrderTrackingScreen() {
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
     } finally {
+      isSubmittingRefundRef.current = false;
       setRefundSubmitting(false);
     }
   };
@@ -2904,7 +2907,7 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F6F5F0',
   },
   header: {
     flexDirection: 'row',

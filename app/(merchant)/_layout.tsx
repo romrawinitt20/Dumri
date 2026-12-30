@@ -836,7 +836,7 @@ export default function MerchantTabsLayout() {
           alignItems: 'center',
         }}
       >
-        <ActivityIndicator size="large" color={MERCHANT_COLORS.gold} />
+        <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
       </View>
     );
   }

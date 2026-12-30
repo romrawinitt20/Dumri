@@ -1194,7 +1194,7 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#F6F5F0',
   },
   scrollContent: {
     paddingHorizontal: 16,

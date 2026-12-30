@@ -33,6 +33,7 @@ import {
 } from '../../src/services/adminManagementService';
 import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
 import { getDefaultAdminRoute, isAllowedAdminPathname } from '../../src/utils/adminRoleGuard';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import {
   SuperAdminZoneFilterBar,
   useSuperAdminZoneFilter,
@@ -356,8 +357,10 @@ export default function AdminVerifyScreen() {
     setPrintData(pData);
     if (auditModalVisible) {
       setResumeAuditAfterPrint(true);
-      setAuditModalVisible(false);
-      setTimeout(() => setShowPrintModal(true), 120);
+      switchModalSafely(
+        () => setAuditModalVisible(false),
+        () => setShowPrintModal(true)
+      );
     } else {
       setResumeAuditAfterPrint(false);
       setShowPrintModal(true);
@@ -2199,7 +2202,7 @@ export default function AdminVerifyScreen() {
                           >
                             {isLaundryMerchant
                               ? 'บริการซัก-อบผ้า: GP 0% ค่าตู้/ซอง • ค่าบริการ 25฿/35฿ • ค่าระบบคนซัก 2฿ & ลูกค้า 2฿ • PromptPay QR'
-                              : 'สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง'}
+                              : 'สัญญา GP ขั้นบันได (3% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง'}
                           </Text>
                         </View>
                       </View>
@@ -4244,18 +4247,18 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.gpContractVerifiedBadge}>
                       <Text style={styles.gpContractVerifiedText}>
-                        ร้านค้ายอมรับสัญญา GP ขั้นบันได (5% / 7% / 10%) เรียบร้อยแล้ว
+                        ร้านค้ายอมรับสัญญา GP ขั้นบันได (3% / 7% / 10%) เรียบร้อยแล้ว
                       </Text>
                     </View>
 
                     <View style={styles.gpTierMiniTable}>
                       <View style={styles.gpTierMiniRow}>
                         <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ขั้น 1 (0 – 499 ออเดอร์/ด.)</Text>
-                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP 5.0% (ร้านรับ 95%)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP 3.0% (ร้านรับ 97%)</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
                         <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ขั้น 2 (500 – 999 ออเดอร์/ด.)</Text>
-                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP ขั้นกลาง (ตามตารางระบบ)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP 7.0% (ร้านรับ 93%)</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
                         <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ขั้น 3 (1,000+ ออเดอร์/ด.)</Text>
@@ -4886,10 +4889,14 @@ export default function AdminVerifyScreen() {
       <ApplicationPrintModal
         visible={showPrintModal}
         onClose={() => {
-          setShowPrintModal(false);
           if (resumeAuditAfterPrint) {
             setResumeAuditAfterPrint(false);
-            setTimeout(() => setAuditModalVisible(true), 120);
+            switchModalSafely(
+              () => setShowPrintModal(false),
+              () => setAuditModalVisible(true)
+            );
+          } else {
+            setShowPrintModal(false);
           }
         }}
         data={printData}

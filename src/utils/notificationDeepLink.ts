@@ -222,8 +222,13 @@ export function resolveCustomerNotificationRoute(
   const complaintId = Number(
     payload.complaint_id ?? payload.complaintId ?? payload.ticket_id ?? payload.ticketId ?? 0
   );
+  const complaintOrderId = Number(payload.order_id ?? payload.orderId ?? 0);
   if (complaintId > 0 || tag.includes('complaint') || tag.includes('ticket')) {
-    return '/(customer)/support';
+    const query: string[] = [];
+    if (complaintOrderId > 0) query.push(`orderId=${complaintOrderId}`);
+    if (complaintId > 0) query.push(`complaintId=${complaintId}`);
+    query.push('openTicket=1');
+    return `/(customer)/support?${query.join('&')}`;
   }
   if (tag.includes('community')) {
     return '/community';

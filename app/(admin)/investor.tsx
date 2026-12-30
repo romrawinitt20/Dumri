@@ -168,10 +168,29 @@ export default function InvestorDividendHomeScreen() {
         <View style={styles.quickLinksRow}>
           <TouchableOpacity
             style={styles.quickLinkChip}
-            onPress={() => router.push('/(admin)/investor-daily' as any)}
+            onPress={() =>
+              router.push(
+                (previewTargetId
+                  ? `/(admin)/investor-daily?previewUserId=${previewTargetId}`
+                  : '/(admin)/investor-daily') as any
+              )
+            }
             activeOpacity={0.82}
           >
             <Text style={styles.quickLinkChipText}>📅 รายได้รายวัน</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.quickLinkChip}
+            onPress={() =>
+              router.push(
+                (previewTargetId
+                  ? `/(admin)/investor-summary?previewUserId=${previewTargetId}`
+                  : '/(admin)/investor-summary') as any
+              )
+            }
+            activeOpacity={0.82}
+          >
+            <Text style={styles.quickLinkChipText}>📈 สรุปรายรับ-รายจ่าย</Text>
           </TouchableOpacity>
           {canAppUsage && (
             <TouchableOpacity

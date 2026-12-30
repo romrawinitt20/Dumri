@@ -18,6 +18,7 @@ import {
   type UnlockedZoneConfig,
 } from '../services/operationalZoneService';
 import { ZoneUnlockModal } from './ZoneUnlockModal';
+import { switchModalSafely } from '../utils/modalTransition';
 import type { SuperAdminZoneFilter } from '../types/database.types';
 
 export function useSuperAdminZoneFilter(): [
@@ -347,8 +348,10 @@ export function SuperAdminZoneFilterBar({
               <TouchableOpacity
                 style={styles.openUnlockModalBtn}
                 onPress={() => {
-                  setDropdownOpen(false);
-                  setUnlockModalOpen(true);
+                  switchModalSafely(
+                    () => setDropdownOpen(false),
+                    () => setUnlockModalOpen(true)
+                  );
                 }}
                 activeOpacity={0.85}
               >

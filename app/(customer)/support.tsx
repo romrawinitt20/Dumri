@@ -179,7 +179,13 @@ export default function CustomerSupportScreen() {
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
-  const params = useLocalSearchParams<{ orderId?: string; orderNo?: string; tab?: string }>();
+  const params = useLocalSearchParams<{
+    orderId?: string;
+    orderNo?: string;
+    tab?: string;
+    openTicket?: string;
+    complaintId?: string;
+  }>();
 
   // Active top navigation tab: 'rider_chat' | 'admin_chat' | 'create_ticket'
   const [activeTab, setActiveTab] = useState<'rider_chat' | 'admin_chat' | 'create_ticket'>(
@@ -211,6 +217,7 @@ export default function CustomerSupportScreen() {
 
   // Create Ticket Form state
   const [submitting, setSubmitting] = useState(false);
+  const isSubmittingTicketRef = useRef(false);
   const [category, setCategory] = useState<ComplaintCategory>('food_quality');
   const [subject, setSubject] = useState('');
   const [detail, setDetail] = useState('');
@@ -436,12 +443,30 @@ export default function CustomerSupportScreen() {
 
   // Auto-switch tab and auto-open order chat once when navigated with ?tab=...&orderId=...
   useEffect(() => {
-    if (params.tab === 'admin') {
+    if (params.openTicket === '1') {
+      setActiveTab('admin_chat');
+    } else if (params.tab === 'admin') {
       setActiveTab('admin_chat');
     } else if (params.tab === 'rider_chat' || params.tab === 'rider') {
       setActiveTab('rider_chat');
     } else if (params.tab === 'create_ticket') {
       setActiveTab('create_ticket');
+    }
+    if (params.openTicket === '1') {
+      const targetComplaintId = Number(params.complaintId || 0);
+      const targetOrderId = Number(params.orderId || 0);
+      const matchedTicket =
+        (targetComplaintId > 0
+          ? tickets.find((t) => Number(t.id) === targetComplaintId)
+          : undefined) ||
+        (targetOrderId > 0
+          ? tickets.find((t) => Number(t.order_id) === targetOrderId)
+          : undefined);
+      if (matchedTicket) {
+        setSelectedTicket(matchedTicket);
+        setTicketReplyModalVisible(true);
+      }
+      return;
     }
     const targetId = params.orderId ? String(params.orderId) : '';
     if (!targetId || autoOpenedOrderIdRef.current === targetId) return;
@@ -455,7 +480,7 @@ export default function CustomerSupportScreen() {
       setActiveTab('rider_chat');
       openRiderChat(matched);
     }
-  }, [params.tab, params.orderId, activeOrders]);
+  }, [params.tab, params.orderId, params.openTicket, params.complaintId, activeOrders, tickets]);
 
   // Live Realtime subscription while Rider Chat Modal is open (strictly isolated to customer_rider channel)
   useEffect(() => {
@@ -697,6 +722,7 @@ export default function CustomerSupportScreen() {
 
   // Submit new ticket
   const handleSubmitTicket = async () => {
+    if (isSubmittingTicketRef.current) return;
     if (!activeUserId) {
       showAlert(
         tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
@@ -712,6 +738,7 @@ export default function CustomerSupportScreen() {
       return;
     }
 
+    isSubmittingTicketRef.current = true;
     try {
       setSubmitting(true);
       const linkedOrder = selectedOrderId
@@ -751,6 +778,7 @@ export default function CustomerSupportScreen() {
     } catch (e: any) {
       showAlert(tr('เกิดข้อผิดพลาด', 'Error'), e.message);
     } finally {
+      isSubmittingTicketRef.current = false;
       setSubmitting(false);
     }
   };
@@ -1157,7 +1185,7 @@ export default function CustomerSupportScreen() {
               <Text style={{ fontSize: 12.5, color: '#854D0E', ...makeFontStyle('800'), flex: 1 }}>
                 {tr(
                   '📖 เปิดคู่มือภาพสอนใช้งานแอป Dumri ทุกหน้า',
-                  '📖 Open Visual User Guide (All 8 Screens)'
+                  '📖 Open Visual User Guide (All 12 Screens)'
                 )}
               </Text>
               <Text style={{ fontSize: 14, color: '#854D0E', ...makeFontStyle('900') }}>→</Text>

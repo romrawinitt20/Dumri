@@ -66,7 +66,7 @@ export const STORAGE_KEY_PENDING_MERCHANTS = 'dumri_pending_merchants';
 
 export class MerchantRegistrationService {
   /**
-   * Register a new merchant with Tiered GP contract agreement (5% / 7% / 10%)
+   * Register a new merchant with Tiered GP contract agreement (3% / 7% / 10%)
    */
   static async registerMerchant(input: MerchantRegisterInput): Promise<{
     userProfile: UserProfile;
@@ -307,12 +307,12 @@ export class MerchantRegistrationService {
       shop_name: input.shopName.trim(),
       agreed_at: nowIso,
       tiered_gp_schema: [
-        { tier: 1, name: 'ร้านใหม่ / เริ่มต้น', min_orders: 0, max_orders: 499, gp_percent: 5.0 },
+        { tier: 1, name: 'ร้านใหม่ / เริ่มต้น', min_orders: 0, max_orders: 499, gp_percent: 3.0 },
         { tier: 2, name: 'ร้านทั่วไป', min_orders: 500, max_orders: 999, gp_percent: 7.0 },
         { tier: 3, name: 'ร้านยอดนิยม', min_orders: 1000, max_orders: null, gp_percent: 10.0 },
       ],
       initial_tier: 1,
-      initial_gp_percent: 5.0,
+      initial_gp_percent: 3.0,
       bank_account_holder: cleanBankAccountName,
       bank_name: input.bankName.trim(),
       bank_account: input.bankAccount.trim(),
@@ -433,7 +433,7 @@ export class MerchantRegistrationService {
       role: 'merchant',
       created_at: nowIso,
       title: input.shopName.trim(),
-      info: `หมวด: ${input.category} · ${input.addressText.trim()} (GP ขั้นบันได 5%-10%)`,
+      info: `หมวด: ${input.category} · ${input.addressText.trim()} (GP ขั้นบันได 3% / 7% / 10%)`,
       bank_name: input.bankName.trim(),
       bank_account: maskedBankAccount,
       bank_account_name: cleanBankAccountName || null,

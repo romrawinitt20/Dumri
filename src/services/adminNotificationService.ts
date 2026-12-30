@@ -258,7 +258,7 @@ export class AdminNotificationService {
       type: 'merchant_registration',
       required_capability: 'verify_entities',
       title: `🚨 ร้านค้าใหม่รออนุมัติ (${zoneTag}): ${params.shopName}`,
-      body: `ร้าน "${params.shopName}" (${params.fullName}, โทร: ${params.phone}) ส่งใบสมัครพร้อมภาพถ่ายหน้าร้านและสัญญารับ GP ขั้นบันได (5%-10%) รอตรวจสอบและอนุมัติ`,
+      body: `ร้าน "${params.shopName}" (${params.fullName}, โทร: ${params.phone}) ส่งใบสมัครพร้อมภาพถ่ายหน้าร้านและสัญญารับ GP ขั้นบันได (3% / 7% / 10%) รอตรวจสอบและอนุมัติ`,
       data: {
         userId: params.userId,
         shopName: params.shopName,
