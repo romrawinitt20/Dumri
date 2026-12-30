@@ -2075,12 +2075,16 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     gap: 12,
   },
-  // Wallet Hero Card (Screenshot 7 in DUMRI Navy/Gold)
+  // Wallet Hero Card — Style 1 Light Financial Summary Card
   walletHeroCard: {
-    backgroundColor: MERCHANT_COLORS.navy,
+    backgroundColor: MERCHANT_COLORS.surface,
     borderRadius: MERCHANT_RADIUS.lg,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderTopWidth: 3,
+    borderTopColor: MERCHANT_COLORS.gold,
     overflow: 'hidden',
-    ...MERCHANT_HERO_SHADOW,
+    ...MERCHANT_SHADOW,
   },
   walletHeroTop: {
     flexDirection: 'row',
@@ -2091,18 +2095,20 @@ const styles = StyleSheet.create({
   },
   walletHeroLabel: {
     fontSize: 13,
-    color: '#CBD5E1',
+    color: MERCHANT_COLORS.textMuted,
     ...makeFontStyle('600'),
   },
   walletStorePill: {
-    backgroundColor: 'rgba(250, 204, 21, 0.2)',
+    backgroundColor: MERCHANT_COLORS.goldSoft,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldBorder,
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: MERCHANT_RADIUS.pill,
   },
   walletStorePillText: {
     fontSize: 11,
-    color: MERCHANT_COLORS.gold,
+    color: MERCHANT_COLORS.goldDark,
     ...makeFontStyle('800'),
   },
   walletAmountRow: {
@@ -2114,7 +2120,7 @@ const styles = StyleSheet.create({
   },
   walletHeroAmount: {
     fontSize: 30,
-    color: '#FFFFFF',
+    color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('900'),
   },
   withdrawGoldBtn: {
@@ -2125,12 +2131,12 @@ const styles = StyleSheet.create({
   },
   withdrawGoldBtnText: {
     fontSize: 13,
-    color: MERCHANT_COLORS.navy,
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   walletSubMeta: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: MERCHANT_COLORS.textMuted,
     paddingHorizontal: 16,
     paddingTop: 6,
     paddingBottom: 14,
@@ -2139,20 +2145,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: MERCHANT_COLORS.navySoft,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
+    borderTopColor: MERCHANT_COLORS.divider,
   },
   walletHistoryStripText: {
     fontSize: 13,
-    color: '#F8FAFC',
+    color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('700'),
   },
   walletHistoryArrow: {
     fontSize: 18,
-    color: '#94A3B8',
+    color: MERCHANT_COLORS.textMuted,
   },
   vatNoteBanner: {
     backgroundColor: MERCHANT_COLORS.blueBg,

@@ -2279,7 +2279,7 @@ const styles = StyleSheet.create({
   },
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   centerContainer: {
     flex: 1,
@@ -2714,9 +2714,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   readOnlyContainer: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F7F7F5',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     borderRadius: 12,
     padding: 14,
     marginBottom: 14,

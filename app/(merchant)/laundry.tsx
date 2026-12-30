@@ -623,13 +623,13 @@ export default function MerchantLaundryControlScreen() {
               setRefreshing(true);
               loadAll();
             }}
-            tintColor="#0284C7"
+            tintColor="#0F766E"
           />
         }
       >
         {loading ? (
           <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color="#0284C7" />
+            <ActivityIndicator size="large" color="#0F766E" />
           </View>
         ) : activeTab === 'orders' ? (
           orders.length === 0 ? (
@@ -716,7 +716,7 @@ export default function MerchantLaundryControlScreen() {
                             style={{
                               flex: 1,
                               minWidth: 130,
-                              backgroundColor: '#E0F2FE',
+                              backgroundColor: '#CCFBF1',
                               borderWidth: 1,
                               borderColor: '#7DD3FC',
                               borderRadius: 10,
@@ -727,7 +727,7 @@ export default function MerchantLaundryControlScreen() {
                             onPress={() => void callPhoneNumber(activeRiderPhone, activeRiderName)}
                             activeOpacity={0.8}
                           >
-                            <Text style={{ fontSize: 12, color: '#0369A1', ...makeFontStyle('800') }}>
+                            <Text style={{ fontSize: 12, color: '#115E59', ...makeFontStyle('800') }}>
                               📞 โทรหาไรเดอร์
                             </Text>
                           </TouchableOpacity>
@@ -1195,7 +1195,7 @@ export default function MerchantLaundryControlScreen() {
                     โหมดซัก-อบมาตรฐาน 25฿ • หักค่าระบบฝั่งคนซัก 2฿/ออเดอร์ (GP 0% ค่าตู้/ซอง)
                   </Text>
                 </View>
-                <Switch value={supportsFold} onValueChange={setSupportsFold} trackColor={{ true: '#0284C7', false: '#CBD5E1' }} />
+                <Switch value={supportsFold} onValueChange={setSupportsFold} trackColor={{ true: '#0F766E', false: '#D6D3C9' }} />
               </View>
             </View>
 
@@ -1328,26 +1328,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#E5E2D9',
   },
   backBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F7F7F5',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backText: { fontSize: 18, color: '#0F172A', ...makeFontStyle('800') },
-  headerTitle: { fontSize: 15.5, color: '#0F172A', ...makeFontStyle('800') },
-  headerSub: { fontSize: 11, color: '#64748B' },
+  backText: { fontSize: 18, color: '#0A0A0A', ...makeFontStyle('800') },
+  headerTitle: { fontSize: 15.5, color: '#0A0A0A', ...makeFontStyle('800') },
+  headerSub: { fontSize: 11, color: '#52524C' },
   reportPillBtn: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
   },
-  reportPillText: { fontSize: 11.5, color: '#FACC15', ...makeFontStyle('800') },
+  reportPillText: { fontSize: 11.5, color: '#F5B800', ...makeFontStyle('800') },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
@@ -1355,38 +1355,38 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#E5E2D9',
   },
   tabBtn: {
     flex: 1,
     paddingVertical: 9,
     borderRadius: 12,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F7F7F5',
     alignItems: 'center',
   },
-  tabBtnActive: { backgroundColor: '#0F172A' },
-  tabText: { fontSize: 12.5, color: '#475569', ...makeFontStyle('700') },
-  tabTextActive: { color: '#FACC15', ...makeFontStyle('800') },
+  tabBtnActive: { backgroundColor: '#0A0A0A' },
+  tabText: { fontSize: 12.5, color: '#52524C', ...makeFontStyle('700') },
+  tabTextActive: { color: '#F5B800', ...makeFontStyle('800') },
   scrollContent: { padding: 14, gap: 12 },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     padding: 14,
   },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  cardTitle: { fontSize: 14.5, color: '#0F172A', ...makeFontStyle('800') },
-  mutedText: { fontSize: 12.5, color: '#64748B', marginTop: 4 },
-  mutedSmall: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+  cardTitle: { fontSize: 14.5, color: '#0A0A0A', ...makeFontStyle('800') },
+  mutedText: { fontSize: 12.5, color: '#52524C', marginTop: 4 },
+  mutedSmall: { fontSize: 11.5, color: '#52524C', marginTop: 2 },
   badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
   badgeText: { fontSize: 11, ...makeFontStyle('800') },
-  basketImg: { width: '100%', height: 150, borderRadius: 12, marginTop: 10, backgroundColor: '#E2E8F0' },
+  basketImg: { width: '100%', height: 150, borderRadius: 12, marginTop: 10, backgroundColor: '#E5E2D9' },
   timerBanner: {
     marginTop: 10,
-    backgroundColor: '#E0F2FE',
+    backgroundColor: '#F0FDFA',
     borderWidth: 1,
-    borderColor: '#7DD3FC',
+    borderColor: '#99F6E4',
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -1394,56 +1394,56 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  timerLabel: { fontSize: 12.5, color: '#0369A1', ...makeFontStyle('700') },
-  timerValue: { fontSize: 18, color: '#0C4A6E', ...makeFontStyle('800') },
+  timerLabel: { fontSize: 12.5, color: '#115E59', ...makeFontStyle('700') },
+  timerValue: { fontSize: 18, color: '#0B3D3B', ...makeFontStyle('800') },
   inspectBox: {
     marginTop: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F7F7F5',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     padding: 10,
     gap: 8,
   },
-  inspectTitle: { fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') },
+  inspectTitle: { fontSize: 12.5, color: '#0A0A0A', ...makeFontStyle('700') },
   input: {
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#D6D3C9',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
     fontSize: 13.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     backgroundColor: '#FFFFFF',
   },
   primaryBtn: {
     marginTop: 10,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
   },
   primaryBtnFlex: {
     flex: 1.4,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
     borderRadius: 12,
     paddingVertical: 11,
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryBtnText: { fontSize: 12.5, color: '#FACC15', textAlign: 'center', ...makeFontStyle('800') },
+  primaryBtnText: { fontSize: 12.5, color: '#F5B800', textAlign: 'center', ...makeFontStyle('800') },
   goldBtn: {
     marginTop: 6,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     borderRadius: 12,
     paddingVertical: 11,
     alignItems: 'center',
   },
-  goldBtnText: { fontSize: 12.5, color: '#0F172A', ...makeFontStyle('800') },
+  goldBtnText: { fontSize: 12.5, color: '#0A0A0A', ...makeFontStyle('800') },
   skyBtn: {
     marginTop: 10,
-    backgroundColor: '#0284C7',
+    backgroundColor: '#0F766E',
     borderRadius: 12,
     paddingVertical: 12,
     paddingHorizontal: 10,

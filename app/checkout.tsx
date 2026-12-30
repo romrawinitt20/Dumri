@@ -1724,12 +1724,12 @@ export default function CustomerCheckoutScreen() {
           {multiBundleCalc && (
             <View
               style={{
-                backgroundColor: '#F8FAFC',
+                backgroundColor: '#F7F7F5',
                 borderRadius: 10,
                 padding: 10,
                 marginVertical: 4,
                 borderWidth: 1,
-                borderColor: '#E2E8F0',
+                borderColor: '#E5E2D9',
                 gap: 4,
               }}
             >
@@ -1738,12 +1738,12 @@ export default function CustomerCheckoutScreen() {
                   key={`chk-stop-${st.merchantId}`}
                   style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}
                 >
-                  <Text style={{ flex: 1, fontSize: 11.5, color: '#475569' }} numberOfLines={1}>
+                  <Text style={{ flex: 1, fontSize: 11.5, color: '#52524C' }} numberOfLines={1}>
                     {st.sequence === 1
                       ? `1. ${st.merchantName} (ค่าส่งหลัก ${multiBundleCalc.bundleQuote.baseDistanceKm} กม.)`
                       : `${st.sequence}. แวะ ${st.merchantName} (ห่าง ${st.hopDistanceKm} กม.)`}
                   </Text>
-                  <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                  <Text style={{ fontSize: 11.5, color: '#0A0A0A', ...makeFontStyle('700') }}>
                     {st.sequence === 1 ? `฿${st.deliveryFeeShare}` : `+฿${st.hopFee}`}
                   </Text>
                 </View>
@@ -1794,9 +1794,9 @@ export default function CustomerCheckoutScreen() {
                 styles.summaryRow,
                 {
                   alignItems: 'center',
-                  backgroundColor: '#FFFBEB',
+                  backgroundColor: '#FFF8E1',
                   borderWidth: 1,
-                  borderColor: '#FCD34D',
+                  borderColor: '#F5D35C',
                   borderRadius: 10,
                   paddingHorizontal: 10,
                   paddingVertical: 8,
@@ -1806,7 +1806,7 @@ export default function CustomerCheckoutScreen() {
               ]}
             >
               <Text
-                style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 16, ...makeFontStyle('700') }}
+                style={{ flex: 1, fontSize: 12, color: '#9A6B00', lineHeight: 16, ...makeFontStyle('700') }}
               >
                 {tr(
                   `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ (ลดค่าอาหาร/ค่าส่งสูงสุด -฿${maxPossibleCoinDiscount})`,
@@ -1820,14 +1820,14 @@ export default function CustomerCheckoutScreen() {
                 }}
                 activeOpacity={0.8}
                 style={{
-                  backgroundColor: '#FACC15',
+                  backgroundColor: '#F5B800',
                   borderRadius: 8,
                   paddingHorizontal: 10,
                   paddingVertical: 5,
                   flexShrink: 0,
                 }}
               >
-                <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('800') }}>
+                <Text style={{ fontSize: 11.5, color: '#0A0A0A', ...makeFontStyle('800') }}>
                   {tr('ใช้ส่วนลด', 'Apply')}
                 </Text>
               </TouchableOpacity>
@@ -2027,7 +2027,7 @@ export default function CustomerCheckoutScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   topHeader: {
     flexDirection: 'row',
@@ -2235,12 +2235,12 @@ const styles = StyleSheet.create({
     borderTopColor: '#F1F5F9',
   },
   placeOrderBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     borderRadius: 28,
     paddingVertical: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#EAB308',
+    shadowColor: '#D99B00',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.28,
     shadowRadius: 10,
@@ -2332,7 +2332,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   modalSaveYellowBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     paddingVertical: 13,
     borderRadius: 14,
     alignItems: 'center',
@@ -2341,25 +2341,27 @@ const styles = StyleSheet.create({
   },
   modalSaveYellowText: {
     fontSize: 14.5,
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   recommendedBadge: {
-    backgroundColor: '#FEF9C3',
+    backgroundColor: '#FFF8E1',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#FACC15',
+    borderColor: '#F5B800',
   },
   recommendedBadgeText: {
     fontSize: 11,
-    color: '#854D0E',
+    color: '#9A6B00',
     ...makeFontStyle('800'),
   },
   deliveryModeToggleRow: {
     flexDirection: 'row',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
     borderRadius: 24,
     padding: 4,
     marginBottom: 16,
@@ -2372,8 +2374,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   deliveryModeBtnActive: {
-    backgroundColor: '#FACC15',
-    shadowColor: '#000000',
+    backgroundColor: '#F5B800',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
     shadowRadius: 4,
@@ -2381,18 +2383,18 @@ const styles = StyleSheet.create({
   },
   deliveryModeBtnText: {
     fontSize: 13.5,
-    color: '#6B7280',
+    color: '#52524C',
     ...makeFontStyle('700'),
   },
   deliveryModeBtnTextActive: {
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   pickupHighlightCard: {
-    backgroundColor: '#FFFBEB',
+    backgroundColor: '#FFF8E1',
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: '#FACC15',
+    borderColor: '#F5B800',
     padding: 14,
     marginBottom: 6,
   },

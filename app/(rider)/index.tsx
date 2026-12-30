@@ -2945,7 +2945,7 @@ export default function RiderHomeScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   header: {
     flexDirection: 'row',
@@ -3156,8 +3156,8 @@ const styles = StyleSheet.create({
   jobCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
+    borderColor: '#E5E2D9',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
@@ -3264,7 +3264,7 @@ const styles = StyleSheet.create({
   },
   acceptBtn: {
     height: 48,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3319,7 +3319,7 @@ const styles = StyleSheet.create({
   incomingJobCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 2,
-    borderColor: '#FACC15',
+    borderColor: '#F5B800',
     borderRadius: 20,
     padding: 20,
     width: '90%',
@@ -3406,7 +3406,7 @@ const styles = StyleSheet.create({
   },
   jobAcceptBtn: {
     flex: 1.8,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     height: 48,
     borderRadius: 12,
     alignItems: 'center',

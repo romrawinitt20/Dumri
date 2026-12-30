@@ -38,7 +38,7 @@ import { DumriMapWebView } from '../../src/components/DumriMapWebView';
 import { ZoneUnlockModal } from '../../src/components/ZoneUnlockModal';
 import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
 import { PlatformSettingsService } from '../../src/services/platformSettingsService';
-import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
+import { MERCHANT_COLORS, MERCHANT_RADIUS, MERCHANT_SHADOW } from '../../src/constants/merchantTheme';
 import { makeFontStyle } from '../../src/theme/typography';
 import { showAlert } from '../../src/utils/alert';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
@@ -2411,7 +2411,7 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.hubMorningLabel}>รายได้แพลตฟอร์มวันนี้</Text>
-                <Text style={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}>
+                <Text style={[styles.hubMorningVal, { color: MERCHANT_COLORS.emerald }]}>
                   ฿
                   {Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
@@ -6446,10 +6446,12 @@ const styles = StyleSheet.create({
   breakdownKpiBanner: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: MERCHANT_COLORS.border,
+    borderTopWidth: 3,
+    borderTopColor: MERCHANT_COLORS.gold,
     padding: 12,
     marginVertical: 10,
     justifyContent: 'space-around',
@@ -6462,12 +6464,12 @@ const styles = StyleSheet.create({
   },
   breakdownKpiLabel: {
     fontSize: 11,
-    color: '#475569',
+    color: MERCHANT_COLORS.textMuted,
   },
   breakdownKpiVal: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#0F172A',
+    color: MERCHANT_COLORS.textPrimary,
     marginTop: 2,
   },
   breakdownKpiDivider: {
@@ -6918,10 +6920,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   annualHeroCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: MERCHANT_COLORS.border,
+    borderTopWidth: 3,
+    borderTopColor: MERCHANT_COLORS.gold,
     padding: 14,
     marginBottom: 16,
   },
@@ -6934,7 +6938,7 @@ const styles = StyleSheet.create({
   annualHeroTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0F172A',
+    color: MERCHANT_COLORS.textPrimary,
   },
   annualGrowthPill: {
     backgroundColor: '#DCFCE7',
@@ -8244,10 +8248,15 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   hubHeroCard: {
-    backgroundColor: MERCHANT_COLORS.navy,
+    backgroundColor: MERCHANT_COLORS.surface,
     borderRadius: MERCHANT_RADIUS.xl,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderTopWidth: 3,
+    borderTopColor: MERCHANT_COLORS.gold,
     padding: 18,
     overflow: 'hidden',
+    ...MERCHANT_SHADOW,
   },
   hubHeroBadgeRow: {
     flexDirection: 'row',
@@ -8259,7 +8268,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   hubHeroGoldPill: {
-    backgroundColor: MERCHANT_COLORS.gold,
+    backgroundColor: MERCHANT_COLORS.goldSoft,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
@@ -8268,45 +8279,50 @@ const styles = StyleSheet.create({
   },
   hubHeroGoldPillText: {
     fontSize: 11,
-    color: MERCHANT_COLORS.navy,
+    color: MERCHANT_COLORS.goldDark,
     ...makeFontStyle('800'),
   },
   hubHeroMetaText: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: MERCHANT_COLORS.textMuted,
     flexShrink: 1,
     ...makeFontStyle('600'),
   },
   hubMorningRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.1)',
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
   hubMorningCol: {
     flex: 1,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    padding: 10,
   },
   hubMorningLabel: {
-    fontSize: 11.5,
-    color: '#94A3B8',
+    fontSize: 11,
+    color: MERCHANT_COLORS.textMuted,
     ...makeFontStyle('600'),
   },
   hubMorningVal: {
-    fontSize: 18,
-    color: '#FFFFFF',
+    fontSize: 17,
+    color: MERCHANT_COLORS.textPrimary,
     marginTop: 4,
     ...makeFontStyle('900'),
   },
   hubMorningUnit: {
-    fontSize: 12,
-    color: '#CBD5E1',
+    fontSize: 11.5,
+    color: MERCHANT_COLORS.textMuted,
     ...makeFontStyle('600'),
   },
   hubMorningHint: {
-    fontSize: 11,
-    color: '#94A3B8',
+    fontSize: 10.5,
+    color: MERCHANT_COLORS.textMuted,
     marginTop: 3,
     ...makeFontStyle('500'),
   },
@@ -8319,12 +8335,12 @@ const styles = StyleSheet.create({
   },
   hubHeroBottomText: {
     fontSize: 12,
-    color: '#CBD5E1',
+    color: MERCHANT_COLORS.textSecondary,
     ...makeFontStyle('600'),
   },
   hubHeroBottomAction: {
     fontSize: 12,
-    color: MERCHANT_COLORS.gold,
+    color: MERCHANT_COLORS.goldDark,
     ...makeFontStyle('800'),
   },
   hubGridCard: {

@@ -383,9 +383,9 @@ function GoldShimmerButton({
         >
           <Defs>
             <LinearGradient id="dumriGoldCtaGrad" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor="#FDE047" />
+              <Stop offset="0" stopColor="#F5B800" />
               <Stop offset="0.52" stopColor="#FACC15" />
-              <Stop offset="1" stopColor="#EAB308" />
+              <Stop offset="1" stopColor="#D99B00" />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width="100%" height="100%" fill="url(#dumriGoldCtaGrad)" />
@@ -402,7 +402,7 @@ function GoldShimmerButton({
           />
         )}
         {loading ? (
-          <ActivityIndicator color="#0B192C" />
+          <ActivityIndicator color="#0A0A0A" />
         ) : (
           <Text style={styles.goldCtaText}>{label}</Text>
         )}
@@ -2216,16 +2216,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rolePillActive: {
-    backgroundColor: '#FEF9C3',
-    borderColor: '#FACC15',
+    backgroundColor: '#FFF8E1',
+    borderColor: '#F5B800',
   },
   rolePillText: {
     fontSize: 12,
-    color: '#475569',
+    color: '#52524C',
     ...makeFontStyle('600', 'thai'),
   },
   rolePillTextActive: {
-    color: '#854D0E',
+    color: '#9A6B00',
     ...makeFontStyle('800', 'thai'),
   },
   roleHelperText: {
@@ -2254,10 +2254,10 @@ const styles = StyleSheet.create({
   },
   floatingBoxFocused: {
     backgroundColor: '#FFFFFF',
-    borderColor: '#EAB308',
-    shadowColor: '#FACC15',
+    borderColor: '#F5B800',
+    shadowColor: '#F5B800',
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.25,
     shadowRadius: 8,
     elevation: 2,
   },
@@ -2275,7 +2275,7 @@ const styles = StyleSheet.create({
   },
   prefixText: {
     fontSize: 14,
-    color: '#0B192C',
+    color: '#0A0A0A',
     ...makeFontStyle('700', 'thai'),
   },
   floatingInputArea: {

@@ -38,7 +38,7 @@ function CustomerTabBarIcon({
   focused: boolean;
   badgeCount?: number;
 }) {
-  const strokeColor = focused ? '#18181B' : '#52525B';
+  const strokeColor = focused ? '#0A0A0A' : '#52524C';
 
   if (name === 'home') {
     return (
@@ -46,8 +46,8 @@ function CustomerTabBarIcon({
         <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
           <Path
             d="M3 10.5L12 3l9 7.5V20a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 20v-9.5Z"
-            fill={focused ? '#FACC15' : '#E2E8F0'}
-            fillOpacity={focused ? 0.9 : 0.35}
+            fill={focused ? '#F5B800' : '#E5E2D9'}
+            fillOpacity={focused ? 0.95 : 0.45}
             stroke={strokeColor}
             strokeWidth={2}
             strokeLinecap="round"
@@ -55,7 +55,7 @@ function CustomerTabBarIcon({
           />
           <Path
             d="M9.5 21.5V14h5v7.5"
-            fill={focused ? '#18181B' : '#FFFFFF'}
+            fill={focused ? '#0A0A0A' : '#FFFFFF'}
             stroke={strokeColor}
             strokeWidth={2}
             strokeLinecap="round"
@@ -76,8 +76,8 @@ function CustomerTabBarIcon({
             width="16"
             height="18"
             rx="2.5"
-            fill={focused ? '#FEF08A' : '#E2E8F0'}
-            fillOpacity={focused ? 1 : 0.35}
+            fill={focused ? '#FFF8E1' : '#E5E2D9'}
+            fillOpacity={focused ? 1 : 0.4}
             stroke={strokeColor}
             strokeWidth={1.9}
           />
@@ -95,8 +95,8 @@ function CustomerTabBarIcon({
         <Svg width={23} height={23} viewBox="0 0 24 24" fill="none">
           <Path
             d="M20 4H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3v4l4-4h9a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z"
-            fill={focused ? '#FEF08A' : '#E2E8F0'}
-            fillOpacity={focused ? 1 : 0.35}
+            fill={focused ? '#FFF8E1' : '#E5E2D9'}
+            fillOpacity={focused ? 1 : 0.4}
             stroke={strokeColor}
             strokeWidth={1.9}
             strokeLinecap="round"
@@ -128,15 +128,15 @@ function CustomerTabBarIcon({
           cx="12"
           cy="7.5"
           r="4"
-          fill={focused ? '#FACC15' : '#E2E8F0'}
-          fillOpacity={focused ? 0.9 : 0.35}
+          fill={focused ? '#F5B800' : '#E5E2D9'}
+          fillOpacity={focused ? 0.95 : 0.4}
           stroke={strokeColor}
           strokeWidth={1.9}
         />
         <Path
           d="M4.5 20.5c0-3.8 3.4-6.5 7.5-6.5s7.5 2.7 7.5 6.5"
-          fill={focused ? '#FEF08A' : '#E2E8F0'}
-          fillOpacity={focused ? 1 : 0.35}
+          fill={focused ? '#FFF8E1' : '#E5E2D9'}
+          fillOpacity={focused ? 1 : 0.4}
           stroke={strokeColor}
           strokeWidth={1.9}
           strokeLinecap="round"
@@ -491,8 +491,8 @@ export default function CustomerTabsLayout() {
     profile.status === 'suspended'
   ) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color="#FACC15" />
+      <View style={{ flex: 1, backgroundColor: '#F6F5F0', justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color="#F5B800" />
       </View>
     );
   }
@@ -504,16 +504,16 @@ export default function CustomerTabsLayout() {
       screenOptions={{
         headerShown: false,
         tabBarLabelPosition: 'below-icon',
-        tabBarActiveTintColor: '#D97706',
-        tabBarInactiveTintColor: '#52525B',
+        tabBarActiveTintColor: '#9A6B00',
+        tabBarInactiveTintColor: '#52524C',
         tabBarStyle: {
           backgroundColor: '#FFFFFF',
-          borderTopColor: '#F1F5F9',
+          borderTopColor: '#E5E2D9',
           borderTopWidth: 1,
           height: tabBarHeight,
           paddingBottom: tabBottomPad,
           paddingTop: 6,
-          shadowColor: '#000000',
+          shadowColor: '#0A0A0A',
           shadowOffset: { width: 0, height: -3 },
           shadowOpacity: 0.05,
           shadowRadius: 10,
@@ -670,13 +670,13 @@ const styles = StyleSheet.create({
   globalBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
     borderRadius: 14,
     paddingVertical: 11,
     paddingHorizontal: 14,
     borderWidth: 1.5,
-    borderColor: '#FACC15',
-    shadowColor: '#000',
+    borderColor: '#F5B800',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.22,
     shadowRadius: 10,
@@ -687,10 +687,10 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
   },
   globalBannerTitle: {
-    color: '#FACC15',
+    color: '#F5B800',
     fontSize: 13,
     ...makeFontStyle('800'),
   },

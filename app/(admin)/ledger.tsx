@@ -2201,60 +2201,62 @@ export default function AdminLedgerScreen() {
               />
             }
           >
-            {/* Bank Reconciliation Summary KPIs (Incoming PromptPay Top-Up Transfers) */}
+            {/* Bank Reconciliation Summary KPIs — Style 1 Light Financial Summary Card */}
             <View
               style={{
-                backgroundColor: '#0F172A',
+                backgroundColor: '#FFFFFF',
                 borderRadius: 16,
                 padding: 14,
                 marginBottom: 12,
                 borderWidth: 1,
-                borderColor: '#1E293B',
+                borderColor: '#E5E2D9',
+                borderTopWidth: 3,
+                borderTopColor: '#F5B800',
                 gap: 10,
               }}
             >
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={{ color: '#FACC15', fontSize: 14, fontWeight: '900' }}>
+                <Text style={{ color: '#0A0A0A', fontSize: 14, fontWeight: '900' }}>
                   🏦 สรุปยอดเงินโอนเข้าเติมเครดิตไรเดอร์
                 </Text>
-                <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '700' }}>
+                <Text style={{ color: '#52524C', fontSize: 11, fontWeight: '700' }}>
                   เทียบสเตตเมนต์จริง
                 </Text>
               </View>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>โอนเข้าวันนี้</Text>
-                  <Text style={{ color: '#4ADE80', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                <View style={{ flex: 1, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5, fontWeight: '700' }}>โอนเข้าวันนี้</Text>
+                  <Text style={{ color: '#15803D', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
                     ฿{Number(topupSummary?.todayAmount || 0).toLocaleString()}
                   </Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5 }}>
                     {topupSummary?.todayCount || 0} รายการ
                   </Text>
                 </View>
-                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>เดือนที่เลือก</Text>
-                  <Text style={{ color: '#FACC15', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                <View style={{ flex: 1, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5, fontWeight: '700' }}>เดือนที่เลือก</Text>
+                  <Text style={{ color: '#9A6B00', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
                     ฿{Number(topupSummary?.monthAmount || 0).toLocaleString()}
                   </Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5 }}>
                     {topupSummary?.monthCount || 0} รายการ
                   </Text>
                 </View>
-                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>ปี {topupSelectedYear + 543}</Text>
-                  <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                <View style={{ flex: 1, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5, fontWeight: '700' }}>ปี {topupSelectedYear + 543}</Text>
+                  <Text style={{ color: '#0A0A0A', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
                     ฿{Number(topupSummary?.yearAmount || 0).toLocaleString()}
                   </Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5 }}>
                     {topupSummary?.yearCount || 0} รายการ
                   </Text>
                 </View>
               </View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#1E293B', paddingTop: 8 }}>
-                <Text style={{ color: '#FDE68A', fontSize: 11.5, fontWeight: '800' }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#ECEAE3', paddingTop: 8 }}>
+                <Text style={{ color: '#9A6B00', fontSize: 11.5, fontWeight: '800' }}>
                   ⏳ รอตรวจ: {topupSummary?.pendingCount || 0} รายการ (฿{Number(topupSummary?.pendingAmount || 0).toLocaleString()})
                 </Text>
-                <Text style={{ color: '#CBD5E1', fontSize: 11, fontWeight: '700' }}>
+                <Text style={{ color: '#52524C', fontSize: 11, fontWeight: '700' }}>
                   🤖 ออโต้ {topupSummary?.autoVerifiedCount || 0} • 👤 แอดมิน {topupSummary?.manualApprovedCount || 0}
                 </Text>
               </View>
@@ -2399,40 +2401,40 @@ export default function AdminLedgerScreen() {
               )}
             </View>
 
-            {/* Admin Cash-Job Financial Governance Summary Card */}
+            {/* Admin Cash-Job Financial Governance Summary Card — Style 1 Light */}
             <View
               style={{
-                backgroundColor: '#0F172A',
+                backgroundColor: '#FFF8E1',
                 borderWidth: 1.5,
-                borderColor: '#FACC15',
+                borderColor: '#F5B800',
                 borderRadius: 14,
                 padding: 14,
                 marginBottom: 12,
                 gap: 6,
               }}
             >
-              <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#FACC15' }}>
+              <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0A0A0A' }}>
                 📘 กฎการเงินรับงานเงินสดสำหรับแอดมิน (Prepaid 100%)
               </Text>
-              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              <Text style={{ fontSize: 11.5, color: '#3F3F3A', lineHeight: 17 }}>
                 • ไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ (หนี้สูญ 0%) • งานพร้อมเพย์ QR ใช้ยอดเติม ฿0 รับได้ทันที
               </Text>
-              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              <Text style={{ fontSize: 11.5, color: '#3F3F3A', lineHeight: 17 }}>
                 • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเงินสด
               </Text>
-              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              <Text style={{ fontSize: 11.5, color: '#3F3F3A', lineHeight: 17 }}>
                 • ไรเดอร์เติมเงินล่วงหน้าได้ 2 วิธี: พร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้ฟรี ฿0
               </Text>
-              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              <Text style={{ fontSize: 11.5, color: '#3F3F3A', lineHeight: 17 }}>
                 • กันคิวงานเงินสดที่ถือค้างอัตโนมัติ (หักจากยอดเติมคงเหลือ) • ร้านค้ารับ T+1 ไม่ต้องจับเงินสด
               </Text>
-              <Text style={{ fontSize: 11.5, color: '#FDE68A', lineHeight: 17 }}>
+              <Text style={{ fontSize: 11.5, color: '#9A6B00', lineHeight: 17 }}>
                 • ทุกการอนุมัติ/ปฏิเสธสลิปเติมเงินหรือปลดแบนเบอร์ ต้องตรวจสอบหลักฐานจริงและบันทึก Audit Log ทุกครั้ง
               </Text>
               <TouchableOpacity
                 style={{
                   alignSelf: 'flex-start',
-                  backgroundColor: '#FACC15',
+                  backgroundColor: '#F5B800',
                   paddingHorizontal: 12,
                   paddingVertical: 7,
                   borderRadius: 8,
@@ -2441,7 +2443,7 @@ export default function AdminLedgerScreen() {
                 onPress={() => router.push('/(admin)/policy-guide?audience=admin' as any)}
                 activeOpacity={0.85}
               >
-                <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                <Text style={{ fontSize: 12, fontWeight: '900', color: '#0A0A0A' }}>
                   เปิดคู่มือกฎการเงินฉบับเต็ม →
                 </Text>
               </TouchableOpacity>
@@ -2531,40 +2533,44 @@ export default function AdminLedgerScreen() {
               />
             }
           >
-            {/* Refund Summary KPIs */}
+            {/* Refund Summary KPIs — Style 1 Light Financial Summary Card */}
             <View
               style={{
-                backgroundColor: '#0F172A',
+                backgroundColor: '#FFFFFF',
+                borderWidth: 1,
+                borderColor: '#E5E2D9',
+                borderTopWidth: 3,
+                borderTopColor: '#F5B800',
                 borderRadius: 16,
                 padding: 14,
                 marginBottom: 12,
                 gap: 10,
               }}
             >
-              <Text style={{ color: '#FACC15', fontSize: 14, fontWeight: '900' }}>
+              <Text style={{ color: '#0A0A0A', fontSize: 14, fontWeight: '900' }}>
                 💸 คิวจ่ายคืนเงินลูกค้า (Customer Refund Queue)
               </Text>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>รอโอนคืน</Text>
-                  <Text style={{ color: '#FBBF24', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                <View style={{ flex: 1, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5, fontWeight: '700' }}>รอโอนคืน</Text>
+                  <Text style={{ color: '#9A6B00', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
                     ฿{pendingRefunds.reduce((s, r) => s + Number(r.amount || 0), 0).toLocaleString()}
                   </Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>{pendingRefunds.length} คำขอ</Text>
+                  <Text style={{ color: '#52524C', fontSize: 10.5 }}>{pendingRefunds.length} คำขอ</Text>
                 </View>
-                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>โอนคืนแล้ว</Text>
-                  <Text style={{ color: '#4ADE80', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                <View style={{ flex: 1, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5, fontWeight: '700' }}>โอนคืนแล้ว</Text>
+                  <Text style={{ color: '#15803D', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
                     ฿{completedRefunds.reduce((s, r) => s + Number(r.amount || 0), 0).toLocaleString()}
                   </Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>{completedRefunds.length} คำขอ</Text>
+                  <Text style={{ color: '#52524C', fontSize: 10.5 }}>{completedRefunds.length} คำขอ</Text>
                 </View>
-                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>ปฏิเสธ</Text>
-                  <Text style={{ color: '#F87171', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                <View style={{ flex: 1, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#52524C', fontSize: 10.5, fontWeight: '700' }}>ปฏิเสธ</Text>
+                  <Text style={{ color: '#DC2626', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
                     {rejectedRefunds.length}
                   </Text>
-                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>คำขอ</Text>
+                  <Text style={{ color: '#52524C', fontSize: 10.5 }}>คำขอ</Text>
                 </View>
               </View>
             </View>

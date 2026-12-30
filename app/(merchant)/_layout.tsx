@@ -949,7 +949,7 @@ export default function MerchantTabsLayout() {
                       name={tab.icon}
                       size={22}
                       color={focused ? MERCHANT_COLORS.navy : MERCHANT_COLORS.textSubtle}
-                      duotoneFill={focused ? '#FACC15' : undefined}
+                      duotoneFill={focused ? '#F5B800' : undefined}
                       focused={focused}
                     />
                     {tab.badge ? (
@@ -1109,13 +1109,13 @@ const styles = StyleSheet.create({
   globalBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0B192C',
+    backgroundColor: '#0A0A0A',
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderWidth: 1.5,
-    borderColor: '#FACC15',
-    shadowColor: '#000',
+    borderColor: '#F5B800',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.25,
     shadowRadius: 12,
@@ -1126,10 +1126,10 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
   },
   globalBannerTitle: {
-    color: '#FACC15',
+    color: '#F5B800',
     fontSize: 13.5,
     ...makeFontStyle('800'),
   },

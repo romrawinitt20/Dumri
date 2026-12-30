@@ -1270,7 +1270,7 @@ export default function CustomerProfileScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   scrollView: {
     flex: 1,

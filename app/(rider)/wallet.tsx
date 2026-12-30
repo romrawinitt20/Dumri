@@ -1120,33 +1120,35 @@ export default function RiderWalletScreen() {
           </View>
         )}
 
-        {/* DUAL WALLET 1: 100% Prepaid Top-Up Wallet for Cash Orders */}
+        {/* DUAL WALLET 1: 100% Prepaid Top-Up Wallet — Style 1 Light Financial Summary Card */}
         <View
           style={[
             styles.balanceCard,
             {
-              backgroundColor: '#0F172A',
-              borderColor: '#1E293B',
+              backgroundColor: '#FFFFFF',
+              borderColor: '#E5E2D9',
+              borderTopWidth: 3,
+              borderTopColor: '#F5B800',
               marginBottom: 14,
             },
           ]}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: 6 }}>
-            <Text style={{ fontSize: 13, fontWeight: '800', color: '#FDE047' }}>
+            <Text style={{ fontSize: 13, fontWeight: '800', color: '#0A0A0A' }}>
               💳 กระเป๋าเติมเงินรับงานเงินสด (Prepaid)
             </Text>
-            <View style={{ backgroundColor: 'rgba(250, 204, 21, 0.16)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 }}>
-              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FACC15' }}>
+            <View style={{ backgroundColor: '#FFF8E1', borderWidth: 1, borderColor: '#F5D35C', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#9A6B00' }}>
                 ไม่มีวงเงินติดลบ
               </Text>
             </View>
           </View>
 
-          <Text style={{ fontSize: 34, fontWeight: '900', color: creditBalance < 0 ? '#FCA5A5' : '#FFFFFF', marginVertical: 4 }}>
+          <Text style={{ fontSize: 34, fontWeight: '900', color: creditBalance < 0 ? '#DC2626' : '#0A0A0A', marginVertical: 4 }}>
             {creditBalance < 0 ? '-' : ''}฿{Math.abs(creditBalance).toLocaleString()}
           </Text>
 
-          <Text style={{ fontSize: 11.5, color: '#CBD5E1', textAlign: 'center', lineHeight: 17, marginBottom: 12 }}>
+          <Text style={{ fontSize: 11.5, color: '#52524C', textAlign: 'center', lineHeight: 17, marginBottom: 12 }}>
             งานพร้อมเพย์ใช้ยอด ฿0 รับได้ทันที • งานเงินสดต้องเติมเงินล่วงหน้า (หรือโยกค่ารอบวันนี้ฟรี 0฿)
           </Text>
 
@@ -1154,7 +1156,7 @@ export default function RiderWalletScreen() {
             <TouchableOpacity
               style={{
                 flex: 1.15,
-                backgroundColor: '#FACC15',
+                backgroundColor: '#F5B800',
                 paddingVertical: 12,
                 borderRadius: 10,
                 alignItems: 'center',
@@ -1167,7 +1169,7 @@ export default function RiderWalletScreen() {
               }}
               activeOpacity={0.85}
             >
-              <Text style={{ color: '#0F172A', fontWeight: '900', fontSize: 13 }} numberOfLines={1}>
+              <Text style={{ color: '#0A0A0A', fontWeight: '900', fontSize: 13 }} numberOfLines={1}>
                 {creditBalance < 0 ? '💳 โอนคืน/เติมเงิน (QR)' : '➕ เติมเงินรับงาน (พร้อมเพย์)'}
               </Text>
             </TouchableOpacity>
@@ -1175,9 +1177,9 @@ export default function RiderWalletScreen() {
             <TouchableOpacity
               style={{
                 flex: 1,
-                backgroundColor: '#1E293B',
+                backgroundColor: '#F7F7F5',
                 borderWidth: 1,
-                borderColor: '#475569',
+                borderColor: '#E5E2D9',
                 paddingVertical: 12,
                 borderRadius: 10,
                 alignItems: 'center',
@@ -1192,7 +1194,7 @@ export default function RiderWalletScreen() {
               }}
               activeOpacity={0.85}
             >
-              <Text style={{ color: '#F8FAFC', fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
+              <Text style={{ color: '#0A0A0A', fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
                 🔄 โยกจากรายได้ (0฿)
               </Text>
             </TouchableOpacity>
@@ -1203,8 +1205,8 @@ export default function RiderWalletScreen() {
               width: '100%',
               marginTop: 10,
               borderWidth: 1,
-              borderColor: '#38BDF8',
-              backgroundColor: 'rgba(14, 165, 233, 0.14)',
+              borderColor: '#99F6E4',
+              backgroundColor: '#F0FDFA',
               borderRadius: 10,
               paddingVertical: 9,
               paddingHorizontal: 12,
@@ -1216,28 +1218,28 @@ export default function RiderWalletScreen() {
             onPress={() => router.push('/(rider)/guide?q=เติมเงิน' as any)}
             activeOpacity={0.85}
           >
-            <TabIcon name="book" size={14} color="#7DD3FC" />
-            <Text style={{ fontSize: 12, fontWeight: '800', color: '#E0F2FE' }}>
+            <TabIcon name="book" size={14} color="#0F766E" />
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#115E59' }}>
               อ่านกฎการเงิน & เติมเงินรับงานเงินสด (Prepaid) →
             </Text>
           </TouchableOpacity>
 
           {/* Pending / Recent Top-Up Requests Status */}
           {topupRequests.length > 0 && (
-            <View style={{ width: '100%', marginTop: 12, backgroundColor: '#1E293B', borderRadius: 10, padding: 10, gap: 6 }}>
-              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#E2E8F0' }}>
+            <View style={{ width: '100%', marginTop: 12, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10, gap: 6 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0A0A0A' }}>
                 🧾 สถานะคำขอเติมเครดิตล่าสุด ({topupRequests.slice(0, 3).length} รายการ)
               </Text>
               {topupRequests.slice(0, 3).map((req) => (
                 <View
                   key={req.id}
-                  style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#334155', paddingTop: 6 }}
+                  style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#ECEAE3', paddingTop: 6 }}
                 >
                   <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#0A0A0A' }}>
                       {req.request_code} • +฿{Number(req.amount).toLocaleString()}
                     </Text>
-                    <Text style={{ fontSize: 10.5, color: '#94A3B8' }}>
+                    <Text style={{ fontSize: 10.5, color: '#52524C' }}>
                       {req.status === 'pending'
                         ? '⏳ รอแอดมินตรวจสลิปอนุมัติ'
                         : req.status === 'approved'
@@ -1252,9 +1254,9 @@ export default function RiderWalletScreen() {
                         '🖼️ หลักฐานสลิปเติมเงินรับงานเงินสด'
                       )
                     }
-                    style={{ paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#334155', borderRadius: 6 }}
+                    style={{ paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#FFF8E1', borderWidth: 1, borderColor: '#F5D35C', borderRadius: 6 }}
                   >
-                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FDE047' }}>ดูสลิป</Text>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#9A6B00' }}>ดูสลิป</Text>
                   </TouchableOpacity>
                 </View>
               ))}
@@ -1262,8 +1264,8 @@ export default function RiderWalletScreen() {
           )}
           {/* Credit Wallet Transaction History (Top-Ups, 0฿ Transfers, Cash Settlements) */}
           {creditTransactions.length > 0 && (
-            <View style={{ width: '100%', marginTop: 10, backgroundColor: '#1E293B', borderRadius: 10, padding: 10, gap: 6 }}>
-              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#E2E8F0' }}>
+            <View style={{ width: '100%', marginTop: 10, backgroundColor: '#F7F7F5', borderWidth: 1, borderColor: '#ECEAE3', borderRadius: 10, padding: 10, gap: 6 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0A0A0A' }}>
                 📜 รายการเคลื่อนไหวเครดิตล่าสุด ({creditTransactions.slice(0, 5).length} รายการ)
               </Text>
               {creditTransactions.slice(0, 5).map((tx) => {
@@ -1271,17 +1273,17 @@ export default function RiderWalletScreen() {
                 return (
                   <View
                     key={tx.id}
-                    style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#334155', paddingTop: 6, gap: 8 }}
+                    style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#ECEAE3', paddingTop: 6, gap: 8 }}
                   >
                     <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#F8FAFC' }} numberOfLines={2}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0A0A0A' }} numberOfLines={2}>
                         {tx.description}
                       </Text>
-                      <Text style={{ fontSize: 10, color: '#94A3B8' }}>
+                      <Text style={{ fontSize: 10, color: '#52524C' }}>
                         คงเหลือหลังรายการ: ฿{Number(tx.balance_after).toLocaleString()}
                       </Text>
                     </View>
-                    <Text style={{ fontSize: 13, fontWeight: '900', color: isPlus ? '#4ADE80' : '#F87171' }}>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: isPlus ? '#15803D' : '#DC2626' }}>
                       {isPlus ? '+' : ''}฿{Number(tx.amount).toLocaleString()}
                     </Text>
                   </View>
@@ -2230,7 +2232,7 @@ export default function RiderWalletScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   header: {
     flexDirection: 'row',
@@ -2282,16 +2284,18 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   content: {
     padding: 16,
     paddingBottom: 40,
   },
   balanceCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
+    borderTopWidth: 3,
+    borderTopColor: '#F5B800',
     borderRadius: 18,
     padding: 20,
     alignItems: 'center',
@@ -2326,7 +2330,7 @@ const styles = StyleSheet.create({
   },
   withdrawBtn: {
     height: 50,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',

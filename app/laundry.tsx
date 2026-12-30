@@ -396,7 +396,7 @@ export default function LaundryOrderCreateScreen() {
       >
         {laundryFlagLoading ? (
           <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color="#0284C7" />
+            <ActivityIndicator size="large" color="#0F766E" />
             <Text style={styles.mutedText}>
               {tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่...', 'Checking laundry service availability...')}
             </Text>
@@ -424,7 +424,7 @@ export default function LaundryOrderCreateScreen() {
           </View>
         ) : loadingProviders ? (
           <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color="#0284C7" />
+            <ActivityIndicator size="large" color="#0F766E" />
             <Text style={styles.mutedText}>
               {tr('กำลังค้นหาร้านซักผ้าและพาร์ทเนอร์ที่ผ่าน KYC...', 'Finding KYC-verified laundry providers...')}
             </Text>
@@ -544,8 +544,8 @@ export default function LaundryOrderCreateScreen() {
                           paddingVertical: 11,
                           borderRadius: 12,
                           borderWidth: isPicked ? 2 : 1,
-                          borderColor: isPicked ? '#0284C7' : '#CBD5E1',
-                          backgroundColor: isPicked ? '#F0F9FF' : '#FFFFFF',
+                          borderColor: isPicked ? '#0F766E' : '#D6D3C9',
+                          backgroundColor: isPicked ? '#F0FDFA' : '#FFFFFF',
                           gap: 10,
                         }}
                         onPress={() => setSelectedTierCode(tier.tier_code)}
@@ -553,12 +553,12 @@ export default function LaundryOrderCreateScreen() {
                       >
                         <View style={{ flex: 1 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <Text style={{ fontSize: 13.5, color: '#0F172A', ...makeFontStyle('800') }}>
+                            <Text style={{ fontSize: 13.5, color: '#0A0A0A', ...makeFontStyle('800') }}>
                               {tier.label}
                             </Text>
                             <View
                               style={{
-                                backgroundColor: isPicked ? '#0284C7' : '#F1F5F9',
+                                backgroundColor: isPicked ? '#0F766E' : '#F7F7F5',
                                 paddingHorizontal: 7,
                                 paddingVertical: 2,
                                 borderRadius: 999,
@@ -583,7 +583,7 @@ export default function LaundryOrderCreateScreen() {
                           </Text>
                         </View>
                         <View style={{ alignItems: 'flex-end' }}>
-                          <Text style={{ fontSize: 15, color: isPicked ? '#0369A1' : '#0F172A', ...makeFontStyle('900') }}>
+                          <Text style={{ fontSize: 15, color: isPicked ? '#115E59' : '#0A0A0A', ...makeFontStyle('900') }}>
                             ฿{drumCoinSum}
                           </Text>
                           <Text style={{ fontSize: 10.5, color: '#64748B' }}>
@@ -691,7 +691,7 @@ export default function LaundryOrderCreateScreen() {
                 <Image source={{ uri: basketPhotoUri }} style={styles.previewImg} resizeMode="cover" />
               ) : (
                 <View style={styles.emptyPhotoBox}>
-                  <TabIcon name="camera" size={26} color="#0284C7" />
+                  <TabIcon name="camera" size={26} color="#0F766E" />
                   <Text style={styles.emptyPhotoText}>{tr('ยังไม่มีรูปตะกร้าผ้า', 'No basket photo yet')}</Text>
                 </View>
               )}
@@ -826,7 +826,7 @@ export default function LaundryOrderCreateScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F6F5F0',
   },
   header: {
     flexDirection: 'row',
@@ -836,19 +836,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#E5E2D9',
   },
   backBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F7F7F5',
     alignItems: 'center',
     justifyContent: 'center',
   },
   backText: {
     fontSize: 18,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   headerTitleWrap: {
@@ -859,25 +859,25 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 15.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   headerSub: {
     fontSize: 11,
-    color: '#64748B',
+    color: '#52524C',
     marginTop: 1,
   },
   skyPill: {
-    backgroundColor: '#E0F2FE',
+    backgroundColor: '#CCFBF1',
     borderWidth: 1,
-    borderColor: '#BAE6FD',
+    borderColor: '#99F6E4',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
   },
   skyPillText: {
     fontSize: 11,
-    color: '#0369A1',
+    color: '#115E59',
     ...makeFontStyle('800'),
   },
   scroll: {
@@ -896,59 +896,59 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     padding: 14,
   },
   cardTitle: {
     fontSize: 16,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   sectionTitle: {
     fontSize: 14,
-    color: '#0F172A',
+    color: '#0A0A0A',
     marginBottom: 8,
     ...makeFontStyle('800'),
   },
   mutedText: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: '#52524C',
     marginBottom: 8,
   },
   mutedSmall: {
     fontSize: 11,
-    color: '#64748B',
+    color: '#52524C',
     marginTop: 2,
   },
   infoBannerSky: {
     marginTop: 10,
-    backgroundColor: '#F0F9FF',
+    backgroundColor: '#F0FDFA',
     borderWidth: 1,
-    borderColor: '#BAE6FD',
+    borderColor: '#99F6E4',
     borderRadius: 12,
     padding: 10,
   },
   infoBannerSkyTitle: {
     fontSize: 12.5,
-    color: '#0369A1',
+    color: '#115E59',
     ...makeFontStyle('700'),
   },
   infoBannerSkySub: {
     fontSize: 11.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     marginTop: 2,
   },
   warnBanner: {
     marginTop: 8,
-    backgroundColor: '#FEF3C7',
+    backgroundColor: '#FFF8E1',
     borderWidth: 1,
-    borderColor: '#FCD34D',
+    borderColor: '#F5D35C',
     borderRadius: 12,
     padding: 10,
   },
   warnText: {
     fontSize: 12,
-    color: '#92400E',
+    color: '#9A6B00',
     ...makeFontStyle('700'),
   },
   rowBetween: {
@@ -959,22 +959,22 @@ const styles = StyleSheet.create({
   },
   linkText: {
     fontSize: 12.5,
-    color: '#0284C7',
+    color: '#0F766E',
     ...makeFontStyle('700'),
   },
   input: {
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#D6D3C9',
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     backgroundColor: '#FFFFFF',
   },
   fieldLabel: {
     fontSize: 12.5,
-    color: '#334155',
+    color: '#3F3F3A',
     marginTop: 10,
     marginBottom: 6,
     ...makeFontStyle('700'),
@@ -987,29 +987,29 @@ const styles = StyleSheet.create({
   modeBtn: {
     flex: 1,
     borderWidth: 1.5,
-    borderColor: '#CBD5E1',
+    borderColor: '#D6D3C9',
     borderRadius: 12,
     paddingVertical: 10,
     paddingHorizontal: 12,
     backgroundColor: '#FFFFFF',
   },
   modeBtnActive: {
-    borderColor: '#0F172A',
-    backgroundColor: '#0F172A',
+    borderColor: '#0A0A0A',
+    backgroundColor: '#0A0A0A',
   },
   modeTitle: {
     fontSize: 13.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   modePrice: {
     fontSize: 12,
-    color: '#64748B',
+    color: '#52524C',
     marginTop: 2,
     ...makeFontStyle('600'),
   },
   modeTitleActive: {
-    color: '#FACC15',
+    color: '#F5B800',
   },
   twoCol: {
     flexDirection: 'row',
@@ -1020,8 +1020,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: '#7DD3FC',
-    backgroundColor: '#F0F9FF',
+    borderColor: '#5EEAD4',
+    backgroundColor: '#F0FDFA',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
@@ -1029,7 +1029,7 @@ const styles = StyleSheet.create({
   },
   emptyPhotoText: {
     fontSize: 12.5,
-    color: '#0369A1',
+    color: '#115E59',
     ...makeFontStyle('700'),
   },
   previewImg: {
@@ -1037,20 +1037,20 @@ const styles = StyleSheet.create({
     height: 170,
     borderRadius: 12,
     marginBottom: 10,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#E5E2D9',
   },
   photoBtnOutline: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#D6D3C9',
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F7F7F5',
   },
   photoBtnOutlineText: {
     fontSize: 12.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('700'),
   },
   checkboxRow: {
@@ -1064,24 +1064,24 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 6,
     borderWidth: 1.5,
-    borderColor: '#94A3B8',
+    borderColor: '#8C8A82',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
   checkboxBoxActive: {
-    backgroundColor: '#0F172A',
-    borderColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
+    borderColor: '#0A0A0A',
   },
   checkboxTick: {
-    color: '#FACC15',
+    color: '#F5B800',
     fontSize: 13,
     ...makeFontStyle('800'),
   },
   checkboxLabel: {
     flex: 1,
     fontSize: 12.5,
-    color: '#334155',
+    color: '#3F3F3A',
     lineHeight: 18,
   },
   emeraldPill: {
@@ -1094,7 +1094,7 @@ const styles = StyleSheet.create({
   },
   emeraldPillText: {
     fontSize: 11,
-    color: '#047857',
+    color: '#15803D',
     ...makeFontStyle('700'),
   },
   billRow: {
@@ -1106,30 +1106,30 @@ const styles = StyleSheet.create({
   billLabel: {
     flex: 1,
     fontSize: 12.5,
-    color: '#475569',
+    color: '#52524C',
   },
   billVal: {
     fontSize: 12.5,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('700'),
   },
   billDivider: {
     height: 1,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#ECEAE3',
     marginVertical: 10,
   },
   totalLabel: {
     fontSize: 14,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   totalVal: {
     fontSize: 20,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   submitBtn: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F5B800',
     borderRadius: 16,
     paddingVertical: 15,
     alignItems: 'center',
@@ -1137,7 +1137,7 @@ const styles = StyleSheet.create({
   },
   submitBtnText: {
     fontSize: 14.5,
-    color: '#FACC15',
-    ...makeFontStyle('800'),
+    color: '#0A0A0A',
+    ...makeFontStyle('900'),
   },
 });

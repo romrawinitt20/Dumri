@@ -1,39 +1,39 @@
 import { Platform } from 'react-native';
 
 /**
- * Unified Clean Theme for DUMRI Merchant Portal
- * Clean, airy ShopeeFood-inspired visual hierarchy × 100% DUMRI Brand Identity
- * (Gold #FACC15 • Deep Navy #0F172A • Crisp White #FFFFFF • Soft Canvas #F6F7F9)
+ * Unified Clean Theme for DUMRI Merchant & Admin Portals (v7.96)
+ * Hybrid "Obsidian × Carbon Gold":
+ * (Warm Gold #F5B800 • Obsidian #0A0A0A • Crisp White #FFFFFF • Ivory Canvas #F6F5F0 • Warm Border #E5E2D9)
  */
 export const MERCHANT_COLORS = {
-  // Brand Core
-  gold: '#FACC15',
-  goldDeep: '#EAB308',
-  goldDark: '#CA8A04',
-  goldSoft: '#FEF9C3',
-  goldTint: '#FEFCE8',
-  goldBorder: '#FDE047',
+  // Brand Core (Style 1 Warm Gold + Style 2 Obsidian Ink)
+  gold: '#F5B800',
+  goldDeep: '#D99B00',
+  goldDark: '#9A6B00',
+  goldSoft: '#FFF8E1',
+  goldTint: '#FFFDF5',
+  goldBorder: '#F5D35C',
 
-  navy: '#0F172A',
-  navySoft: '#1E293B',
-  navyMuted: '#334155',
+  navy: '#0A0A0A',
+  navySoft: '#262624',
+  navyMuted: '#52524C',
 
-  // Clean Surfaces
-  canvas: '#F6F7F9',
+  // Clean Ivory & White Surfaces
+  canvas: '#F6F5F0',
   surface: '#FFFFFF',
-  surfaceMuted: '#F8FAFC',
-  divider: '#EEF1F5',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
+  surfaceMuted: '#F7F7F5',
+  divider: '#ECEAE3',
+  border: '#E5E2D9',
+  borderStrong: '#D6D3C9',
 
   // Typography
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
-  textSubtle: '#94A3B8',
+  textPrimary: '#0A0A0A',
+  textSecondary: '#3F3F3A',
+  textMuted: '#52524C',
+  textSubtle: '#8C8A82',
 
   // Semantic Accents
-  emerald: '#059669',
+  emerald: '#15803D',
   emeraldLight: '#10B981',
   emeraldBg: '#ECFDF5',
   emeraldBorder: '#A7F3D0',
@@ -43,8 +43,8 @@ export const MERCHANT_COLORS = {
   redBorder: '#FECACA',
 
   amber: '#D97706',
-  amberBg: '#FFFBEB',
-  amberBorder: '#FDE68A',
+  amberBg: '#FFF8E1',
+  amberBorder: '#F5D35C',
 
   blue: '#2563EB',
   blueBg: '#EFF6FF',
@@ -53,7 +53,7 @@ export const MERCHANT_COLORS = {
   purple: '#7C3AED',
   purpleBg: '#F5F3FF',
 
-  teal: '#0D9488',
+  teal: '#0F766E',
   tealBg: '#F0FDFA',
 } as const;
 

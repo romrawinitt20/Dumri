@@ -728,7 +728,7 @@ export default function CustomerHomeScreen() {
           style={styles.scrollArea}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FACC15" />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F5B800" />}
         >
           {/* Search Bar */}
           <View style={styles.searchBarContainer}>
@@ -1194,7 +1194,7 @@ export default function CustomerHomeScreen() {
         style={styles.scrollArea}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FACC15" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F5B800" />}
       >
         <SosHomeEmergencyBar />
         {/* Auto-Detected Real GPS Location Row + Interactive Google Maps Pin Check */}
@@ -1212,9 +1212,9 @@ export default function CustomerHomeScreen() {
           <TouchableOpacity
             onPress={() => setShowHomeMapPin(!showHomeMapPin)}
             style={{
-              backgroundColor: '#FEF9C3',
+              backgroundColor: '#FFFFFF',
               borderWidth: 1,
-              borderColor: '#FACC15',
+              borderColor: '#E5E2D9',
               paddingHorizontal: 10,
               paddingVertical: 5,
               borderRadius: 14,
@@ -1222,7 +1222,7 @@ export default function CustomerHomeScreen() {
             }}
             activeOpacity={0.8}
           >
-            <Text style={{ fontSize: 11.5, color: '#854D0E', ...makeFontStyle('800') }}>
+            <Text style={{ fontSize: 11.5, color: '#0A0A0A', ...makeFontStyle('700') }}>
               {showHomeMapPin ? tr('🗺️ ซ่อนแมพ', '🗺️ Hide map') : tr('🗺️ ดูแมพ / ขยับหมุด', '🗺️ Map / Pin')}
             </Text>
           </TouchableOpacity>
@@ -1312,14 +1312,14 @@ export default function CustomerHomeScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Hero Promo Banner */}
+        {/* Hero Promo Banner — Style 2 Obsidian Black × Style 1 Warm Gold CTA */}
         <TouchableOpacity
           style={[
             styles.heroBannerCard,
             Platform.OS === 'web' &&
               ({
                 backgroundImage:
-                  'linear-gradient(125deg, #FEF9C3 0%, #FDE047 45%, #FACC15 100%)',
+                  'linear-gradient(135deg, #0A0A0A 0%, #1C1B18 100%)',
               } as any),
           ]}
           onPress={() => setViewMode('food')}
@@ -1352,7 +1352,7 @@ export default function CustomerHomeScreen() {
                 styles.serviceIconTileActive,
                 Platform.OS === 'web' &&
                   ({
-                    backgroundImage: 'radial-gradient(circle, #FDE047 10%, #FEF08A 95%)',
+                    backgroundImage: 'radial-gradient(circle, #F5B800 10%, #FDE047 95%)',
                   } as any),
               ]}
             >
@@ -1393,10 +1393,10 @@ export default function CustomerHomeScreen() {
             onPress={() => router.push('/laundry')}
             activeOpacity={0.8}
           >
-            <View style={[styles.serviceIconTile, { backgroundColor: '#E0F2FE' }]}>
+            <View style={[styles.serviceIconTile, { backgroundColor: '#F0FDFA', borderColor: '#99F6E4' }]}>
               <ServiceTileSvgIcon type="laundry" size={28} />
             </View>
-            <Text style={[styles.serviceLabel, { color: '#0369A1' }]} numberOfLines={1}>
+            <Text style={[styles.serviceLabel, { color: '#0F766E' }]} numberOfLines={1}>
               {tr('ซัก-อบผ้า', 'Laundry')}
             </Text>
           </TouchableOpacity>
@@ -1914,7 +1914,7 @@ export default function CustomerHomeScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   cleanEmptyStoreCard: {
     backgroundColor: '#FFFFFF',
@@ -1923,10 +1923,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginVertical: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: '#E5E2D9',
     ...(Platform.OS === 'web'
       ? ({
-          boxShadow: '0 2px 10px rgba(0, 0, 0, 0.04)',
+          boxShadow: '0 2px 10px rgba(10, 10, 10, 0.04)',
         } as any)
       : {
           elevation: 2,
@@ -1936,35 +1936,35 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#FEF9C3',
+    backgroundColor: '#FFF8E1',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
   },
   cleanEmptyStoreTitle: {
     fontSize: 16,
-    color: '#111827',
+    color: '#0A0A0A',
     marginBottom: 6,
     ...makeFontStyle('700'),
     textAlign: 'center',
   },
   cleanEmptyStoreSub: {
     fontSize: 13,
-    color: '#6B7280',
+    color: '#52524C',
     textAlign: 'center',
     lineHeight: 18,
     marginBottom: 16,
     maxWidth: 380,
   },
   openShopNowBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     paddingHorizontal: 22,
     paddingVertical: 11,
     borderRadius: 24,
   },
   openShopNowBtnText: {
     fontSize: 13,
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   homeTopBar: {
@@ -1975,6 +1975,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'web' ? 14 : 8,
     paddingBottom: 6,
     backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E2D9',
   },
   topBarRightActions: {
     flexDirection: 'row',
@@ -1996,7 +1998,7 @@ const styles = StyleSheet.create({
     minWidth: 17,
     height: 17,
     borderRadius: 8.5,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
     alignItems: 'center',
@@ -2004,7 +2006,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   cartBadgeText: {
-    color: '#111827',
+    color: '#0A0A0A',
     fontSize: 9.5,
     ...makeFontStyle('900'),
     lineHeight: 11,
@@ -2030,7 +2032,7 @@ const styles = StyleSheet.create({
   },
   scrollArea: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   scrollContent: {
     paddingHorizontal: 15,
@@ -2044,7 +2046,7 @@ const styles = StyleSheet.create({
   },
   locationCityText: {
     fontSize: 15.5,
-    color: '#111827',
+    color: '#0A0A0A',
     flex: 1,
     flexShrink: 1,
     ...makeFontStyle('700'),
@@ -2052,7 +2054,9 @@ const styles = StyleSheet.create({
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
     borderRadius: 24,
     paddingHorizontal: 16,
     height: 46,
@@ -2061,12 +2065,12 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     fontSize: 14,
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('500'),
   },
   clearSearchText: {
     fontSize: 14,
-    color: '#6B7280',
+    color: '#52524C',
     paddingHorizontal: 6,
   },
   deliveryModeToggleRow: {
@@ -2078,31 +2082,31 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 9,
     borderRadius: 20,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: '#E5E2D9',
   },
   deliveryModeBtnActive: {
-    backgroundColor: '#FDE047',
-    borderColor: '#FACC15',
+    backgroundColor: '#F5B800',
+    borderColor: '#D99B00',
   },
   deliveryModeBtnText: {
     fontSize: 13,
-    color: '#4B5563',
+    color: '#52524C',
     ...makeFontStyle('700'),
   },
   deliveryModeBtnTextActive: {
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   liveOrderBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFBEB',
+    backgroundColor: '#FFF8E1',
     borderWidth: 1.5,
-    borderColor: '#FACC15',
+    borderColor: '#F5B800',
     borderRadius: 16,
     padding: 12,
     marginBottom: 16,
@@ -2112,35 +2116,35 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: '#FEF08A',
+    backgroundColor: '#F5B800',
     alignItems: 'center',
     justifyContent: 'center',
   },
   liveOrderBannerTitle: {
     fontSize: 14,
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   liveOrderBannerSub: {
     fontSize: 12,
-    color: '#4B5563',
+    color: '#52524C',
     marginTop: 2,
     ...makeFontStyle('500'),
   },
   liveOrderTrackPill: {
-    backgroundColor: '#111827',
+    backgroundColor: '#0A0A0A',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,
   },
   liveOrderTrackText: {
-    color: '#FACC15',
+    color: '#F5B800',
     fontSize: 12,
     ...makeFontStyle('800'),
   },
   heroBannerCard: {
     flexDirection: 'row',
-    backgroundColor: '#FDE047',
+    backgroundColor: '#0A0A0A',
     borderRadius: 22,
     paddingLeft: 18,
     paddingRight: 6,
@@ -2149,11 +2153,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     minHeight: 172,
-    shadowColor: '#F59E0B',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.16,
-    shadowRadius: 14,
-    elevation: 4,
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 5,
   },
   heroBannerLeft: {
     flex: 1,
@@ -2164,27 +2168,27 @@ const styles = StyleSheet.create({
   heroBannerTitle: {
     fontSize: 20,
     lineHeight: 26,
-    color: '#111827',
+    color: '#FFFFFF',
     ...makeFontStyle('900'),
   },
   heroBannerSubtitle: {
     fontSize: 12.5,
-    color: '#374151',
+    color: '#D6D3D1',
     marginTop: 6,
     marginBottom: 14,
     ...makeFontStyle('600'),
   },
   heroOrderNowBtn: {
     alignSelf: 'flex-start',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F5B800',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
   },
   heroOrderNowText: {
-    color: '#FFFFFF',
+    color: '#0A0A0A',
     fontSize: 12,
-    ...makeFontStyle('700'),
+    ...makeFontStyle('800'),
   },
   heroBannerRight: {
     flexShrink: 0,
@@ -2206,14 +2210,17 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 16,
-    backgroundColor: '#FEF9C3',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
   },
   serviceIconTileActive: {
-    backgroundColor: '#FDE047',
-    shadowColor: '#EAB308',
+    backgroundColor: '#F5B800',
+    borderColor: '#F5B800',
+    shadowColor: '#F5B800',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
@@ -2221,12 +2228,12 @@ const styles = StyleSheet.create({
   },
   serviceLabel: {
     fontSize: 11.5,
-    color: '#374151',
+    color: '#52524C',
     textAlign: 'center',
     ...makeFontStyle('600'),
   },
   serviceLabelActive: {
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   serviceSubRateText: {
@@ -2265,7 +2272,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 3.5,
     borderRadius: 2,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
     marginTop: 5,
   },
   sectionHeaderRow: {
@@ -2276,12 +2283,12 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 19,
-    color: '#111827',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   seeAllText: {
     fontSize: 14,
-    color: '#4B5563',
+    color: '#52524C',
     ...makeFontStyle('600'),
   },
   horizontalCardsRow: {
@@ -2293,9 +2300,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E5E2D9',
     overflow: 'hidden',
-    shadowColor: '#000000',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.05,
     shadowRadius: 8,

@@ -1,51 +1,52 @@
 /**
- * DUMRI 3-COLOR THEME SPECIFICATION
- * 1. พื้นสีดำ: Pure Black Background & Dark Surface
- * 2. ตัวหนังสือสีขาว: White / Light Gray Typography
- * 3. ปุ่มฟังก์ชั่นสีเหลือง: Dumri Gold / Yellow CTAs & Active Tabs
- * 4. ตัวเลขกำไรสีเขียว: Green Numbers for Profit, Net Income & Payouts
- * 5. รายการหักต่างๆสีแดง: Red Numbers for GP Deductions, Fees & Penalties
- * (Exception: Review page retains star ratings and review layout)
+ * DUMRI BRAND THEME — Hybrid "Obsidian × Carbon Gold" (v7.96)
+ * 1. Obsidian Black (#0A0A0A) & Warm Charcoal (#262624)
+ * 2. Warm Gold CTA (#F5B800) / Pressed (#D99B00) / Deep Gold Text (#9A6B00)
+ * 3. Ivory Canvas (#F6F5F0), Crisp White Cards (#FFFFFF), Warm Border (#E5E2D9)
+ * 4. Profit Green (#15803D light / #4ADE80 dark)
+ * 5. Deduction / GP Red (#DC2626 light / #F87171 dark)
  */
 
+export { DUMRI_THEME } from './brandTheme';
+
 export const Colors = {
-  // 1. Black Theme
-  background: '#000000',
-  backgroundPure: '#000000',
-  surface: '#0A0A0C',
-  card: '#121214',
-  cardElevated: '#18181B',
-  border: '#27272A',
-  borderDark: '#1E1E22',
-  borderLight: '#3F3F46',
+  // 1. Obsidian Black Theme (Dark Surface Tokens)
+  background: '#0A0A0A',
+  backgroundPure: '#0A0A0A',
+  surface: '#141413',
+  card: '#1C1B18',
+  cardElevated: '#262624',
+  border: '#2E2D29',
+  borderDark: '#1E1D1A',
+  borderLight: '#3F3F3A',
 
-  // 2. White Text
+  // 2. White / Warm Ivory Text (for dark surfaces)
   text: '#FFFFFF',
-  textSecondary: '#E4E4E7',
-  textMuted: '#A1A1AA',
-  textSubtle: '#71717A',
+  textSecondary: '#E7E5E0',
+  textMuted: '#A8A59D',
+  textSubtle: '#8C8A82',
 
-  // 3. Yellow Function Buttons & Controls
-  primary: '#FACC15',
-  primaryText: '#000000',
-  primaryHover: '#EAB308',
-  buttonInactiveBg: '#18181A',
+  // 3. Warm Gold Function Buttons & Controls
+  primary: '#F5B800',
+  primaryText: '#0A0A0A',
+  primaryHover: '#D99B00',
+  buttonInactiveBg: '#1C1B18',
   buttonInactiveText: '#FFFFFF',
-  tabActiveBg: '#FACC15',
-  tabActiveText: '#000000',
-  tabInactiveBg: '#18181A',
+  tabActiveBg: '#F5B800',
+  tabActiveText: '#0A0A0A',
+  tabInactiveBg: '#1C1B18',
   tabInactiveText: '#FFFFFF',
-  switchActive: '#FACC15',
+  switchActive: '#F5B800',
 
   // 4. Green Numbers (Profit / Net Earnings / Payouts)
   profit: '#22C55E',
-  profitText: '#22C55E',
+  profitText: '#15803D',
   profitLight: '#4ADE80',
   profitBg: 'rgba(34, 197, 94, 0.12)',
 
   // 5. Red Numbers (Deductions / GP / Penalties)
   deduction: '#EF4444',
-  deductionText: '#EF4444',
+  deductionText: '#DC2626',
   deductionLight: '#F87171',
   deductionBg: 'rgba(239, 68, 68, 0.12)',
 };

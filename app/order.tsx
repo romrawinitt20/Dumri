@@ -2900,7 +2900,7 @@ export default function OrderTrackingScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F6F5F0',
   },
   container: {
     flex: 1,

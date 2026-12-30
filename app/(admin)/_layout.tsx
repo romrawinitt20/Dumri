@@ -346,8 +346,8 @@ export default function AdminTabsLayout() {
 
   if (loading || adminAccessLoading || !isRoleAllowedInCurrentApp('admin') || !session || !profile || !hasRealJwt || profile.role !== 'admin') {
     return (
-      <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color="#FACC15" />
+      <View style={{ flex: 1, backgroundColor: '#F6F5F0', justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color="#F5B800" />
       </View>
     );
   }
@@ -356,20 +356,20 @@ export default function AdminTabsLayout() {
     return (
       <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
         <TabIcon name="shield" size={44} color="#EF4444" />
-        <Text style={{ color: '#0F172A', fontSize: 18, ...makeFontStyle('900'), textAlign: 'center' }}>
+        <Text style={{ color: '#0A0A0A', fontSize: 18, ...makeFontStyle('900'), textAlign: 'center' }}>
           บัญชีผู้ดูแลระบบถูกระงับหรือเพิกถอนสิทธิ์แล้ว
         </Text>
-        <Text style={{ color: '#64748B', fontSize: 13, textAlign: 'center' }}>
+        <Text style={{ color: '#52524C', fontSize: 13, textAlign: 'center' }}>
           กรุณาติดต่อ Super Admin เจ้าของระบบหากต้องการเปิดสิทธิ์การใช้งานใหม่
         </Text>
         <TouchableOpacity
-          style={{ backgroundColor: '#FACC15', paddingHorizontal: 18, paddingVertical: 11, borderRadius: 10, marginTop: 6 }}
+          style={{ backgroundColor: '#F5B800', paddingHorizontal: 18, paddingVertical: 11, borderRadius: 10, marginTop: 6 }}
           onPress={async () => {
             await signOut();
             router.replace('/admin/login');
           }}
         >
-          <Text style={{ color: '#000000', fontSize: 14, ...makeFontStyle('900') }}>กลับหน้าเข้าสู่ระบบ</Text>
+          <Text style={{ color: '#0A0A0A', fontSize: 14, ...makeFontStyle('900') }}>กลับหน้าเข้าสู่ระบบ</Text>
         </TouchableOpacity>
       </View>
     );
@@ -591,7 +591,7 @@ export default function AdminTabsLayout() {
                       name={tab.icon}
                       size={22}
                       color={focused ? MERCHANT_COLORS.navy : MERCHANT_COLORS.textSubtle}
-                      duotoneFill={focused ? '#FACC15' : undefined}
+                      duotoneFill={focused ? '#F5B800' : undefined}
                       focused={focused}
                     />
                     {tab.badge ? (
@@ -707,7 +707,7 @@ export default function AdminTabsLayout() {
           },
         ]}
       >
-        <ActivityIndicator size="large" color="#FACC15" />
+        <ActivityIndicator size="large" color="#F5B800" />
       </View>
     )}
     </View>
@@ -774,13 +774,13 @@ const styles = StyleSheet.create({
   globalBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
     borderRadius: 14,
     paddingVertical: 11,
     paddingHorizontal: 14,
     borderWidth: 1.5,
-    borderColor: '#FACC15',
-    shadowColor: '#000',
+    borderColor: '#F5B800',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.24,
     shadowRadius: 12,
@@ -791,10 +791,10 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
   },
   globalBannerTitle: {
-    color: '#FACC15',
+    color: '#F5B800',
     fontSize: 13,
     ...makeFontStyle('800'),
   },

@@ -3935,7 +3935,7 @@ export default function RiderActiveJobScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   header: {
     flexDirection: 'row',
@@ -4055,7 +4055,7 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   content: {
     padding: 16,
@@ -4192,10 +4192,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   queueStopsContainer: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F7F7F5',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     padding: 10,
     gap: 6,
   },

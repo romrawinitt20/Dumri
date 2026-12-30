@@ -1494,10 +1494,14 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   heroCard: {
-    backgroundColor: MERCHANT_COLORS.navy,
+    backgroundColor: MERCHANT_COLORS.surface,
     borderRadius: MERCHANT_RADIUS.lg,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderTopWidth: 3,
+    borderTopColor: MERCHANT_COLORS.gold,
     overflow: 'hidden',
-    ...MERCHANT_HERO_SHADOW,
+    ...MERCHANT_SHADOW,
   },
   heroBadgeRow: {
     flexDirection: 'row',
@@ -1508,19 +1512,21 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   dumriPartnerBadge: {
-    backgroundColor: MERCHANT_COLORS.gold,
+    backgroundColor: MERCHANT_COLORS.goldSoft,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: MERCHANT_RADIUS.pill,
   },
   dumriPartnerBadgeText: {
     fontSize: 11,
-    color: MERCHANT_COLORS.navy,
+    color: MERCHANT_COLORS.goldDark,
     ...makeFontStyle('900'),
   },
   heroGpNote: {
     fontSize: 11,
-    color: '#CBD5E1',
+    color: MERCHANT_COLORS.textMuted,
     ...makeFontStyle('600'),
   },
   heroMetricsRow: {
@@ -1533,18 +1539,18 @@ const styles = StyleSheet.create({
   },
   heroMetricLabel: {
     fontSize: 12,
-    color: '#CBD5E1',
+    color: MERCHANT_COLORS.textMuted,
     ...makeFontStyle('600'),
   },
   heroSalesAmount: {
     fontSize: 30,
-    color: '#FFFFFF',
+    color: MERCHANT_COLORS.textPrimary,
     marginTop: 4,
     ...makeFontStyle('900'),
   },
   heroNetSub: {
     fontSize: 12,
-    color: MERCHANT_COLORS.gold,
+    color: MERCHANT_COLORS.emerald,
     marginTop: 4,
     ...makeFontStyle('700'),
   },
@@ -1560,12 +1566,12 @@ const styles = StyleSheet.create({
   },
   heroOrderCount: {
     fontSize: 28,
-    color: '#FFFFFF',
+    color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('900'),
   },
   heroChevron: {
     fontSize: 22,
-    color: '#94A3B8',
+    color: MERCHANT_COLORS.textMuted,
     marginTop: -2,
     ...makeFontStyle('700'),
   },
@@ -1573,15 +1579,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: MERCHANT_COLORS.navySoft,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
+    borderTopColor: MERCHANT_COLORS.divider,
   },
   heroQualityLabel: {
     fontSize: 13,
-    color: '#F8FAFC',
+    color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('700'),
   },
   qualityDot: {
@@ -1592,12 +1598,12 @@ const styles = StyleSheet.create({
   },
   heroQualityScore: {
     fontSize: 14,
-    color: '#FFFFFF',
+    color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('800'),
   },
   heroQualityMax: {
     fontSize: 12,
-    color: '#94A3B8',
+    color: MERCHANT_COLORS.textMuted,
     ...makeFontStyle('600'),
   },
   heroQualityArrow: {

@@ -512,8 +512,8 @@ export default function RiderTabsLayout() {
     profile.status !== 'active'
   ) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color="#FACC15" />
+      <View style={{ flex: 1, backgroundColor: '#F6F5F0', justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color="#F5B800" />
       </View>
     );
   }
@@ -581,7 +581,8 @@ export default function RiderTabsLayout() {
                       <TabIcon
                         name={tab.icon}
                         size={24}
-                        color={focused ? '#0F172A' : '#64748B'}
+                        color={focused ? '#0A0A0A' : '#52524C'}
+                        duotoneFill={focused ? '#F5B800' : undefined}
                         focused={focused}
                       />
                       {tab.badge ? (
@@ -693,7 +694,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: '#E5E2D9',
     paddingTop: 8,
   },
   tabItem: {
@@ -732,11 +733,11 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   tabLabelActive: {
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('800'),
   },
   tabLabelInactive: {
-    color: '#64748B',
+    color: '#52524C',
     ...makeFontStyle('600'),
   },
   globalBannerWrap: {
@@ -748,13 +749,13 @@ const styles = StyleSheet.create({
   globalBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0A0A0A',
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderWidth: 1.5,
-    borderColor: '#FACC15',
-    shadowColor: '#000',
+    borderColor: '#F5B800',
+    shadowColor: '#0A0A0A',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.25,
     shadowRadius: 12,
@@ -768,10 +769,10 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#F5B800',
   },
   globalBannerTitle: {
-    color: '#FACC15',
+    color: '#F5B800',
     fontSize: 13.5,
     ...makeFontStyle('800'),
   },

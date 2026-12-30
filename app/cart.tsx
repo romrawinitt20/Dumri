@@ -1123,7 +1123,7 @@ export default function CustomerCartScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
   },
   topHeader: {
     flexDirection: 'row',
