@@ -9,6 +9,8 @@ import {
   RefreshControl,
   TextInput,
   Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -65,7 +67,11 @@ export default function AdminRegulatoryComplianceScreen() {
   const [policyVisible, setPolicyVisible] = useState(false);
   const [feeModalVisible, setFeeModalVisible] = useState(false);
   const [coinCapModalVisible, setCoinCapModalVisible] = useState(false);
-  const [coinCapInput, setCoinCapInput] = useState('15');
+  const [coinCapInput, setCoinCapInput] = useState('5');
+  const [coinMaxPerOrderInput, setCoinMaxPerOrderInput] = useState('2');
+  const [coinMinRedeemInput, setCoinMinRedeemInput] = useState('100');
+  const [coinMonthlyBudgetInput, setCoinMonthlyBudgetInput] = useState('3000');
+  const [coinAlertPctInput, setCoinAlertPctInput] = useState('80');
   const [coinCapNote, setCoinCapNote] = useState('');
   const [editingApiRow, setEditingApiRow] = useState<ApiBudgetLogRow | null>(null);
   const [apiCallsInput, setApiCallsInput] = useState('0');
@@ -77,6 +83,10 @@ export default function AdminRegulatoryComplianceScreen() {
       const data = await RegulatoryComplianceService.loadLiveEvidence(Number(selectedYear));
       setSnapshot(data);
       setCoinCapInput(String(data.coinSummary.maxRedemptionCapThb));
+      setCoinMaxPerOrderInput(String(data.coinSummary.maxCoinsPerOrder));
+      setCoinMinRedeemInput(String(data.coinSummary.minOrderAmountForRedeem));
+      setCoinMonthlyBudgetInput(String(data.coinSummary.monthlyBudgetCapThb));
+      setCoinAlertPctInput(String(data.coinSummary.monthlyBudgetAlertPct));
     } catch (err: any) {
       showAlert('โหลดข้อมูลไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -122,22 +132,51 @@ export default function AdminRegulatoryComplianceScreen() {
 
   const handleSaveCoinCap = async () => {
     const val = Number(coinCapInput);
+    const maxPer = Math.floor(Number(coinMaxPerOrderInput));
+    const minRedeem = Number(coinMinRedeemInput);
+    const monthlyCap = Number(coinMonthlyBudgetInput);
+    const alertPct = Math.floor(Number(coinAlertPctInput));
+
     if (!Number.isFinite(val) || val < 1 || val > 50) {
-      showAlert('ค่าเพดานไม่ถูกต้อง', 'กรุณาระบุเพดานส่วนลดระหว่าง 1 – 50 บาทต่อเหรียญ (แนะนำ 15 บาท)');
+      showAlert('ค่าเพดานไม่ถูกต้อง', 'กรุณาระบุมูลค่าส่วนลดระหว่าง 1 – 50 บาทต่อเหรียญ (แนะนำปีที่ 1: 5 บาท)');
       return;
     }
+    if (!Number.isFinite(maxPer) || maxPer < 1 || maxPer > 5) {
+      showAlert('จำนวนเหรียญไม่ถูกต้อง', 'กรุณาระบุจำนวนสูงสุดต่อบิลระหว่าง 1 – 5 เหรียญ (แนะนำ: 2 เหรียญ)');
+      return;
+    }
+    if (!Number.isFinite(minRedeem) || minRedeem < 0 || minRedeem > 5000) {
+      showAlert('ยอดขั้นต่ำไม่ถูกต้อง', 'กรุณาระบุยอดขั้นต่ำตอนใช้เหรียญระหว่าง 0 – 5,000 บาท (แนะนำ: 100 บาท)');
+      return;
+    }
+    if (!Number.isFinite(monthlyCap) || monthlyCap < 0 || monthlyCap > 10_000_000) {
+      showAlert('งบรายเดือนไม่ถูกต้อง', 'กรุณาระบุงบต่อเดือนระหว่าง 0 (ไม่จำกัด) – 10,000,000 บาท (แนะนำ: 3,000 บาท)');
+      return;
+    }
+    if (!Number.isFinite(alertPct) || alertPct < 50 || alertPct > 99) {
+      showAlert('เกณฑ์แจ้งเตือนไม่ถูกต้อง', 'กรุณาระบุเปอร์เซ็นต์แจ้งเตือนระหว่าง 50 – 99% (ค่าเริ่มต้น: 80%)');
+      return;
+    }
+
     setSaving(true);
     try {
-      const ok = await RegulatoryComplianceService.updateCoinRedemptionCap(
-        val,
-        coinCapNote,
-        profile?.id
-      );
-      if (!ok) throw new Error('ไม่สามารถบันทึกเพดานเหรียญลงฐานข้อมูลได้');
+      const ok = await RegulatoryComplianceService.updateCoinBudgetPolicy({
+        maxBahtPerCoin: val,
+        maxCoinsPerOrder: maxPer,
+        minOrderAmountForRedeem: minRedeem,
+        monthlyBudgetCapThb: monthlyCap,
+        monthlyBudgetAlertPct: alertPct,
+        minOrderAmountForEarn: snapshot?.coinSummary.minOrderAmountForEarn ?? 200,
+        note: coinCapNote,
+      });
+      if (!ok) throw new Error('ไม่สามารถบันทึกนโยบายคุมงบเหรียญลงฐานข้อมูลได้');
       setCoinCapModalVisible(false);
       setCoinCapNote('');
       await loadData();
-      showAlert('บันทึกเรียบร้อย', `ตั้งเพดานมูลค่าส่วนลดสูงสุดไว้ที่ ${val} บาท/เหรียญแล้ว`);
+      showAlert(
+        'บันทึกนโยบายคุมงบเหรียญเรียบร้อย',
+        `฿${val}/เหรียญ • สูงสุด ${maxPer} เหรียญ/บิล • ขั้นต่ำแลก ฿${minRedeem} • งบรายเดือน ${monthlyCap > 0 ? `฿${monthlyCap.toLocaleString()}` : 'ไม่จำกัด'}`
+      );
     } catch (e: any) {
       showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -442,6 +481,50 @@ export default function AdminRegulatoryComplianceScreen() {
             <Text style={styles.mutedNote}>
               {`สูตร: คงค้าง = ออกแล้ว − ใช้แล้ว + ปรับยอด = ${snapshot.coinSummary.issuedCoins.toLocaleString()} − ${snapshot.coinSummary.redeemedCoins.toLocaleString()} ${snapshot.coinSummary.adjustedCoins >= 0 ? '+' : '−'} ${Math.abs(snapshot.coinSummary.adjustedCoins).toLocaleString()} = ${snapshot.coinSummary.activeOutstandingCoins.toLocaleString()} เหรียญ • สำรอง TFRS = คงค้าง × ฿${snapshot.coinSummary.maxRedemptionCapThb.toFixed(2)} (${snapshot.coinSummary.capSource === 'policy' ? 'เพดานล่าสุดที่แอดมินตั้ง' : 'ยังไม่มีการตั้งเพดาน ใช้ค่าเริ่มต้นของเซิร์ฟเวอร์'}) • นับจากบัญชีเหรียญจริง ${snapshot.coinSummary.ledgerRowsCounted.toLocaleString()} รายการ`}
             </Text>
+            {/* v7.94 4-Layer Coin Budget Control Monitor */}
+            <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: MERCHANT_COLORS.divider }}>
+              <View style={styles.radarHeader}>
+                <Text style={styles.radarTitle}>
+                  งบส่วนลดเหรียญเดือนนี้ ({snapshot.coinSummary.monthKey})
+                </Text>
+                <Text style={styles.compactRight}>
+                  {snapshot.coinSummary.monthlyBudgetCapThb > 0
+                    ? `฿${snapshot.coinSummary.monthlyBudgetUsedThb.toLocaleString(undefined, { minimumFractionDigits: 2 })} / ฿${snapshot.coinSummary.monthlyBudgetCapThb.toLocaleString()}`
+                    : `ใช้แล้ว ฿${snapshot.coinSummary.monthlyBudgetUsedThb.toLocaleString(undefined, { minimumFractionDigits: 2 })} (ไม่จำกัด)`}
+                </Text>
+              </View>
+              {snapshot.coinSummary.monthlyBudgetCapThb > 0 && (() => {
+                const usedPct = Math.min(
+                  100,
+                  Math.round(
+                    (snapshot.coinSummary.monthlyBudgetUsedThb /
+                      snapshot.coinSummary.monthlyBudgetCapThb) *
+                      100
+                  )
+                );
+                return (
+                  <View style={[styles.progressTrack, { marginTop: 6 }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${usedPct}%`,
+                          backgroundColor:
+                            usedPct >= 95
+                              ? MERCHANT_COLORS.red
+                              : usedPct >= snapshot.coinSummary.monthlyBudgetAlertPct
+                              ? MERCHANT_COLORS.amber
+                              : MERCHANT_COLORS.emerald,
+                        },
+                      ]}
+                    />
+                  </View>
+                );
+              })()}
+              <Text style={[styles.radarHint, { marginTop: 5 }]}>
+                {`กฎ 4 ชั้น: ฿${snapshot.coinSummary.maxRedemptionCapThb.toFixed(2)}/เหรียญ • สูงสุด ${snapshot.coinSummary.maxCoinsPerOrder} เหรียญ/บิล • ขั้นต่ำตอนแลก ฿${snapshot.coinSummary.minOrderAmountForRedeem} • ${snapshot.coinSummary.earnGpOrdersOnly ? `นับเฉพาะออเดอร์ร้านค้ามี GP (subtotal ≥ ฿${snapshot.coinSummary.minOrderAmountForEarn})` : `นับทุกออเดอร์ ≥ ฿${snapshot.coinSummary.minOrderAmountForEarn}`} • แจ้งเตือนแอดมินที่ ${snapshot.coinSummary.monthlyBudgetAlertPct}%`}
+              </Text>
+            </View>
             <Text style={styles.mutedNote}>{snapshot.coinSummary.legalClassificationLabel}</Text>
           </View>
 
@@ -527,49 +610,88 @@ export default function AdminRegulatoryComplianceScreen() {
         </ScrollView>
       )}
 
-      {/* Modal: Edit DUMRI Coin Redemption Cap */}
+      {/* Modal: Edit DUMRI Coin 4-Layer Budget Policy (Super Admin only) */}
       <Modal
         visible={coinCapModalVisible}
         transparent
         animationType="fade"
         onRequestClose={() => setCoinCapModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { paddingBottom: sheetBottomPad }]}>
-            <Text style={styles.modalTitle}>ตั้งเพดานส่วนลดสูงสุดต่อ 1 เหรียญ DUMRI</Text>
-            <Text style={styles.modalSub}>
-              แนะนำ 15 บาท/เหรียญ (ไม่เกิน 15% ของรายได้ 10 ออเดอร์ยอด ≥200฿) เพื่อไม่กระทบกำไรแพลตฟอร์ม
-            </Text>
-            <TextInput
-              style={styles.input}
-              value={coinCapInput}
-              onChangeText={setCoinCapInput}
-              keyboardType="numeric"
-              placeholder="เช่น 15"
-            />
-            <TextInput
-              style={[styles.input, { marginTop: 8 }]}
-              value={coinCapNote}
-              onChangeText={setCoinCapNote}
-              placeholder="เหตุผลการบันทึก (ไม่บังคับ)"
-            />
-            <View style={styles.modalBtnRow}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setCoinCapModalVisible(false)}
-              >
-                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.saveBtn}
-                onPress={handleSaveCoinCap}
-                disabled={saving}
-              >
-                <Text style={styles.saveBtnText}>{saving ? 'กำลังบันทึก...' : 'บันทึกเพดาน'}</Text>
-              </TouchableOpacity>
-            </View>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalCard, { paddingBottom: sheetBottomPad, maxHeight: '88%' }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>ตั้งค่าคุมงบเหรียญ DUMRI 4 ชั้น</Text>
+              <Text style={styles.modalSub}>
+                ค่าแนะนำปีที่ 1 (คุ้มทุน): ฿5/เหรียญ • สูงสุด 2 เหรียญ/บิล • ขั้นต่ำแลก ฿100 • งบ ฿3,000/เดือน (นับเฉพาะบิลร้านค้ามี GP ≥ ฿200)
+              </Text>
+              <Text style={styles.fieldLabel}>1. มูลค่าส่วนลดต่อ 1 เหรียญ (1–50 บาท)</Text>
+              <TextInput
+                style={styles.input}
+                value={coinCapInput}
+                onChangeText={setCoinCapInput}
+                keyboardType="numeric"
+                placeholder="เช่น 5"
+              />
+              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>2. ใช้ได้สูงสุดต่อออเดอร์ (1–5 เหรียญ)</Text>
+              <TextInput
+                style={styles.input}
+                value={coinMaxPerOrderInput}
+                onChangeText={setCoinMaxPerOrderInput}
+                keyboardType="numeric"
+                placeholder="เช่น 2"
+              />
+              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>3. ยอดสั่งซื้อขั้นต่ำตอนใช้เหรียญ (บาท)</Text>
+              <TextInput
+                style={styles.input}
+                value={coinMinRedeemInput}
+                onChangeText={setCoinMinRedeemInput}
+                keyboardType="numeric"
+                placeholder="เช่น 100"
+              />
+              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>4. เพดานงบส่วนลดเหรียญต่อเดือน (0 = ไม่จำกัด)</Text>
+              <TextInput
+                style={styles.input}
+                value={coinMonthlyBudgetInput}
+                onChangeText={setCoinMonthlyBudgetInput}
+                keyboardType="numeric"
+                placeholder="เช่น 3000"
+              />
+              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>5. แจ้งเตือนแอดมินเมื่อใช้งบถึง (%)</Text>
+              <TextInput
+                style={styles.input}
+                value={coinAlertPctInput}
+                onChangeText={setCoinAlertPctInput}
+                keyboardType="numeric"
+                placeholder="เช่น 80"
+              />
+              <Text style={[styles.fieldLabel, { marginTop: 8 }]}>เหตุผลการปรับ (บันทึกลง Audit Ledger)</Text>
+              <TextInput
+                style={styles.input}
+                value={coinCapNote}
+                onChangeText={setCoinCapNote}
+                placeholder="เหตุผลการบันทึก (ไม่บังคับ)"
+              />
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity
+                  style={styles.cancelBtn}
+                  onPress={() => setCoinCapModalVisible(false)}
+                >
+                  <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.saveBtn}
+                  onPress={handleSaveCoinCap}
+                  disabled={saving}
+                >
+                  <Text style={styles.saveBtnText}>{saving ? 'กำลังบันทึก...' : 'บันทึกนโยบาย'}</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Modal: Update Google Maps API Monthly Usage */}

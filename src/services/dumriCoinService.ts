@@ -17,14 +17,24 @@ export const ORDERS_PER_COIN = 10;
 export const MIN_ORDER_AMOUNT_FOR_COIN = 200; // 200 บาทขึ้นไป
 export const MAX_SYSTEM_DUMRI_COINS = 1_000_000; // จำกัด 1 ล้านเหรียญทั้งระบบ
 
-export const DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN = 10;
-export const MAX_COINS_PER_ORDER = 5;
+export const DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN = 5;
+export const MAX_COINS_PER_ORDER = 2;
+export const MIN_ORDER_AMOUNT_FOR_REDEEM = 100;
+export const DEFAULT_MONTHLY_COIN_BUDGET_CAP_THB = 3000;
+export const DEFAULT_MONTHLY_COIN_BUDGET_ALERT_PCT = 80;
 
 export interface DumriCoinSummary {
   coins: number; // spendable balance (ledger-backed)
   issuedCoins: number;
   redeemedCoins: number;
   maxRedemptionBahtPerCoin: number;
+  maxCoinsPerOrder: number;
+  minOrderAmountForRedeem: number;
+  monthlyBudgetCapThb: number;
+  monthlyBudgetUsedThb: number;
+  monthlyBudgetRemainingThb: number | null; // null = unlimited (cap === 0)
+  monthlyBudgetAlertPct: number;
+  earnGpOrdersOnly: boolean;
   systemIssuedCoins: number | null; // null = unknown (offline)
   maxSystemCoins: number;
   totalEligibleOrders: number;
@@ -97,12 +107,29 @@ function toNum(v: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** Preview of the platform-funded discount: min(coins × cap, total − 1). */
-export function previewCoinDiscount(coins: number, maxBahtPerCoin: number, totalAmount: number): number {
-  const c = Math.max(0, Math.min(MAX_COINS_PER_ORDER, Math.floor(toNum(coins))));
+/** Preview of the platform-funded discount enforcing 4-layer budget guardrails. */
+export function previewCoinDiscount(
+  coins: number,
+  maxBahtPerCoin: number,
+  totalAmount: number,
+  opts?: {
+    maxCoinsPerOrder?: number;
+    minOrderAmountForRedeem?: number;
+    monthlyBudgetRemainingThb?: number | null;
+  }
+): number {
+  const maxCoins = Math.max(1, Math.min(5, Math.floor(toNum(opts?.maxCoinsPerOrder, MAX_COINS_PER_ORDER))));
+  const c = Math.max(0, Math.min(maxCoins, Math.floor(toNum(coins))));
   const cap = Math.max(0, toNum(maxBahtPerCoin));
-  const room = Math.max(0, toNum(totalAmount) - 1);
-  return Math.max(0, Math.min(c * cap, room));
+  const total = toNum(totalAmount);
+  const minRedeem = Math.max(0, toNum(opts?.minOrderAmountForRedeem, 0));
+  if (minRedeem > 0 && total < minRedeem) return 0;
+  const room = Math.max(0, total - 1);
+  let discount = Math.max(0, Math.min(c * cap, room));
+  if (opts?.monthlyBudgetRemainingThb != null && Number.isFinite(Number(opts.monthlyBudgetRemainingThb))) {
+    discount = Math.min(discount, Math.max(0, toNum(opts.monthlyBudgetRemainingThb)));
+  }
+  return Math.max(0, Math.round(discount * 100) / 100);
 }
 
 function buildSummary(
@@ -124,6 +151,16 @@ function buildSummary(
     issuedCoins,
     redeemedCoins,
     maxRedemptionBahtPerCoin: overrides.maxRedemptionBahtPerCoin ?? DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN,
+    maxCoinsPerOrder: overrides.maxCoinsPerOrder ?? MAX_COINS_PER_ORDER,
+    minOrderAmountForRedeem: overrides.minOrderAmountForRedeem ?? MIN_ORDER_AMOUNT_FOR_REDEEM,
+    monthlyBudgetCapThb: overrides.monthlyBudgetCapThb ?? DEFAULT_MONTHLY_COIN_BUDGET_CAP_THB,
+    monthlyBudgetUsedThb: overrides.monthlyBudgetUsedThb ?? 0,
+    monthlyBudgetRemainingThb:
+      overrides.monthlyBudgetRemainingThb !== undefined
+        ? overrides.monthlyBudgetRemainingThb
+        : DEFAULT_MONTHLY_COIN_BUDGET_CAP_THB,
+    monthlyBudgetAlertPct: overrides.monthlyBudgetAlertPct ?? DEFAULT_MONTHLY_COIN_BUDGET_ALERT_PCT,
+    earnGpOrdersOnly: overrides.earnGpOrdersOnly ?? true,
     systemIssuedCoins: overrides.systemIssuedCoins ?? null,
     maxSystemCoins: overrides.maxSystemCoins ?? MAX_SYSTEM_DUMRI_COINS,
     totalEligibleOrders: safeBase,
@@ -131,7 +168,7 @@ function buildSummary(
     currentCycleOrders,
     ordersNeededForNextCoin,
     progressPercent,
-    minOrderAmount: MIN_ORDER_AMOUNT_FOR_COIN,
+    minOrderAmount: overrides.minOrderAmount ?? MIN_ORDER_AMOUNT_FOR_COIN,
     ordersPerCoin: ORDERS_PER_COIN,
     policyNotice: FOUNDER_COIN_POLICY_NOTICE,
   };
@@ -198,6 +235,32 @@ export class DumriCoinService {
               if (d.max_redemption_baht_per_coin != null) {
                 overrides.maxRedemptionBahtPerCoin = Math.max(0, toNum(d.max_redemption_baht_per_coin, DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN));
               }
+              if (d.max_coins_per_order != null) {
+                overrides.maxCoinsPerOrder = Math.max(1, Math.min(5, Math.floor(toNum(d.max_coins_per_order, MAX_COINS_PER_ORDER))));
+              }
+              if (d.min_order_amount_for_earn != null) {
+                overrides.minOrderAmount = Math.max(50, toNum(d.min_order_amount_for_earn, MIN_ORDER_AMOUNT_FOR_COIN));
+              }
+              if (d.min_order_amount_for_redeem != null) {
+                overrides.minOrderAmountForRedeem = Math.max(0, toNum(d.min_order_amount_for_redeem, MIN_ORDER_AMOUNT_FOR_REDEEM));
+              }
+              if (d.monthly_budget_cap_thb != null) {
+                overrides.monthlyBudgetCapThb = Math.max(0, toNum(d.monthly_budget_cap_thb, DEFAULT_MONTHLY_COIN_BUDGET_CAP_THB));
+              }
+              if (d.monthly_budget_used_thb != null) {
+                overrides.monthlyBudgetUsedThb = Math.max(0, toNum(d.monthly_budget_used_thb, 0));
+              }
+              if (d.monthly_budget_remaining_thb === null) {
+                overrides.monthlyBudgetRemainingThb = null;
+              } else if (d.monthly_budget_remaining_thb != null) {
+                overrides.monthlyBudgetRemainingThb = Math.max(0, toNum(d.monthly_budget_remaining_thb, 0));
+              }
+              if (d.monthly_budget_alert_pct != null) {
+                overrides.monthlyBudgetAlertPct = Math.max(50, Math.min(99, Math.floor(toNum(d.monthly_budget_alert_pct, DEFAULT_MONTHLY_COIN_BUDGET_ALERT_PCT))));
+              }
+              if (d.earn_gp_orders_only != null) {
+                overrides.earnGpOrdersOnly = Boolean(d.earn_gp_orders_only);
+              }
               if (d.system_issued_coins != null) overrides.systemIssuedCoins = Math.max(0, Math.floor(toNum(d.system_issued_coins)));
               if (d.max_system_coins != null) overrides.maxSystemCoins = Math.max(1, Math.floor(toNum(d.max_system_coins, MAX_SYSTEM_DUMRI_COINS)));
               const summary = buildSummary(
@@ -221,8 +284,14 @@ export class DumriCoinService {
           if (o.status !== 'delivered') return false;
           if (o.payment_method !== 'cash' && o.payment_status !== 'paid') return false;
           if (Number(o.customer_id) !== id) return false;
-          const total = Number(o.total_amount ?? o.subtotal ?? 0);
-          if (!Number.isFinite(total) || total < MIN_ORDER_AMOUNT_FOR_COIN) return false;
+          // Layer 1 (v7.94): count ONLY GP-bearing partner-store/food orders using goods subtotal (exclude delivery fee & GP-0% services)
+          const svcType = String(o.service_type || 'food').toLowerCase();
+          if (svcType !== 'food') return false;
+          if (!o.merchant_id || Number(o.merchant_id) <= 0) return false;
+          if (o.gp_excluded === true) return false;
+          if (String(o.order_no || '').startsWith('LD-')) return false;
+          const subtotalOnly = Number(o.subtotal ?? 0);
+          if (!Number.isFinite(subtotalOnly) || subtotalOnly < MIN_ORDER_AMOUNT_FOR_COIN) return false;
           if (isSelfOrderByPhone(o)) {
             excludedSelfDealing += 1;
             return false;
@@ -283,12 +352,17 @@ export class DumriCoinService {
    * Redeem coins as a platform-funded discount on a PromptPay order still in pending_payment.
    * Server: fn_customer_redeem_coins_on_order. Throws the server's Thai message on failure.
    */
-  static async redeemCoinsOnOrder(orderId: number, coins: number): Promise<DumriCoinRedeemResult> {
+  static async redeemCoinsOnOrder(
+    orderId: number,
+    coins: number,
+    maxCoinsAllowed = 5
+  ): Promise<DumriCoinRedeemResult> {
     const oid = Math.floor(toNum(orderId));
     const c = Math.floor(toNum(coins));
+    const safeMax = Math.max(1, Math.min(5, Math.floor(toNum(maxCoinsAllowed, 5))));
     if (!oid || oid <= 0) throw new Error('ไม่พบเลขออเดอร์สำหรับใช้เหรียญดำริ');
-    if (c < 1 || c > MAX_COINS_PER_ORDER) {
-      throw new Error(`ใช้เหรียญดำริได้ 1-${MAX_COINS_PER_ORDER} เหรียญต่อออเดอร์`);
+    if (c < 1 || c > safeMax) {
+      throw new Error(`ใช้เหรียญดำริได้ 1-${safeMax} เหรียญต่อออเดอร์`);
     }
     const { data, error } = await supabase.rpc('fn_customer_redeem_coins_on_order', {
       p_order_id: oid,

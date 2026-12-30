@@ -47,6 +47,7 @@ import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
 import {
   DumriCoinService,
   MAX_COINS_PER_ORDER,
+  MIN_ORDER_AMOUNT_FOR_REDEEM,
   previewCoinDiscount,
 } from '../src/services/dumriCoinService';
 import { makeFontStyle } from '../src/theme/typography';
@@ -209,6 +210,9 @@ export default function CustomerRideScreen() {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'promptpay'>('promptpay');
   const [rideCoinBalance, setRideCoinBalance] = useState<number>(0);
   const [rideCoinCap, setRideCoinCap] = useState<number>(0);
+  const [rideCoinMaxPerOrder, setRideCoinMaxPerOrder] = useState<number>(MAX_COINS_PER_ORDER);
+  const [rideCoinMinRedeem, setRideCoinMinRedeem] = useState<number>(MIN_ORDER_AMOUNT_FOR_REDEEM);
+  const [rideCoinMonthlyRemaining, setRideCoinMonthlyRemaining] = useState<number | null>(null);
   const [useRideCoin, setUseRideCoin] = useState<boolean>(false);
   const [rideCoinCount, setRideCoinCount] = useState<number>(1);
   const [showFareDetail, setShowFareDetail] = useState(false);
@@ -530,9 +534,13 @@ export default function CustomerRideScreen() {
       .then((s) => {
         if (!alive) return;
         const bal = Math.max(0, Math.floor(Number(s.coins) || 0));
+        const maxPer = Math.max(1, Math.min(5, Math.floor(Number(s.maxCoinsPerOrder) || MAX_COINS_PER_ORDER)));
         setRideCoinBalance(bal);
         setRideCoinCap(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
-        if (bal > 0) setRideCoinCount(Math.min(MAX_COINS_PER_ORDER, bal));
+        setRideCoinMaxPerOrder(maxPer);
+        setRideCoinMinRedeem(Math.max(0, Number(s.minOrderAmountForRedeem) || 0));
+        setRideCoinMonthlyRemaining(s.monthlyBudgetRemainingThb ?? null);
+        if (bal > 0) setRideCoinCount(Math.min(maxPer, bal));
       })
       .catch(() => {});
     return () => {
@@ -540,13 +548,25 @@ export default function CustomerRideScreen() {
     };
   }, [profile?.id]);
 
-  const maxRideCoinsUsable = Math.max(0, Math.min(MAX_COINS_PER_ORDER, rideCoinBalance));
+  const maxRideCoinsUsable = Math.max(0, Math.min(rideCoinMaxPerOrder, rideCoinBalance));
   const safeRideCoinCount = Math.max(1, Math.min(rideCoinCount, Math.max(1, maxRideCoinsUsable)));
+  const rideCoinBelowMin = rideCoinMinRedeem > 0 && fare.totalAmountToPay < rideCoinMinRedeem;
+  const rideCoinBudgetFull = rideCoinMonthlyRemaining != null && rideCoinMonthlyRemaining <= 0;
   const rideCoinEligible = (isCashDisabled ? 'promptpay' : paymentMethod) === 'promptpay';
   const rideCoinActive =
-    useRideCoin && rideCoinEligible && maxRideCoinsUsable > 0 && rideCoinCap > 0;
+    useRideCoin &&
+    rideCoinEligible &&
+    maxRideCoinsUsable > 0 &&
+    rideCoinCap > 0 &&
+    !rideCoinBelowMin &&
+    !rideCoinBudgetFull;
+  const rideCoinOpts = {
+    maxCoinsPerOrder: rideCoinMaxPerOrder,
+    minOrderAmountForRedeem: rideCoinMinRedeem,
+    monthlyBudgetRemainingThb: rideCoinMonthlyRemaining,
+  };
   const rideCoinDiscount = rideCoinActive
-    ? Number(previewCoinDiscount(safeRideCoinCount, rideCoinCap, fare.totalAmountToPay).toFixed(2))
+    ? Number(previewCoinDiscount(safeRideCoinCount, rideCoinCap, fare.totalAmountToPay, rideCoinOpts).toFixed(2))
     : 0;
   const netRideTotalToPay = Number(Math.max(1, fare.totalAmountToPay - rideCoinDiscount).toFixed(2));
 
@@ -2839,11 +2859,15 @@ export default function CustomerRideScreen() {
                           {tr(`🪙 ใช้เหรียญดำริลดค่าส่ง (${rideCoinBalance} เหรียญ)`, `🪙 Use DUMRI Coins (${rideCoinBalance})`)}
                         </Text>
                         <Text style={{ fontSize: 11, color: '#92400E', ...makeFontStyle('600') }} numberOfLines={1}>
-                          {rideCoinActive && rideCoinDiscount > 0
+                          {rideCoinBudgetFull
+                            ? tr('งบส่วนลดเหรียญเดือนนี้เต็มแล้ว (ใช้เดือนถัดไป)', 'Monthly coin budget reached')
+                            : rideCoinBelowMin
+                            ? tr(`ยอดขั้นต่ำ ฿${rideCoinMinRedeem} เพื่อใช้เหรียญ`, `Min order ฿${rideCoinMinRedeem} to redeem`)
+                            : rideCoinActive && rideCoinDiscount > 0
                             ? tr(`ลด -฿${rideCoinDiscount} (เหลือ ฿${netRideTotalToPay})`, `Save -฿${rideCoinDiscount} (Net ฿${netRideTotalToPay})`)
                             : tr(
-                                `ลดสูงสุด -฿${previewCoinDiscount(maxRideCoinsUsable, rideCoinCap, fare.totalAmountToPay)} • พร้อมเพย์ QR`,
-                                `Up to -฿${previewCoinDiscount(maxRideCoinsUsable, rideCoinCap, fare.totalAmountToPay)} off • PromptPay QR`
+                                `ลดสูงสุด -฿${previewCoinDiscount(maxRideCoinsUsable, rideCoinCap, fare.totalAmountToPay, rideCoinOpts)} • พร้อมเพย์ QR`,
+                                `Up to -฿${previewCoinDiscount(maxRideCoinsUsable, rideCoinCap, fare.totalAmountToPay, rideCoinOpts)} off • PromptPay QR`
                               )}
                         </Text>
                       </View>
@@ -2870,8 +2894,8 @@ export default function CustomerRideScreen() {
                             value: i + 1,
                             label: tr(`${i + 1} เหรียญ`, `${i + 1} coin(s)`),
                             sublabel: tr(
-                              `ลดสูงสุด ฿${previewCoinDiscount(i + 1, rideCoinCap, fare.totalAmountToPay)}`,
-                              `Up to ฿${previewCoinDiscount(i + 1, rideCoinCap, fare.totalAmountToPay)} off`
+                              `ลดสูงสุด ฿${previewCoinDiscount(i + 1, rideCoinCap, fare.totalAmountToPay, rideCoinOpts)}`,
+                              `Up to ฿${previewCoinDiscount(i + 1, rideCoinCap, fare.totalAmountToPay, rideCoinOpts)} off`
                             ),
                           }))}
                           value={safeRideCoinCount}

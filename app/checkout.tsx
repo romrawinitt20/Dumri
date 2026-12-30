@@ -55,6 +55,7 @@ import { PromotionService } from '../src/services/promotionService';
 import {
   DumriCoinService,
   MAX_COINS_PER_ORDER,
+  MIN_ORDER_AMOUNT_FOR_REDEEM,
   DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN,
   previewCoinDiscount,
 } from '../src/services/dumriCoinService';
@@ -159,9 +160,12 @@ export default function CustomerCheckoutScreen() {
   const [isCashRestrictedAfterUnban, setIsCashRestrictedAfterUnban] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('promptpay');
   const [submittingOrder, setSubmittingOrder] = useState(false);
-  // v7.41 DUMRI Coin redemption (platform-funded discount, PromptPay QR only)
+  // v7.41 / v7.94 DUMRI Coin redemption (4-layer budget control, PromptPay QR only)
   const [coinBalance, setCoinBalance] = useState<number>(0);
   const [coinBahtPerCoin, setCoinBahtPerCoin] = useState<number>(DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN);
+  const [coinMaxPerOrder, setCoinMaxPerOrder] = useState<number>(MAX_COINS_PER_ORDER);
+  const [coinMinRedeem, setCoinMinRedeem] = useState<number>(MIN_ORDER_AMOUNT_FOR_REDEEM);
+  const [coinMonthlyRemaining, setCoinMonthlyRemaining] = useState<number | null>(null);
   const [useCoin, setUseCoin] = useState<boolean>(false);
   const [coinCount, setCoinCount] = useState<number>(1);
   const isSubmittingOrderRef = useRef(false);
@@ -460,6 +464,9 @@ export default function CustomerCheckoutScreen() {
         if (!alive) return;
         setCoinBalance(Math.max(0, Math.floor(Number(s.coins) || 0)));
         setCoinBahtPerCoin(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+        setCoinMaxPerOrder(Math.max(1, Math.min(5, Math.floor(Number(s.maxCoinsPerOrder) || MAX_COINS_PER_ORDER))));
+        setCoinMinRedeem(Math.max(0, Number(s.minOrderAmountForRedeem) || 0));
+        setCoinMonthlyRemaining(s.monthlyBudgetRemainingThb ?? null);
       })
       .catch(() => {});
     return () => {
@@ -467,7 +474,7 @@ export default function CustomerCheckoutScreen() {
     };
   }, [profile?.id]);
 
-  const maxCoinsUsable = Math.max(0, Math.min(MAX_COINS_PER_ORDER, coinBalance));
+  const maxCoinsUsable = Math.max(0, Math.min(coinMaxPerOrder, coinBalance));
   const safeCoinCount = Math.max(1, Math.min(coinCount, Math.max(1, maxCoinsUsable)));
   const isCashDisabled = isPickup || isOverCashLimit || isCashRestrictedAfterUnban;
 
@@ -479,22 +486,36 @@ export default function CustomerCheckoutScreen() {
   }, [isCashDisabled, paymentMethod]);
 
   const minRemainingAfterCoin = isMultiShop ? Math.max(1, shopCount) : 1;
-  const calcCheckoutCoinDiscount = (coins: number) =>
-    Number(
-      Math.max(
-        0,
-        Math.min(
-          Math.max(0, Math.min(MAX_COINS_PER_ORDER, Math.floor(Number(coins) || 0))) *
-            Math.max(0, coinBahtPerCoin),
-          Math.max(0, estimatedTotal - minRemainingAfterCoin)
-        )
-      ).toFixed(2)
+  const coinBelowMinOrder = coinMinRedeem > 0 && estimatedTotal < coinMinRedeem;
+  const coinBudgetExhausted = coinMonthlyRemaining != null && coinMonthlyRemaining <= 0;
+  const calcCheckoutCoinDiscount = (coins: number) => {
+    if (coinBelowMinOrder || coinBudgetExhausted) return 0;
+    let d = Math.max(
+      0,
+      Math.min(
+        Math.max(0, Math.min(coinMaxPerOrder, Math.floor(Number(coins) || 0))) *
+          Math.max(0, coinBahtPerCoin),
+        Math.max(0, estimatedTotal - minRemainingAfterCoin)
+      )
     );
+    if (coinMonthlyRemaining != null && Number.isFinite(coinMonthlyRemaining)) {
+      d = Math.min(d, Math.max(0, coinMonthlyRemaining));
+    }
+    return Number(d.toFixed(2));
+  };
   const coinPaymentEligible = (isCashDisabled ? 'promptpay' : paymentMethod) !== 'cash';
-  const coinActive = useCoin && coinPaymentEligible && maxCoinsUsable > 0 && coinBahtPerCoin > 0;
+  const coinActive =
+    useCoin &&
+    coinPaymentEligible &&
+    maxCoinsUsable > 0 &&
+    coinBahtPerCoin > 0 &&
+    !coinBelowMinOrder &&
+    !coinBudgetExhausted;
   const coinPreviewDiscount = coinActive ? calcCheckoutCoinDiscount(safeCoinCount) : 0;
   const maxPossibleCoinDiscount =
-    maxCoinsUsable > 0 && coinBahtPerCoin > 0 ? calcCheckoutCoinDiscount(maxCoinsUsable) : 0;
+    maxCoinsUsable > 0 && coinBahtPerCoin > 0 && !coinBelowMinOrder && !coinBudgetExhausted
+      ? calcCheckoutCoinDiscount(maxCoinsUsable)
+      : 0;
 
   useEffect(() => {
     loadAddresses();
@@ -1407,8 +1428,8 @@ export default function CustomerCheckoutScreen() {
                 </Text>
                 <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, ...makeFontStyle('600') }}>
                   {tr(
-                    `คงเหลือ ${coinBalance} เหรียญ • ลด ฿${coinBahtPerCoin}/เหรียญ (พร้อมเพย์ QR)`,
-                    `${coinBalance} left • ฿${coinBahtPerCoin}/coin (PromptPay QR)`
+                    `คงเหลือ ${coinBalance} เหรียญ • สูงสุด ${coinMaxPerOrder}/บิล • ลด ฿${coinBahtPerCoin}/เหรียญ${coinMinRedeem > 0 ? ` • ยอด ≥ ฿${coinMinRedeem}` : ''}`,
+                    `${coinBalance} left • Max ${coinMaxPerOrder}/order • ฿${coinBahtPerCoin}/coin${coinMinRedeem > 0 ? ` • Min ฿${coinMinRedeem}` : ''}`
                   )}
                 </Text>
               </View>
@@ -1426,7 +1447,21 @@ export default function CustomerCheckoutScreen() {
               </View>
             </TouchableOpacity>
 
-            {!coinPaymentEligible ? (
+            {coinBudgetExhausted ? (
+              <Text style={{ fontSize: 11.5, color: '#B45309', marginTop: 6, ...makeFontStyle('700') }}>
+                {tr(
+                  'งบส่วนลดเหรียญดำริประจำเดือนนี้เต็มแล้ว เหรียญของคุณยังอยู่ครบ สามารถใช้ได้เดือนถัดไปครับ',
+                  'Monthly coin discount budget is reached. Your coins stay safe for next month.'
+                )}
+              </Text>
+            ) : coinBelowMinOrder ? (
+              <Text style={{ fontSize: 11.5, color: '#B45309', marginTop: 6, ...makeFontStyle('700') }}>
+                {tr(
+                  `สั่งเพิ่มอีก ฿${Math.ceil(coinMinRedeem - estimatedTotal)} (ยอดครบ ฿${coinMinRedeem}) เพื่อใช้ส่วนลดเหรียญดำริ`,
+                  `Add ฿${Math.ceil(coinMinRedeem - estimatedTotal)} more (min ฿${coinMinRedeem}) to redeem coins`
+                )}
+              </Text>
+            ) : !coinPaymentEligible ? (
               <Text style={{ fontSize: 11.5, color: '#B45309', marginTop: 6, ...makeFontStyle('700') }}>
                 {tr(
                   'แตะเปิดเพื่อสลับเป็นพร้อมเพย์ QR และใช้ส่วนลดเหรียญดำริทันที',

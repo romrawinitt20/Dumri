@@ -58,7 +58,9 @@ import { callPhoneNumber } from '../src/utils/phoneCall';
 import { resolveCanonicalBundleRiderChatOrderId } from '../src/services/orderChatService';
 import {
   DumriCoinService,
+  DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN,
   MAX_COINS_PER_ORDER,
+  MIN_ORDER_AMOUNT_FOR_REDEEM,
 } from '../src/services/dumriCoinService';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { BankLogo } from '../src/components/BankLogo';
@@ -189,7 +191,10 @@ export default function OrderTrackingScreen() {
   const loadOrderRef = useRef<() => void>(() => {});
 
   const [orderCoinBalance, setOrderCoinBalance] = useState<number>(0);
-  const [orderCoinCap, setOrderCoinCap] = useState<number>(10);
+  const [orderCoinCap, setOrderCoinCap] = useState<number>(DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN);
+  const [orderCoinMaxPerOrder, setOrderCoinMaxPerOrder] = useState<number>(MAX_COINS_PER_ORDER);
+  const [orderCoinMinRedeem, setOrderCoinMinRedeem] = useState<number>(MIN_ORDER_AMOUNT_FOR_REDEEM);
+  const [orderCoinMonthlyRemaining, setOrderCoinMonthlyRemaining] = useState<number | null>(null);
   const [selectedOrderCoins, setSelectedOrderCoins] = useState<number>(1);
   const [redeemingOrderCoins, setRedeemingOrderCoins] = useState<boolean>(false);
 
@@ -213,10 +218,14 @@ export default function OrderTrackingScreen() {
       .then((s) => {
         if (!alive) return;
         const bal = Math.max(0, Math.floor(Number(s.coins) || 0));
+        const maxPer = Math.max(1, Math.min(5, Math.floor(Number(s.maxCoinsPerOrder) || MAX_COINS_PER_ORDER)));
         setOrderCoinBalance(bal);
         setOrderCoinCap(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+        setOrderCoinMaxPerOrder(maxPer);
+        setOrderCoinMinRedeem(Math.max(0, Number(s.minOrderAmountForRedeem) || 0));
+        setOrderCoinMonthlyRemaining(s.monthlyBudgetRemainingThb ?? null);
         if (bal > 0) {
-          setSelectedOrderCoins(Math.min(MAX_COINS_PER_ORDER, bal));
+          setSelectedOrderCoins(Math.min(maxPer, bal));
         }
       })
       .catch(() => {});
@@ -1011,19 +1020,25 @@ export default function OrderTrackingScreen() {
     (orderStatus === 'cancelled' || orderStatus === 'merchant_rejected');
 
   const minOrderRemaining = isBundleOrder ? Math.max(1, activeBundleOrders.length) : 1;
-  const maxOrderCoinsUsable = Math.max(0, Math.min(MAX_COINS_PER_ORDER, orderCoinBalance));
+  const maxOrderCoinsUsable = Math.max(0, Math.min(orderCoinMaxPerOrder, orderCoinBalance));
   const safeOrderCoinCount = Math.max(1, Math.min(selectedOrderCoins, Math.max(1, maxOrderCoinsUsable)));
-  const calcOrderCoinDiscount = (coins: number) =>
-    Number(
-      Math.max(
-        0,
-        Math.min(
-          Math.max(0, Math.min(MAX_COINS_PER_ORDER, Math.floor(Number(coins) || 0))) *
-            Math.max(0, orderCoinCap),
-          Math.max(0, effectivePayableAmount - minOrderRemaining)
-        )
-      ).toFixed(2)
+  const orderBelowMinRedeem = orderCoinMinRedeem > 0 && effectivePayableAmount < orderCoinMinRedeem;
+  const orderCoinBudgetFull = orderCoinMonthlyRemaining != null && orderCoinMonthlyRemaining <= 0;
+  const calcOrderCoinDiscount = (coins: number) => {
+    if (orderBelowMinRedeem || orderCoinBudgetFull) return 0;
+    let d = Math.max(
+      0,
+      Math.min(
+        Math.max(0, Math.min(orderCoinMaxPerOrder, Math.floor(Number(coins) || 0))) *
+          Math.max(0, orderCoinCap),
+        Math.max(0, effectivePayableAmount - minOrderRemaining)
+      )
     );
+    if (orderCoinMonthlyRemaining != null && Number.isFinite(orderCoinMonthlyRemaining)) {
+      d = Math.min(d, Math.max(0, orderCoinMonthlyRemaining));
+    }
+    return Number(d.toFixed(2));
+  };
   const orderCoinPreview = calcOrderCoinDiscount(safeOrderCoinCount);
   const canRedeemCoinsOnOrder =
     Boolean(profile?.id) &&
@@ -1034,6 +1049,8 @@ export default function OrderTrackingScreen() {
     isPaymentPending &&
     !hasPendingPayment &&
     (orderStatus === 'placed' || orderStatus === 'pending_payment') &&
+    !orderBelowMinRedeem &&
+    !orderCoinBudgetFull &&
     orderCoinPreview > 0;
 
   const handleRedeemCoinsOnOrder = async () => {
@@ -1710,8 +1727,8 @@ export default function OrderTrackingScreen() {
                   </Text>
                   <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2, ...makeFontStyle('600') }}>
                     {tr(
-                      `สูงสุด ${MAX_COINS_PER_ORDER} เหรียญ/ออเดอร์ • ลด ฿${orderCoinCap}/เหรียญ (ไม่หักเงินร้าน/ไรเดอร์)`,
-                      `Up to ${MAX_COINS_PER_ORDER} coins/order • ฿${orderCoinCap}/coin (platform-funded)`
+                      `สูงสุด ${orderCoinMaxPerOrder} เหรียญ/ออเดอร์ • ลด ฿${orderCoinCap}/เหรียญ${orderCoinMinRedeem > 0 ? ` • ยอด ≥ ฿${orderCoinMinRedeem}` : ''} (ไม่หักเงินร้าน/ไรเดอร์)`,
+                      `Up to ${orderCoinMaxPerOrder} coins/order • ฿${orderCoinCap}/coin${orderCoinMinRedeem > 0 ? ` • Min ฿${orderCoinMinRedeem}` : ''} (platform-funded)`
                     )}
                   </Text>
                 </View>

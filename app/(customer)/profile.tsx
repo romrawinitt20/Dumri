@@ -126,7 +126,14 @@ export default function CustomerProfileScreen() {
     coins: 0,
     issuedCoins: 0,
     redeemedCoins: 0,
-    maxRedemptionBahtPerCoin: 10,
+    maxRedemptionBahtPerCoin: 5,
+    maxCoinsPerOrder: 2,
+    minOrderAmountForRedeem: 100,
+    monthlyBudgetCapThb: 3000,
+    monthlyBudgetUsedThb: 0,
+    monthlyBudgetRemainingThb: 3000,
+    monthlyBudgetAlertPct: 80,
+    earnGpOrdersOnly: true,
     systemIssuedCoins: null,
     maxSystemCoins: 1_000_000,
     totalEligibleOrders: 0,
@@ -995,8 +1002,14 @@ export default function CustomerProfileScreen() {
                   </Text>
                   <Text style={[styles.coinBalanceLabel, { marginTop: 2, color: '#FDE68A' }]}>
                     {tr(
-                      `มูลค่าส่วนลดตอนนี้: 1 เหรียญ ลดได้สูงสุด ฿${coinSummary.maxRedemptionBahtPerCoin}`,
-                      `Current value: up to ฿${coinSummary.maxRedemptionBahtPerCoin} off per coin`
+                      `1 เหรียญ ลดได้สูงสุด ฿${coinSummary.maxRedemptionBahtPerCoin} • ใช้ได้สูงสุด ${coinSummary.maxCoinsPerOrder} เหรียญ/บิล (ยอด ≥ ฿${coinSummary.minOrderAmountForRedeem})`,
+                      `Up to ฿${coinSummary.maxRedemptionBahtPerCoin}/coin • Max ${coinSummary.maxCoinsPerOrder}/order (min ฿${coinSummary.minOrderAmountForRedeem})`
+                    )}
+                  </Text>
+                  <Text style={[styles.coinBalanceLabel, { marginTop: 2, color: '#FEF08A', fontSize: 10.5 }]}>
+                    {tr(
+                      `สะสมเฉพาะออเดอร์ร้านค้าที่มี GP (ค่าสินค้า ≥ ฿${coinSummary.minOrderAmount} ไม่รวมค่าส่ง)`,
+                      `Earned on GP partner-store orders (subtotal ≥ ฿${coinSummary.minOrderAmount})`
                     )}
                   </Text>
                 </View>

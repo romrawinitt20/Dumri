@@ -277,7 +277,7 @@ export function computeCoinLiabilitySummary(input: {
   const issued = Math.min(maxSystemCoins, Math.max(0, Math.floor(Number(input.issuedCoins) || 0)));
   const redeemed = Math.min(issued, Math.max(0, Math.floor(Number(input.redeemedCoins) || 0)));
   const active = Math.max(0, issued - redeemed);
-  const capPerCoin = Math.max(1, Math.min(50, Number(input.maxRedemptionCapThb ?? 15) || 15));
+  const capPerCoin = Math.max(1, Math.min(50, Number(input.maxRedemptionCapThb ?? 5) || 5));
 
   return {
     maxSystemCoins,

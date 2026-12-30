@@ -41,11 +41,21 @@ export interface RegulatoryCoinLiabilitySummary extends CoinLiabilitySummary {
   adjustedCoins: number;
   /** Number of ledger rows actually read (issue/redeem/adjust) — proves totals are not sampled. */
   ledgerRowsCounted: number;
-  /** 'policy' = latest policy_baseline row; 'server_default' = no policy row, server default 10 ฿. */
+  /** 'policy' = latest policy_baseline row; 'server_default' = no policy row, server default 5 ฿. */
   capSource: 'policy' | 'server_default';
+  // v7.94 4-layer budget policy metrics
+  maxCoinsPerOrder: number;
+  minOrderAmountForEarn: number;
+  minOrderAmountForRedeem: number;
+  monthlyBudgetCapThb: number;
+  monthlyBudgetUsedThb: number;
+  monthlyBudgetRemainingThb: number | null;
+  monthlyBudgetAlertPct: number;
+  earnGpOrdersOnly: boolean;
+  monthKey: string;
 }
 
-export const SERVER_DEFAULT_COIN_CAP_THB = 10;
+export const SERVER_DEFAULT_COIN_CAP_THB = 5;
 
 /**
  * Reads EVERY issue/redeem/adjust ledger row (paged, no sampling) and returns exact totals.
@@ -108,6 +118,7 @@ export const RegulatoryComplianceService = {
       ordersRes,
       tariffRes,
       coinRes,
+      coinPolicyRes,
       apiRes,
       consentsRes,
       withdrawalsRes,
@@ -133,6 +144,7 @@ export const RegulatoryComplianceService = {
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .limit(1),
+      supabase.rpc('fn_coin_budget_policy'),
       supabase
         .from('api_usage_budget_logs')
         .select('*')
@@ -169,7 +181,13 @@ export const RegulatoryComplianceService = {
     });
 
     const policyRow = ((coinRes.data || []) as any[])[0];
-    const policyCap = Number(policyRow?.max_redemption_baht_per_coin);
+    const policyRpc = (!coinPolicyRes.error && coinPolicyRes.data && typeof coinPolicyRes.data === 'object'
+      ? (coinPolicyRes.data as any)
+      : null);
+    const rpcCap = Number(policyRpc?.max_redemption_baht_per_coin);
+    const policyCap = Number.isFinite(rpcCap) && rpcCap > 0
+      ? rpcCap
+      : Number(policyRow?.max_redemption_baht_per_coin);
     const capSource: 'policy' | 'server_default' =
       Number.isFinite(policyCap) && policyCap > 0 ? 'policy' : 'server_default';
     const maxCapThb = capSource === 'policy' ? policyCap : SERVER_DEFAULT_COIN_CAP_THB;
@@ -197,6 +215,26 @@ export const RegulatoryComplianceService = {
       deferredLiabilityThb: Math.round(outstandingCoins * maxCapThb * 100) / 100,
       ledgerRowsCounted: ledgerTotals.rows,
       capSource,
+      maxCoinsPerOrder: Math.max(1, Math.min(5, Math.floor(Number(policyRpc?.max_coins_per_order) || 2))),
+      minOrderAmountForEarn: Math.max(50, Number(policyRpc?.min_order_amount_for_earn) || 200),
+      minOrderAmountForRedeem:
+        policyRpc?.min_order_amount_for_redeem != null
+          ? Math.max(0, Number(policyRpc.min_order_amount_for_redeem) || 0)
+          : 100,
+      monthlyBudgetCapThb:
+        policyRpc?.monthly_budget_cap_thb != null
+          ? Math.max(0, Number(policyRpc.monthly_budget_cap_thb) || 0)
+          : 3000,
+      monthlyBudgetUsedThb: Math.max(0, Number(policyRpc?.monthly_budget_used_thb) || 0),
+      monthlyBudgetRemainingThb:
+        policyRpc?.monthly_budget_remaining_thb === null
+          ? null
+          : policyRpc?.monthly_budget_remaining_thb != null
+          ? Math.max(0, Number(policyRpc.monthly_budget_remaining_thb) || 0)
+          : 3000,
+      monthlyBudgetAlertPct: Math.max(50, Math.min(99, Math.floor(Number(policyRpc?.monthly_budget_alert_pct) || 80))),
+      earnGpOrdersOnly: policyRpc?.earn_gp_orders_only !== false,
+      monthKey: String(policyRpc?.month_key || currentMonth),
     };
 
     const tariffLogs: TariffAuditRow[] = (tariffRes.data || []).map((t: any) => ({
@@ -295,7 +333,37 @@ export const RegulatoryComplianceService = {
   },
 
   /**
-   * Updates the DUMRI Coin maximum redemption cap per coin (strictly bounded 1–50 THB, default 15 THB).
+   * Updates the DUMRI Coin 4-layer budget policy (Super Admin / Owner only via server RPC).
+   */
+  async updateCoinBudgetPolicy(params: {
+    maxBahtPerCoin: number;
+    maxCoinsPerOrder: number;
+    minOrderAmountForRedeem: number;
+    monthlyBudgetCapThb: number;
+    monthlyBudgetAlertPct?: number;
+    minOrderAmountForEarn?: number;
+    note?: string;
+  }): Promise<boolean> {
+    const cleanCap = Math.max(1, Math.min(50, Math.round(Number(params.maxBahtPerCoin) * 100) / 100));
+    const cleanMaxCoins = Math.max(1, Math.min(5, Math.floor(Number(params.maxCoinsPerOrder) || 2)));
+    const cleanMinRedeem = Math.max(0, Math.min(5000, Math.round(Number(params.minOrderAmountForRedeem) || 0)));
+    const cleanMonthlyCap = Math.max(0, Math.min(10_000_000, Math.round(Number(params.monthlyBudgetCapThb) || 0)));
+    const cleanAlertPct = Math.max(50, Math.min(99, Math.floor(Number(params.monthlyBudgetAlertPct) || 80)));
+    const cleanMinEarn = Math.max(50, Math.min(5000, Math.round(Number(params.minOrderAmountForEarn) || 200)));
+    const { error } = await supabase.rpc('fn_admin_update_coin_budget_policy', {
+      p_max_redemption_baht_per_coin: cleanCap,
+      p_max_coins_per_order: cleanMaxCoins,
+      p_min_order_amount_for_redeem: cleanMinRedeem,
+      p_monthly_budget_cap_thb: cleanMonthlyCap,
+      p_monthly_budget_alert_pct: cleanAlertPct,
+      p_min_order_amount_for_earn: cleanMinEarn,
+      p_note: String(params.note || '').trim(),
+    });
+    return !error;
+  },
+
+  /**
+   * Updates the DUMRI Coin maximum redemption cap per coin (strictly bounded 1–50 THB, default 5 THB).
    */
   async updateCoinRedemptionCap(maxBahtPerCoin: number, note: string, actorId?: number): Promise<boolean> {
     const cleanCap = Math.max(1, Math.min(50, Math.round(Number(maxBahtPerCoin) * 100) / 100));

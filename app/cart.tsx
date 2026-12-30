@@ -39,6 +39,7 @@ import { useAuth } from '../src/context/AuthContext';
 import {
   DumriCoinService,
   MAX_COINS_PER_ORDER,
+  MIN_ORDER_AMOUNT_FOR_REDEEM,
   previewCoinDiscount,
 } from '../src/services/dumriCoinService';
 import {
@@ -68,6 +69,9 @@ export default function CustomerCartScreen() {
   const { profile } = useAuth();
   const [coinBalance, setCoinBalance] = useState<number>(0);
   const [coinBahtPerCoin, setCoinBahtPerCoin] = useState<number>(0);
+  const [coinMaxPerOrder, setCoinMaxPerOrder] = useState<number>(MAX_COINS_PER_ORDER);
+  const [coinMinRedeem, setCoinMinRedeem] = useState<number>(MIN_ORDER_AMOUNT_FOR_REDEEM);
+  const [coinMonthlyRemaining, setCoinMonthlyRemaining] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -80,6 +84,9 @@ export default function CustomerCartScreen() {
         if (!alive) return;
         setCoinBalance(Math.max(0, Math.floor(Number(s.coins) || 0)));
         setCoinBahtPerCoin(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+        setCoinMaxPerOrder(Math.max(1, Math.min(5, Math.floor(Number(s.maxCoinsPerOrder) || MAX_COINS_PER_ORDER))));
+        setCoinMinRedeem(Math.max(0, Number(s.minOrderAmountForRedeem) || 0));
+        setCoinMonthlyRemaining(s.monthlyBudgetRemainingThb ?? null);
       })
       .catch(() => {});
     return () => {
@@ -971,13 +978,21 @@ export default function CustomerCartScreen() {
           )}
 
           {coinBalance > 0 && coinBahtPerCoin > 0 && totalAmount > 0 && (() => {
-            const cartMaxCoins = Math.min(MAX_COINS_PER_ORDER, coinBalance);
+            const cartMaxCoins = Math.min(coinMaxPerOrder, coinBalance);
+            const cartEffectiveTotal = Math.max(1, totalAmount - (isMultiShop ? Math.max(0, shopCount - 1) : 0));
+            const cartBudgetFull = coinMonthlyRemaining != null && coinMonthlyRemaining <= 0;
+            const cartBelowMin = coinMinRedeem > 0 && totalAmount < coinMinRedeem;
             const cartMaxCoinDiscount = previewCoinDiscount(
               cartMaxCoins,
               coinBahtPerCoin,
-              Math.max(1, totalAmount - (isMultiShop ? Math.max(0, shopCount - 1) : 0))
+              cartEffectiveTotal,
+              {
+                maxCoinsPerOrder: coinMaxPerOrder,
+                minOrderAmountForRedeem: coinMinRedeem,
+                monthlyBudgetRemainingThb: coinMonthlyRemaining,
+              }
             );
-            if (cartMaxCoinDiscount <= 0) return null;
+            if (!cartBelowMin && !cartBudgetFull && cartMaxCoinDiscount <= 0) return null;
             return (
               <View
                 style={{
@@ -997,10 +1012,20 @@ export default function CustomerCartScreen() {
                 <Text
                   style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 17, ...makeFontStyle('700') }}
                 >
-                  {tr(
-                    `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ • ใช้ลดค่าอาหาร/ค่าส่งหน้าชำระเงินได้สูงสุด -฿${cartMaxCoinDiscount}`,
-                    `🪙 ${coinBalance} DUMRI Coin(s) • Save up to -฿${cartMaxCoinDiscount} at checkout (PromptPay QR)`
-                  )}
+                  {cartBudgetFull
+                    ? tr(
+                        `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ • งบส่วนลดเดือนนี้เต็มแล้ว (ใช้ต่อได้เดือนถัดไป)`,
+                        `🪙 ${coinBalance} DUMRI Coin(s) • Monthly coin budget reached (usable next month)`
+                      )
+                    : cartBelowMin
+                    ? tr(
+                        `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ • สั่งเพิ่มอีก ฿${Math.ceil(coinMinRedeem - totalAmount)} (ครบ ฿${coinMinRedeem}) เพื่อใช้ลดค่าอาหาร/ค่าส่ง`,
+                        `🪙 ${coinBalance} DUMRI Coin(s) • Add ฿${Math.ceil(coinMinRedeem - totalAmount)} more (min ฿${coinMinRedeem}) to redeem`
+                      )
+                    : tr(
+                        `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ • ใช้ลดค่าอาหาร/ค่าส่งหน้าชำระเงินได้สูงสุด -฿${cartMaxCoinDiscount} (${cartMaxCoins} เหรียญ/บิล)`,
+                        `🪙 ${coinBalance} DUMRI Coin(s) • Save up to -฿${cartMaxCoinDiscount} at checkout (${cartMaxCoins} max/order)`
+                      )}
                 </Text>
               </View>
             );
