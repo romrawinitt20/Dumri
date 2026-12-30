@@ -370,10 +370,12 @@ function main() {
     `PASS [Pillar 4]: Cross-feature fraud test co-change gate verified (${changedFiles.length} changed file(s) inspected)`
   );
 
-  // Chain the v7.54 Founder-Rule Gate and v7.55 Fraud Matrix & Negative-Test Suite
+  // Chain the v7.54 Founder-Rule Gate, v7.55 Fraud Matrix & Negative-Test Suite,
+  // and v7.92 Permanent 6-Pillar QA Invariants Gate
   for (const suite of [
     'test_v754_security_and_founder_rule_gate.js',
     'test_v755_4pillar_security_gate_and_fraud_matrix.js',
+    'scripts/qa-invariants-gate.mjs',
   ]) {
     console.log(`\n--- Running ${suite} ---`);
     const res = spawnSync(process.execPath, [path.join(ROOT, suite)], {

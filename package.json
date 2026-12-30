@@ -34,6 +34,7 @@
     "graph:status": "spannercg status .",
     "security:gate": "node scripts/security-gate.mjs",
     "verify:gate": "node scripts/security-gate.mjs",
+    "verify:qa": "node scripts/qa-invariants-gate.mjs",
     "verify:all": "node scripts/run-all-verifications.mjs",
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/patch-expo-router.js && node scripts/install-git-hooks.mjs"

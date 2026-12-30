@@ -33,7 +33,7 @@ const testFiles = fs
   .filter((name) => /^test_v7.*\.js$/.test(name))
   .sort();
 
-console.log(`[2/2] Running ${testFiles.length} test suites...`);
+console.log(`[2/3] Running ${testFiles.length} test suites...`);
 let passed = 0;
 
 for (const file of testFiles) {
@@ -49,4 +49,14 @@ for (const file of testFiles) {
   passed += 1;
 }
 
-console.log(`\n=== ALL ${passed}/${testFiles.length} TEST SUITES PASSED + TypeScript 0 errors ===`);
+console.log('\n[3/3] Running Permanent 6-Pillar QA Invariants Gate (scripts/qa-invariants-gate.mjs)...');
+const qaRes = spawnSync(process.execPath, [path.join(ROOT, 'scripts/qa-invariants-gate.mjs')], {
+  cwd: ROOT,
+  stdio: 'inherit',
+});
+if (qaRes.status !== 0) {
+  console.error(`\nFAILED: qa-invariants-gate.mjs exited with code ${qaRes.status ?? 1}`);
+  process.exit(qaRes.status ?? 1);
+}
+
+console.log(`\n=== ALL ${passed}/${testFiles.length} TEST SUITES + 6/6 QA PILLARS PASSED + TypeScript 0 errors ===`);
