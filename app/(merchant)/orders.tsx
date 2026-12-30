@@ -196,6 +196,7 @@ export default function MerchantOrdersScreen() {
   const [incomingOrder, setIncomingOrder] = useState<any | null>(null);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectOrderId, setRejectOrderId] = useState<number | null>(null);
+  const [rejectOrderSnapshot, setRejectOrderSnapshot] = useState<any | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [processingId, setProcessingId] = useState<number | null>(null);
 
@@ -419,6 +420,7 @@ export default function MerchantOrdersScreen() {
             completed_at: o.completed_at,
             order_note: o.order_note,
             cancel_reason: o.cancel_reason,
+            bundle_group_id: (o as any).bundle_group_id ?? null,
             order_items: (Array.isArray(o.items) ? o.items : []).map((it, idx) => ({
               id: idx + 1,
               item_name: it.name,
@@ -753,7 +755,7 @@ export default function MerchantOrdersScreen() {
     }
   };
 
-  const openRejectModal = (orderId: number) => {
+  const openRejectModal = (orderId: number, orderSnapshot?: any) => {
     if (!canManageOrders) {
       denyManageOrders();
       return;
@@ -766,6 +768,7 @@ export default function MerchantOrdersScreen() {
       return;
     }
     setRejectOrderId(orderId);
+    setRejectOrderSnapshot(orderSnapshot || null);
     setRejectReason('');
     setShowRejectModal(true);
   };
@@ -778,6 +781,7 @@ export default function MerchantOrdersScreen() {
     }
     setShowRejectModal(false);
     await handleUpdateStatus(rejectOrderId, 'merchant_rejected', rejectReason.trim());
+    setRejectOrderSnapshot(null);
     setDetailOrderId(null);
   };
 
@@ -882,6 +886,16 @@ export default function MerchantOrdersScreen() {
     () => orders.find((o) => o.id === detailOrderId) || null,
     [orders, detailOrderId]
   );
+
+  const rejectTargetOrder = useMemo(() => {
+    if (!rejectOrderId) return null;
+    const fromList = orders.find((o) => Number(o.id) === Number(rejectOrderId));
+    if (fromList) return fromList;
+    if (rejectOrderSnapshot && Number(rejectOrderSnapshot.id) === Number(rejectOrderId)) {
+      return rejectOrderSnapshot;
+    }
+    return null;
+  }, [orders, rejectOrderId, rejectOrderSnapshot]);
 
   const getOrderPrepDisplay = (orderObj: any) => {
     if (!orderObj) return null;
@@ -1162,6 +1176,12 @@ export default function MerchantOrdersScreen() {
                     {formatDateLabel(order.placed_at || order.created_at)}
                   </Text>
 
+                  {Boolean(order.bundle_group_id) && (
+                    <View style={styles.bundlePill}>
+                      <Text style={styles.bundlePillText}>🛍️ ออเดอร์สั่งพ่วงหลายร้าน</Text>
+                    </View>
+                  )}
+
                   <Text style={styles.orderCustomerLine} numberOfLines={1}>
                     {totalQty || items.length || 1} รายการ | {order.customer_name || 'ลูกค้า DUMRI'}
                   </Text>
@@ -1405,6 +1425,12 @@ export default function MerchantOrdersScreen() {
                   {detailOrder.delivery_mode === 'pickup' ? 'ลูกค้ารับเองที่ร้าน' : 'จัดส่ง'} •{' '}
                   {formatDateLabel(detailOrder.placed_at || detailOrder.created_at)}
                 </Text>
+
+                {Boolean(detailOrder.bundle_group_id) && (
+                  <View style={[styles.bundlePill, { marginTop: 8 }]}>
+                    <Text style={styles.bundlePillText}>🛍️ ออเดอร์สั่งพ่วงหลายร้าน</Text>
+                  </View>
+                )}
 
                 {Boolean(detailOrder.is_scheduled && detailOrder.scheduled_for) && (
                   <View style={[styles.scheduledTagBox, { marginTop: 10 }]}>
@@ -1757,10 +1783,18 @@ export default function MerchantOrdersScreen() {
                         denyManageOrders();
                         return;
                       }
+                      if (!can('can_cancel_orders')) {
+                        showAlert(
+                          'ไม่มีสิทธิ์ยกเลิกออเดอร์',
+                          'เฉพาะเจ้าของร้านหรือผู้ที่ได้รับสิทธิ์เท่านั้นที่สามารถปฏิเสธ/ยกเลิกออเดอร์ได้'
+                        );
+                        return;
+                      }
+                      const targetOrder = detailOrder;
                       const targetId = detailOrder.id;
                       switchModalSafely(
                         () => setDetailOrderId(null),
-                        () => openRejectModal(targetId)
+                        () => openRejectModal(targetId, targetOrder)
                       );
                     }}
                     disabled={processingId === detailOrder.id}
@@ -1913,6 +1947,14 @@ export default function MerchantOrdersScreen() {
                     denyManageOrders();
                     return;
                   }
+                  if (!can('can_cancel_orders')) {
+                    showAlert(
+                      'ไม่มีสิทธิ์ยกเลิกออเดอร์',
+                      'เฉพาะเจ้าของร้านหรือผู้ที่ได้รับสิทธิ์เท่านั้นที่สามารถปฏิเสธ/ยกเลิกออเดอร์ได้'
+                    );
+                    return;
+                  }
+                  const targetOrder = incomingOrder;
                   const id = incomingOrder?.id;
                   if (!id) {
                     setIncomingOrder(null);
@@ -1920,7 +1962,7 @@ export default function MerchantOrdersScreen() {
                   }
                   switchModalSafely(
                     () => setIncomingOrder(null),
-                    () => openRejectModal(id)
+                    () => openRejectModal(id, targetOrder)
                   );
                 }}
               >
@@ -1965,6 +2007,13 @@ export default function MerchantOrdersScreen() {
             <Text style={styles.rejectSub}>
               หากเมนูมีการตั้งสต็อก ระบบจะคืนจำนวนสต็อกให้อัตโนมัติทันที
             </Text>
+            {Boolean(rejectTargetOrder?.bundle_group_id) && (
+              <View style={styles.bundleRejectNote}>
+                <Text style={styles.bundleRejectNoteText}>
+                  🛍️ ออเดอร์นี้อยู่ในชุดสั่งพ่วงหลายร้าน การปฏิเสธจะยกเลิกเฉพาะส่วนของร้านคุณ ส่วนร้านอื่นในชุดยังจัดส่งต่อตามปกติ
+                </Text>
+              </View>
+            )}
             <View style={styles.reasonChipsWrap}>
               {REJECT_REASONS.map((r) => (
                 <TouchableOpacity
@@ -2727,6 +2776,36 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: MERCHANT_COLORS.textPrimary,
     marginBottom: 16,
+  },
+  bundlePill: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  bundlePillText: {
+    fontSize: 11,
+    color: '#9A3412',
+    ...makeFontStyle('800'),
+  },
+  bundleRejectNote: {
+    marginBottom: 12,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  bundleRejectNoteText: {
+    fontSize: 12,
+    color: '#9A3412',
+    lineHeight: 17,
+    ...makeFontStyle('700'),
   },
   scheduledTagBox: {
     marginTop: 8,

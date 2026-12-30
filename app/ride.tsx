@@ -2847,7 +2847,9 @@ export default function CustomerRideScreen() {
                   >
                     <TouchableOpacity
                       activeOpacity={0.8}
+                      disabled={rideCoinBelowMin || rideCoinBudgetFull}
                       onPress={() => {
+                        if (rideCoinBelowMin || rideCoinBudgetFull) return;
                         if (useRideCoin && rideCoinEligible) {
                           setUseRideCoin(false);
                         } else {
@@ -2855,7 +2857,10 @@ export default function CustomerRideScreen() {
                           setUseRideCoin(true);
                         }
                       }}
-                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                      style={[
+                        { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+                        (rideCoinBelowMin || rideCoinBudgetFull) && { opacity: 0.5 },
+                      ]}
                     >
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('800') }} numberOfLines={1}>

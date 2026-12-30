@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -125,6 +125,8 @@ export default function AdminManagementScreen() {
   const [formProvinceCodes, setFormProvinceCodes] = useState<string[]>(['41', '46']);
   const [formDistrictCodes, setFormDistrictCodes] = useState<string[]>(['4117', '4614']);
   const [savingAdmin, setSavingAdmin] = useState(false);
+  const togglingAdminIdRef = useRef<number | null>(null);
+  const [busyAdminId, setBusyAdminId] = useState<number | null>(null);
 
   // Owner Personal Bank Modal
   const [bankModalVisible, setBankModalVisible] = useState(false);
@@ -505,6 +507,9 @@ export default function AdminManagementScreen() {
   };
 
   const handleToggleActive = async (adm: AdminAccountRecord) => {
+    if (togglingAdminIdRef.current === adm.user_id) return;
+    togglingAdminIdRef.current = adm.user_id;
+    setBusyAdminId(adm.user_id);
     try {
       const updated = await AdminManagementService.toggleAdminActive(adminAccess, adm.user_id);
       showAlert(
@@ -514,6 +519,9 @@ export default function AdminManagementScreen() {
       await loadData();
     } catch (err: any) {
       showAlert('ข้อผิดพลาด', err?.message);
+    } finally {
+      togglingAdminIdRef.current = null;
+      setBusyAdminId(null);
     }
   };
 
@@ -780,21 +788,21 @@ export default function AdminManagementScreen() {
                 <Text style={[styles.feeItemValue, { color: '#15803D' }]}>100% เต็ม</Text>
               </View>
               <View style={styles.feeItem}>
-                <Text style={styles.feeItemLabel}>🍽️ ค่าส่งอาหาร (แบบ A ไหลลื่น):</Text>
+                <Text style={styles.feeItemLabel}>🍽️ ส่งอาหาร & พัสดุด่วน (มอเตอร์ไซค์):</Text>
                 <Text style={styles.feeItemValue}>
-                  เริ่ม 15 ฿ (+1฿/100ม. → +1฿/200ม. → +1฿/500ม. ถึง 30฿)
+                  เริ่ม {platformSettings.food_base_fare ?? 15} ฿ (7 ช่วง)
                 </Text>
               </View>
               <View style={styles.feeItem}>
-                <Text style={styles.feeItemLabel}>🛵 เรียกรถ/ซื้อของ/พัสดุ (มอเตอร์ไซค์):</Text>
+                <Text style={styles.feeItemLabel}>🛵 เรียกรถมอเตอร์ไซค์:</Text>
                 <Text style={styles.feeItemValue}>
-                  เริ่ม {platformSettings.ride_bike_base_fare ?? 20} ฿ (+{platformSettings.ride_bike_km_rate ?? 5} ฿/กม.)
+                  เริ่ม {platformSettings.ride_bike_base_fare ?? 20} ฿ (+{platformSettings.ride_bike_km_rate ?? 5}฿/กม.)
                 </Text>
               </View>
               <View style={styles.feeItem}>
-                <Text style={styles.feeItemLabel}>🚗 เรียกรถ/ซื้อของ/พัสดุ (รถยนต์):</Text>
+                <Text style={styles.feeItemLabel}>🚗 เรียกรถ & ส่งพัสดุ (รถยนต์):</Text>
                 <Text style={styles.feeItemValue}>
-                  เริ่ม {platformSettings.ride_car_base_fare ?? 35} ฿ (+{platformSettings.ride_car_km_rate ?? 10} ฿/กม.)
+                  เริ่ม {platformSettings.ride_car_base_fare ?? 35} ฿ (+{platformSettings.ride_car_km_rate ?? 10}฿/กม.)
                 </Text>
               </View>
               <View style={styles.feeItem}>
@@ -1033,7 +1041,11 @@ export default function AdminManagementScreen() {
                     <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(adm)}>
                       <Text style={styles.editBtnText}>แก้ไขข้อมูล / สิทธิ์ / โซน</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.toggleBtn} onPress={() => handleToggleActive(adm)}>
+                    <TouchableOpacity
+                      style={[styles.toggleBtn, busyAdminId === adm.user_id && { opacity: 0.6 }]}
+                      disabled={busyAdminId === adm.user_id}
+                      onPress={() => handleToggleActive(adm)}
+                    >
                       <Text style={styles.toggleBtnText}>{adm.is_active ? 'ระงับชั่วคราว' : 'เปิดใช้งาน'}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDeleteAdmin(adm)}>

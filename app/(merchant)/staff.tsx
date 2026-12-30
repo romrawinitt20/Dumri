@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -73,6 +73,9 @@ export default function MerchantStaffScreen() {
   const [branchScope, setBranchScope] = useState<MerchantBranchScope>('all');
   const [allowedBranchIds, setAllowedBranchIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
+  const savingStaffRef = useRef(false);
+  const deletingStaffRef = useRef(false);
+  const togglingStaffIdsRef = useRef<Set<number>>(new Set());
 
   // Bottom Sheets (Screenshots 4 & 5)
   const [roleSheetVisible, setRoleSheetVisible] = useState(false);
@@ -201,7 +204,7 @@ export default function MerchantStaffScreen() {
   };
 
   const handleSaveStaff = async () => {
-    if (!merchantId) return;
+    if (!merchantId || saving || savingStaffRef.current) return;
     if (!selectedRole) {
       showAlert('กรุณาเลือกตำแหน่ง', 'โปรดกด "+ เลือกตำแหน่ง" เพื่อกำหนดสิทธิ์พนักงาน');
       return;
@@ -210,6 +213,7 @@ export default function MerchantStaffScreen() {
       showAlert('ไม่สามารถกำหนดตำแหน่งนี้ได้', 'คุณสามารถเพิ่มพนักงานได้เฉพาะตำแหน่งที่ต่ำกว่าคุณเท่านั้น');
       return;
     }
+    savingStaffRef.current = true;
     setSaving(true);
     try {
       await MerchantStaffService.saveStaffMember(merchantId, {
@@ -235,12 +239,13 @@ export default function MerchantStaffScreen() {
     } catch (e: any) {
       showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาตรวจสอบข้อมูลอีกครั้ง');
     } finally {
+      savingStaffRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDeleteStaff = async (member: MerchantStaffMember) => {
-    if (!merchantId) return;
+    if (!merchantId || deletingStaffRef.current) return;
     if (!canManageTargetStaff(session.role, member.role_preset)) {
       showAlert('ไม่มีสิทธิ์ลบพนักงานรายนี้', 'สามารถลบได้เฉพาะตำแหน่งที่ต่ำกว่าคุณ');
       return;
@@ -254,9 +259,17 @@ export default function MerchantStaffScreen() {
           text: 'ยืนยันลบ',
           style: 'destructive',
           onPress: async () => {
-            await MerchantStaffService.deleteStaffMember(merchantId, member.id);
-            await loadData();
-            setView('list');
+            if (deletingStaffRef.current) return;
+            deletingStaffRef.current = true;
+            try {
+              await MerchantStaffService.deleteStaffMember(merchantId, member.id);
+              await loadData();
+              setView('list');
+            } catch (e: any) {
+              showAlert('ลบพนักงานไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+            } finally {
+              deletingStaffRef.current = false;
+            }
           },
         },
       ]
@@ -445,13 +458,20 @@ export default function MerchantStaffScreen() {
                         <DumriSwitch
                           value={member.status === 'active'}
                           onValueChange={async (val) => {
-                            if (!merchantId) return;
-                            const updated = await MerchantStaffService.toggleStaffStatus(
-                              merchantId,
-                              member.id,
-                              val
-                            );
-                            setStaffList(updated);
+                            if (!merchantId || togglingStaffIdsRef.current.has(member.id)) return;
+                            togglingStaffIdsRef.current.add(member.id);
+                            try {
+                              const updated = await MerchantStaffService.toggleStaffStatus(
+                                merchantId,
+                                member.id,
+                                val
+                              );
+                              setStaffList(updated);
+                            } catch (e: any) {
+                              showAlert('เปลี่ยนสถานะพนักงานไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+                            } finally {
+                              togglingStaffIdsRef.current.delete(member.id);
+                            }
                           }}
                         />
                       )}

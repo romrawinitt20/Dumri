@@ -420,7 +420,8 @@ export default function MerchantMenuScreen() {
   };
 
   const handleSavePromo = async () => {
-    if (!merchantId || savingPromo) return;
+    if (!can('can_edit_menu_catalog')) return;
+    if (!merchantId || savingPromoRef.current || savingPromo) return;
     if (!promoTitle.trim()) {
       showAlert('กรุณากรอกชื่อโปรโมชั่น', 'เช่น ลดทันที 20฿ เมื่อสั่งครบ 150฿');
       return;
@@ -454,6 +455,7 @@ export default function MerchantMenuScreen() {
         ? null
         : new Date(now.getTime() + Number(promoDurationDays) * 86400000).toISOString();
 
+    savingPromoRef.current = true;
     try {
       setSavingPromo(true);
       await PromotionService.savePromotion(
@@ -487,22 +489,28 @@ export default function MerchantMenuScreen() {
     } catch (e: any) {
       showAlert('บันทึกโปรโมชั่นไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingPromoRef.current = false;
       setSavingPromo(false);
     }
   };
 
   const handleDeletePromo = (p: StorePromotion) => {
-    if (!merchantId) return;
+    if (!can('can_edit_menu_catalog')) return;
+    if (!merchantId || deletingPromoRef.current) return;
     showAlert('ยืนยันการลบโปรโมชั่น', `ต้องการลบโปรโมชั่น "${p.title}" ถาวรหรือไม่?`, [
       { text: 'ยกเลิก', style: 'cancel' },
       {
         text: 'ลบโปรโมชั่น',
         style: 'destructive',
         onPress: async () => {
+          if (deletingPromoRef.current) return;
+          deletingPromoRef.current = true;
           try {
             await PromotionService.deletePromotion(p.id, merchantId);
           } catch (e: any) {
             showAlert('ลบไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+          } finally {
+            deletingPromoRef.current = false;
           }
         },
       },
@@ -671,12 +679,14 @@ export default function MerchantMenuScreen() {
   };
 
   const handleQuickCreateCategory = async () => {
-    if (!merchantId) return;
+    if (!can('can_edit_menu_catalog')) return;
+    if (!merchantId || savingCategoryRef.current) return;
     const clean = quickAddCatName.trim();
     if (!clean) {
       showAlert('กรุณากรอกชื่อหมวดหมู่', 'เช่น กาแฟเย็น, เมนูแนะนำ, ของทานเล่น');
       return;
     }
+    savingCategoryRef.current = true;
     try {
       const created = await MenuService.createCategory(merchantId, clean);
       setItemCategory(created.name);
@@ -684,16 +694,20 @@ export default function MerchantMenuScreen() {
       setQuickAddCatOpen(false);
     } catch (e: any) {
       showAlert('เพิ่มหมวดหมู่ไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      savingCategoryRef.current = false;
     }
   };
 
   const handleCreateCategory = async (overrideName?: string) => {
-    if (!merchantId) return;
+    if (!can('can_edit_menu_catalog')) return;
+    if (!merchantId || savingCategoryRef.current) return;
     const clean = String(overrideName ?? newCategoryName).trim();
     if (!clean) {
       showAlert('กรุณากรอกชื่อหมวดหมู่', 'เช่น กาแฟเย็น, ชา & โซดา, อาหารจานเดียว');
       return;
     }
+    savingCategoryRef.current = true;
     setSavingCategory(true);
     try {
       await MenuService.createCategory(merchantId, clean);
@@ -701,6 +715,7 @@ export default function MerchantMenuScreen() {
     } catch (e: any) {
       showAlert('เพิ่มหมวดหมู่ไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingCategoryRef.current = false;
       setSavingCategory(false);
     }
   };
@@ -744,8 +759,15 @@ export default function MerchantMenuScreen() {
 
   const savingItemRef = useRef(false);
   const savingGroupRef = useRef(false);
+  const savingPromoRef = useRef(false);
+  const savingCategoryRef = useRef(false);
+  const deletingItemRef = useRef(false);
+  const deletingPromoRef = useRef(false);
+  const deletingGroupRef = useRef(false);
+  const busyItemStockIdsRef = useRef<Set<number>>(new Set());
 
   const handleSaveItem = async () => {
+    if (!can('can_edit_menu_catalog')) return;
     if (!merchantId || savingItemRef.current) return;
     const cleanName = itemName.trim();
     const numericPrice = Number(itemPrice);
@@ -798,7 +820,8 @@ export default function MerchantMenuScreen() {
   };
 
   const handleDeleteItem = async () => {
-    if (!editingItem || !merchantId) return;
+    if (!can('can_edit_menu_catalog')) return;
+    if (!editingItem || !merchantId || deletingItemRef.current) return;
     showAlert(
       'ยืนยันลบเมนู',
       `ต้องการลบเมนู "${editingItem.name}" ออกจากร้านใช่หรือไม่?`,
@@ -808,8 +831,16 @@ export default function MerchantMenuScreen() {
           text: 'ยืนยันลบ',
           style: 'destructive',
           onPress: async () => {
-            await MenuService.deleteMenuItem(editingItem.id, merchantId);
-            setItemModalVisible(false);
+            if (deletingItemRef.current) return;
+            deletingItemRef.current = true;
+            try {
+              await MenuService.deleteMenuItem(editingItem.id, merchantId);
+              setItemModalVisible(false);
+            } catch (e: any) {
+              showAlert('ลบเมนูไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+            } finally {
+              deletingItemRef.current = false;
+            }
           },
         },
       ]
@@ -834,19 +865,27 @@ export default function MerchantMenuScreen() {
       );
       return;
     }
-    const isTrackedOutOfStock =
-      nextVal && Boolean(item.track_stock) && Number(item.stock_quantity || 0) <= 0;
-    if (isTrackedOutOfStock) {
-      const restockQty = Math.max(10, Number((item as any).daily_quota || 10));
-      await MenuService.adjustStock(item.id, restockQty, merchantId);
-      await MenuService.toggleAvailability(item.id, true, merchantId);
-      showAlert(
-        'เติมสต็อกอัตโนมัติและเปิดขายแล้ว',
-        `เมนู "${item.name}" เดิมมีสต็อก 0 ระบบจึงเติมสต็อกให้อัตโนมัติเป็น ${restockQty} รายการ และเปิดขายเรียบร้อยแล้วครับ`
-      );
-      return;
+    if (busyItemStockIdsRef.current.has(item.id)) return;
+    busyItemStockIdsRef.current.add(item.id);
+    try {
+      const isTrackedOutOfStock =
+        nextVal && Boolean(item.track_stock) && Number(item.stock_quantity || 0) <= 0;
+      if (isTrackedOutOfStock) {
+        const restockQty = Math.max(10, Number((item as any).daily_quota || 10));
+        await MenuService.adjustStock(item.id, restockQty, merchantId);
+        await MenuService.toggleAvailability(item.id, true, merchantId);
+        showAlert(
+          'เติมสต็อกอัตโนมัติและเปิดขายแล้ว',
+          `เมนู "${item.name}" เดิมมีสต็อก 0 ระบบจึงเติมสต็อกให้อัตโนมัติเป็น ${restockQty} รายการ และเปิดขายเรียบร้อยแล้วครับ`
+        );
+        return;
+      }
+      await MenuService.toggleAvailability(item.id, nextVal, merchantId);
+    } catch (e: any) {
+      showAlert('อัปเดตสถานะเมนูไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      busyItemStockIdsRef.current.delete(item.id);
     }
-    await MenuService.toggleAvailability(item.id, nextVal, merchantId);
   };
 
   const handleMoveItem = async (itemId: number, direction: -1 | 1) => {
@@ -866,8 +905,10 @@ export default function MerchantMenuScreen() {
   };
 
   const handleRenameCategory = async () => {
-    if (!renamingCategory || !renameValue.trim() || !merchantId) return;
+    if (!can('can_edit_menu_catalog')) return;
+    if (!renamingCategory || !renameValue.trim() || !merchantId || savingCategoryRef.current) return;
     const targetName = renameValue.trim();
+    savingCategoryRef.current = true;
     try {
       await MenuService.renameCategory(merchantId, renamingCategory, targetName);
       setRenamingCategory(null);
@@ -875,6 +916,8 @@ export default function MerchantMenuScreen() {
       showAlert('บันทึกสำเร็จ', `เปลี่ยนชื่อหมวดหมู่เป็น "${targetName}" เรียบร้อยแล้ว`);
     } catch (e: any) {
       showAlert('เปลี่ยนชื่อไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      savingCategoryRef.current = false;
     }
   };
 
@@ -967,6 +1010,7 @@ export default function MerchantMenuScreen() {
   };
 
   const handleSaveGroup = async () => {
+    if (!can('can_edit_menu_catalog')) return;
     if (!merchantId || savingGroupRef.current) return;
     if (!groupName.trim()) {
       showAlert('กรุณากรอกชื่อกลุ่มตัวเลือก', 'เช่น ระดับความหวาน, ท็อปปิ้งเสริม');
@@ -2116,7 +2160,8 @@ export default function MerchantMenuScreen() {
                 <TouchableOpacity
                   style={styles.deleteBtn}
                   onPress={() => {
-                    if (!merchantId) return;
+                    if (!can('can_edit_menu_catalog')) return;
+                    if (!merchantId || deletingGroupRef.current) return;
                     showAlert(
                       'ยืนยันลบกลุ่มตัวเลือก',
                       `ต้องการลบกลุ่มตัวเลือก "${editingGroup.name}" ใช่หรือไม่?`,
@@ -2126,9 +2171,17 @@ export default function MerchantMenuScreen() {
                           text: 'ยืนยันลบ',
                           style: 'destructive',
                           onPress: async () => {
-                            await MenuService.deleteOptionGroup(editingGroup.id, merchantId);
-                            resetOptionRowEdit();
-                            setGroupModalVisible(false);
+                            if (deletingGroupRef.current) return;
+                            deletingGroupRef.current = true;
+                            try {
+                              await MenuService.deleteOptionGroup(editingGroup.id, merchantId);
+                              resetOptionRowEdit();
+                              setGroupModalVisible(false);
+                            } catch (e: any) {
+                              showAlert('ลบกลุ่มตัวเลือกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+                            } finally {
+                              deletingGroupRef.current = false;
+                            }
                           },
                         },
                       ]

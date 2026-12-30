@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -73,6 +73,7 @@ export default function MerchantReviewsScreen() {
   const [replyTarget, setReplyTarget] = useState<DemoReview | null>(null);
   const [replyText, setReplyText] = useState('');
   const [submittingReply, setSubmittingReply] = useState(false);
+  const submittingReplyRef = useRef(false);
 
   // Detail & Report Modals
   const [detailReview, setDetailReview] = useState<DemoReview | null>(null);
@@ -249,12 +250,13 @@ export default function MerchantReviewsScreen() {
   }, [filteredReviews]);
 
   const handleSubmitReply = async () => {
-    if (!replyTarget) return;
+    if (!replyTarget || submittingReplyRef.current || submittingReply) return;
     const cleanReply = replyText.trim();
     if (!cleanReply) {
       showAlert('กรุณากรอกข้อความ', 'โปรดพิมพ์ข้อความตอบกลับลูกค้า');
       return;
     }
+    submittingReplyRef.current = true;
     setSubmittingReply(true);
     try {
       const repliedIso = new Date().toISOString();
@@ -290,6 +292,7 @@ export default function MerchantReviewsScreen() {
     } catch (e: any) {
       showAlert('ส่งไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      submittingReplyRef.current = false;
       setSubmittingReply(false);
     }
   };

@@ -459,7 +459,7 @@ export function SuperAdminFeeSettingsModal({
   const showDeliverySections = activeTab === 'all' || activeTab === 'delivery';
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}

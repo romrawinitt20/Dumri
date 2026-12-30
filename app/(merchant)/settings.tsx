@@ -121,6 +121,12 @@ export default function MerchantSettingsScreen() {
   const [branches, setBranches] = useState<MerchantBranch[]>([]);
   const [staffList, setStaffList] = useState<MerchantStaffMember[]>([]);
   const [myChangeRequests, setMyChangeRequests] = useState<MerchantProfileChangeRequest[]>([]);
+  const canViewBankChangeRequests = isOwner && can('edit_bank_account');
+  const savingOrderSettingsRef = useRef(false);
+  const creatingBranchRef = useRef(false);
+  const switchingAccountRef = useRef(false);
+  const savingPinRef = useRef(false);
+  const [savingPin, setSavingPin] = useState(false);
 
   // Modals
   const [orderSettingsVisible, setOrderSettingsVisible] = useState(false);
@@ -240,13 +246,24 @@ export default function MerchantSettingsScreen() {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (!canViewBankChangeRequests) {
+      setMyChangeRequests((prev) => (prev.length === 0 ? prev : []));
+    }
+  }, [canViewBankChangeRequests]);
+
   const activeBranch =
     branches.find((b) => b.id === session.activeBranchId) || branches[0] || null;
   const accessibleBranches = branches.filter((b) => canAccessBranch(session, b.id));
   const activeRoleMeta = MERCHANT_ROLE_LABELS[session.role];
 
   const handleSaveOrderSettings = async () => {
-    if (!activeBranch || !merchantId) return;
+    if (!can('can_toggle_open_hours')) {
+      showAlert('ไม่มีสิทธิ์เข้าถึง', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์เปิด-ปิดร้านเท่านั้น');
+      return;
+    }
+    if (!activeBranch || !merchantId || savingOrderSettingsRef.current) return;
+    savingOrderSettingsRef.current = true;
     setSavingOrderSettings(true);
     try {
       const parsedMin = clampMerchantPrepMinutes(prepMinInput);
@@ -264,7 +281,10 @@ export default function MerchantSettingsScreen() {
       setBranches(updated);
       setOrderSettingsVisible(false);
       showAlert('บันทึกสำเร็จ', 'อัปเดตตั้งค่าคำสั่งซื้อเรียบร้อยแล้ว');
+    } catch (e: any) {
+      showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingOrderSettingsRef.current = false;
       setSavingOrderSettings(false);
     }
   };
@@ -275,10 +295,12 @@ export default function MerchantSettingsScreen() {
       showAlert('สงวนสิทธิ์เจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่สามารถเพิ่มสาขาใหม่ได้');
       return;
     }
+    if (creatingBranchRef.current) return;
     if (!newBranchName.trim()) {
       showAlert('กรุณากรอกชื่อสาขา', 'เช่น Dum-Ri Coffee (สาขาศรีธาตุ)');
       return;
     }
+    creatingBranchRef.current = true;
     setCreatingBranch(true);
     try {
       const created = await MerchantStaffService.createBranch(merchantId, {
@@ -295,16 +317,18 @@ export default function MerchantSettingsScreen() {
     } catch (e: any) {
       showAlert('เพิ่มสาขาไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      creatingBranchRef.current = false;
       setCreatingBranch(false);
     }
   };
 
   const handleConfirmAccountSwitch = async () => {
-    if (!selectedSwitchTarget || !merchantId) return;
+    if (!selectedSwitchTarget || !merchantId || switchingAccountRef.current) return;
     if (pinInput.replace(/\D/g, '').length < 4) {
       showAlert('กรุณากรอกรหัส PIN', 'โปรดกรอกรหัส PIN 4 หลักเพื่อยืนยันตัวตน');
       return;
     }
+    switchingAccountRef.current = true;
     setSwitchingAccount(true);
     try {
       if (selectedSwitchTarget === 'owner') {
@@ -330,12 +354,19 @@ export default function MerchantSettingsScreen() {
     } catch (e: any) {
       showAlert('ยืนยันตัวตนไม่สำเร็จ', e?.message || 'รหัส PIN ไม่ถูกต้อง');
     } finally {
+      switchingAccountRef.current = false;
       setSwitchingAccount(false);
     }
   };
 
   const handleSaveOwnerPin = async () => {
-    if (!merchantId) return;
+    if (!isOwner) {
+      showAlert('สงวนสิทธิ์เจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่สามารถตั้งหรือเปลี่ยนรหัส PIN ได้');
+      return;
+    }
+    if (!merchantId || savingPinRef.current) return;
+    savingPinRef.current = true;
+    setSavingPin(true);
     try {
       await MerchantStaffService.setOwnerPin(merchantId, newOwnerPin);
       setNewOwnerPin('');
@@ -343,6 +374,9 @@ export default function MerchantSettingsScreen() {
       showAlert('ตั้งรหัส PIN สำเร็จ', 'บันทึกรหัส PIN เจ้าของร้านใหม่เรียบร้อยแล้ว');
     } catch (e: any) {
       showAlert('ไม่สามารถตั้งรหัส PIN ได้', e?.message || 'กรุณากรอกตัวเลข 4–6 หลัก');
+    } finally {
+      savingPinRef.current = false;
+      setSavingPin(false);
     }
   };
 
@@ -433,10 +467,12 @@ export default function MerchantSettingsScreen() {
       label: 'คำขอของฉัน',
       icon: 'book',
       onPress: () => {
-        if (merchantId) {
+        if (merchantId && canViewBankChangeRequests) {
           MerchantProfileService.getMyChangeRequests(merchantId)
             .then(setMyChangeRequests)
             .catch(() => {});
+        } else {
+          setMyChangeRequests([]);
         }
         setRequestsModalVisible(true);
       },
@@ -1033,8 +1069,14 @@ export default function MerchantSettingsScreen() {
                       value={newOwnerPin}
                       onChangeText={(v) => setNewOwnerPin(v.replace(/[^0-9]/g, ''))}
                     />
-                    <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveOwnerPin}>
-                      <Text style={styles.primaryBtnText}>บันทึกรหัส PIN เจ้าของร้าน</Text>
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, savingPin && { opacity: 0.6 }]}
+                      onPress={handleSaveOwnerPin}
+                      disabled={savingPin}
+                    >
+                      <Text style={styles.primaryBtnText}>
+                        {savingPin ? 'กำลังบันทึก...' : 'บันทึกรหัส PIN เจ้าของร้าน'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 ) : (
@@ -1067,66 +1109,74 @@ export default function MerchantSettingsScreen() {
               </TouchableOpacity>
             </View>
             <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
-                  คำขอเปลี่ยนบัญชี / ข้อมูลสำคัญ ({myChangeRequests.length})
-                </Text>
-                {isOwner && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      setRequestsModalVisible(false);
-                      router.push('/(merchant)/profile?section=bank_kyc' as any);
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309' }}>
-                      + ยื่นคำขอใหม่
+              {canViewBankChangeRequests ? (
+                <>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                      คำขอเปลี่ยนบัญชี / ข้อมูลสำคัญ ({myChangeRequests.length})
                     </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-              {myChangeRequests.length === 0 ? (
-                <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 12 }}>
-                  ยังไม่มีประวัติคำขอแก้ไขข้อมูลบัญชีธนาคารหรือข้อมูลสำคัญ
-                </Text>
-              ) : (
-                myChangeRequests.map((req) => (
-                  <View key={req.id} style={styles.branchPickRow}>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={styles.branchPickName}>
-                        {req.requested_data.bank_name} • {req.requested_data.bank_account}
-                      </Text>
-                      <Text style={styles.branchPickSub}>
-                        {req.requested_data.bank_account_name || req.requested_data.owner_name}
-                      </Text>
-                      {req.status === 'rejected' && req.rejection_reason ? (
-                        <Text style={{ fontSize: 11.5, color: '#DC2626', marginTop: 2 }}>
-                          เหตุผล: {req.rejection_reason}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View
-                      style={[
-                        styles.activePill,
-                        req.status === 'pending' && { backgroundColor: '#FEF3C7' },
-                        req.status === 'rejected' && { backgroundColor: '#FEE2E2' },
-                      ]}
+                    <TouchableOpacity
+                      onPress={() => {
+                        setRequestsModalVisible(false);
+                        router.push('/(merchant)/profile?section=bank_kyc' as any);
+                      }}
                     >
-                      <Text
-                        style={[
-                          styles.activePillText,
-                          req.status === 'pending' && { color: '#92400E' },
-                          req.status === 'rejected' && { color: '#991B1B' },
-                        ]}
-                      >
-                        {req.status === 'pending'
-                          ? 'รออนุมัติ'
-                          : req.status === 'approved'
-                          ? 'อนุมัติแล้ว'
-                          : 'ไม่อนุมัติ'}
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309' }}>
+                        + ยื่นคำขอใหม่
                       </Text>
-                    </View>
+                    </TouchableOpacity>
                   </View>
-                ))
+                  {myChangeRequests.length === 0 ? (
+                    <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 12 }}>
+                      ยังไม่มีประวัติคำขอแก้ไขข้อมูลบัญชีธนาคารหรือข้อมูลสำคัญ
+                    </Text>
+                  ) : (
+                    myChangeRequests.map((req) => (
+                      <View key={req.id} style={styles.branchPickRow}>
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.branchPickName}>
+                            {req.requested_data.bank_name} • {req.requested_data.bank_account}
+                          </Text>
+                          <Text style={styles.branchPickSub}>
+                            {req.requested_data.bank_account_name || req.requested_data.owner_name}
+                          </Text>
+                          {req.status === 'rejected' && req.rejection_reason ? (
+                            <Text style={{ fontSize: 11.5, color: '#DC2626', marginTop: 2 }}>
+                              เหตุผล: {req.rejection_reason}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View
+                          style={[
+                            styles.activePill,
+                            req.status === 'pending' && { backgroundColor: '#FEF3C7' },
+                            req.status === 'rejected' && { backgroundColor: '#FEE2E2' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.activePillText,
+                              req.status === 'pending' && { color: '#92400E' },
+                              req.status === 'rejected' && { color: '#991B1B' },
+                            ]}
+                          >
+                            {req.status === 'pending'
+                              ? 'รออนุมัติ'
+                              : req.status === 'approved'
+                              ? 'อนุมัติแล้ว'
+                              : 'ไม่อนุมัติ'}
+                          </Text>
+                        </View>
+                      </View>
+                    ))
+                  )}
+                </>
+              ) : (
+                <View style={styles.branchPickRow}>
+                  <Text style={{ fontSize: 12.5, color: '#64748B', lineHeight: 18 }}>
+                    🔒 ประวัติคำขอเปลี่ยนบัญชีธนาคารและข้อมูลสำคัญ (KYC) สงวนสิทธิ์เฉพาะเจ้าของร้านเท่านั้น
+                  </Text>
+                </View>
               )}
 
               <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A', marginTop: 12, marginBottom: 8 }}>

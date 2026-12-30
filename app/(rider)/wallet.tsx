@@ -95,7 +95,7 @@ registerScreenCacheClearer('riderWalletCache', () => {
 
 const DEFAULT_PLATFORM_PROMPTPAY: PlatformPromptPayTarget = {
   bankName: 'พร้อมเพย์บัญชีกลาง DUMRI',
-  promptPayId: '0637249191',
+  promptPayId: '',
   accountName: 'บริษัท ดำริ เดลิเวอรี (DUMRI Platform)',
 };
 
@@ -180,6 +180,7 @@ export default function RiderWalletScreen() {
   const [platformPromptPay, setPlatformPromptPay] = useState<PlatformPromptPayTarget>(
     initialWalletSnap?.platformPromptPay ?? DEFAULT_PLATFORM_PROMPTPAY
   );
+  const hasPlatformPromptPay = Boolean(platformPromptPay.promptPayId.trim());
 
   // Instant 0฿ Earnings -> Credit Transfer Modal
   const [showTransferModal, setShowTransferModal] = useState(false);
@@ -803,6 +804,13 @@ export default function RiderWalletScreen() {
   };
 
   const handlePickTopUpSlip = async () => {
+    if (!hasPlatformPromptPay) {
+      showAlert(
+        'ยังไม่มีบัญชีพร้อมเพย์แพลตฟอร์ม',
+        'กรุณากด "โหลดบัญชีพร้อมเพย์แพลตฟอร์มอีกครั้ง" ก่อนแนบสลิปโอนเงินครับ'
+      );
+      return;
+    }
     try {
       const asset = await pickImageWithSourceChoice({
         title: 'แนบสลิปเติมเครดิต',
@@ -869,6 +877,13 @@ export default function RiderWalletScreen() {
         creditBalance < 0
           ? 'กรุณาระบุยอดโอนคืนตั้งแต่ ฿1 ถึง ฿50,000 บาทครับ'
           : 'กรุณาระบุยอดเติมเครดิตตั้งแต่ ฿20 ถึง ฿50,000 บาทครับ'
+      );
+      return;
+    }
+    if (!hasPlatformPromptPay) {
+      showAlert(
+        'ยังไม่มีบัญชีพร้อมเพย์แพลตฟอร์ม',
+        'ไม่สามารถส่งสลิปเติมเงินได้จนกว่าจะโหลดข้อมูลบัญชีพร้อมเพย์แพลตฟอร์มสำเร็จ กรุณากดโหลดใหม่อีกครั้งครับ'
       );
       return;
     }
@@ -2036,14 +2051,63 @@ export default function RiderWalletScreen() {
 
               {Number(topUpAmount) >= (creditBalance < 0 ? 1 : 20) && (
                 <View style={{ marginVertical: 10 }}>
-                  <PromptPayQRCodeCard
-                    amount={Number(topUpAmount)}
-                    promptpayId={platformPromptPay.promptPayId}
-                    recipientName={platformPromptPay.accountName}
-                    bankName={platformPromptPay.bankName}
-                    orderNo={`TOPUP-RIDER-${riderId}`}
-                    showSaveButton={true}
-                  />
+                  {hasPlatformPromptPay ? (
+                    <PromptPayQRCodeCard
+                      amount={Number(topUpAmount)}
+                      promptpayId={platformPromptPay.promptPayId}
+                      recipientName={platformPromptPay.accountName}
+                      bankName={platformPromptPay.bankName}
+                      orderNo={`TOPUP-RIDER-${riderId}`}
+                      showSaveButton={true}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        backgroundColor: '#FEF2F2',
+                        borderWidth: 1,
+                        borderColor: '#FCA5A5',
+                        borderRadius: 12,
+                        padding: 14,
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: '800',
+                          color: '#991B1B',
+                          textAlign: 'center',
+                        }}
+                      >
+                        กำลังโหลดหรือยังไม่พบบัญชีพร้อมเพย์แพลตฟอร์ม
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: '#7F1D1D',
+                          textAlign: 'center',
+                          lineHeight: 18,
+                        }}
+                      >
+                        เพื่อความปลอดภัยของยอดโอน ระบบจะแสดง QR และเปิดให้แนบสลิปเมื่อโหลดบัญชีกลางจากเซิร์ฟเวอร์สำเร็จเท่านั้น
+                      </Text>
+                      <TouchableOpacity
+                        style={{
+                          backgroundColor: '#FACC15',
+                          borderRadius: 10,
+                          paddingHorizontal: 14,
+                          paddingVertical: 10,
+                        }}
+                        onPress={() => void loadWalletData()}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={{ fontSize: 12.5, fontWeight: '900', color: '#0F172A' }}>
+                          โหลดบัญชีพร้อมเพย์แพลตฟอร์มอีกครั้ง
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </View>
               )}
 
@@ -2052,14 +2116,24 @@ export default function RiderWalletScreen() {
                 style={{
                   borderWidth: 1.5,
                   borderStyle: 'dashed',
-                  borderColor: topUpSlipUri ? '#16A34A' : '#94A3B8',
-                  backgroundColor: topUpSlipUri ? '#F0FDF4' : '#F8FAFC',
+                  borderColor: !hasPlatformPromptPay
+                    ? '#CBD5E1'
+                    : topUpSlipUri
+                    ? '#16A34A'
+                    : '#94A3B8',
+                  backgroundColor: !hasPlatformPromptPay
+                    ? '#F1F5F9'
+                    : topUpSlipUri
+                    ? '#F0FDF4'
+                    : '#F8FAFC',
                   borderRadius: 12,
                   padding: 14,
                   alignItems: 'center',
                   marginBottom: 10,
+                  opacity: hasPlatformPromptPay ? 1 : 0.6,
                 }}
                 onPress={handlePickTopUpSlip}
+                disabled={!hasPlatformPromptPay || submittingTopUp}
                 activeOpacity={0.8}
               >
                 {topUpSlipUri ? (
@@ -2075,7 +2149,9 @@ export default function RiderWalletScreen() {
                   </>
                 ) : (
                   <Text style={{ fontSize: 13, fontWeight: '800', color: '#1E293B' }}>
-                    📷 แตะเพื่ออัปโหลดรูปสลิปโอนเงินพร้อมเพย์
+                    {hasPlatformPromptPay
+                      ? '📷 แตะเพื่ออัปโหลดรูปสลิปโอนเงินพร้อมเพย์'
+                      : '🔒 รอโหลดบัญชีพร้อมเพย์แพลตฟอร์มก่อนแนบสลิป'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -2100,10 +2176,10 @@ export default function RiderWalletScreen() {
                 <TouchableOpacity
                   style={[
                     styles.modalConfirmBtn,
-                    (!topUpSlipUri || submittingTopUp) && { opacity: 0.55 },
+                    (!hasPlatformPromptPay || !topUpSlipUri || submittingTopUp) && { opacity: 0.55 },
                   ]}
                   onPress={handleSubmitTopUp}
-                  disabled={!topUpSlipUri || submittingTopUp}
+                  disabled={!hasPlatformPromptPay || !topUpSlipUri || submittingTopUp}
                 >
                   {submittingTopUp ? (
                     <ActivityIndicator color="#000000" size="small" />

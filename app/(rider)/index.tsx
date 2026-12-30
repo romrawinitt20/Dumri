@@ -14,6 +14,7 @@ import {
   Modal,
   Image,
   Linking,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -43,6 +44,7 @@ import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { calculateDistanceKm } from '../../src/utils/pricing';
 import { showAlert } from '../../src/utils/alert';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { launchGoogleMapsGpsNavigation } from '../../src/utils/navigationHelper';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import {
@@ -309,6 +311,18 @@ export default function RiderHomeScreen() {
   );
   const [laundryBusyKey, setLaundryBusyKey] = useState<string | null>(null);
   const laundryMutatingRef = useRef(false);
+  const isCancellingLaundryRef = useRef(false);
+  const [cancelLaundryTarget, setCancelLaundryTarget] = useState<{
+    order: LaundryOrder;
+    leg: 'leg1' | 'leg2';
+  } | null>(null);
+  const [cancelLaundryReason, setCancelLaundryReason] = useState('');
+  const LAUNDRY_CANCEL_PRESETS = [
+    'รถเสีย / ยางรั่ว',
+    'ร้านซักปิด / ติดต่อไม่ได้',
+    'ลูกค้าติดต่อไม่ได้',
+    'เหตุฉุกเฉินส่วนตัว',
+  ];
 
   const riderJobPhase = useMemo(
     () => resolveRiderJobPhase(activeRiderOrders, laundryActiveLegs),
@@ -1304,17 +1318,22 @@ export default function RiderHomeScreen() {
     try {
       if (Platform.OS !== 'web') {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
-        if (perm.granted) {
-          const camRes = await ImagePicker.launchCameraAsync({
-            mediaTypes: ImagePicker.MediaTypeOptions.Images,
-            quality: 0.7,
-            base64: true,
-          });
-          if (!camRes.canceled && camRes.assets?.[0]) {
-            return { uri: camRes.assets[0].uri, base64: camRes.assets[0].base64 || null };
-          }
+        if (!perm.granted) {
+          showAlert(
+            'จำเป็นต้องเปิดสิทธิ์กล้องถ่ายภาพ 📸',
+            'เพื่อเป็นหลักฐานสดในการรับ-ส่งผ้าตามกฎข้อ 36 ระบบไม่อนุญาตให้เลือกรูปเก่าจากคลัง กรุณาอนุญาตสิทธิ์กล้องถ่ายภาพในการตั้งค่าเครื่องครับ'
+          );
           return null;
         }
+        const camRes = await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          quality: 0.7,
+          base64: true,
+        });
+        if (!camRes.canceled && camRes.assets?.[0]) {
+          return { uri: camRes.assets[0].uri, base64: camRes.assets[0].base64 || null };
+        }
+        return null;
       }
       const libPerm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!libPerm.granted) {
@@ -1365,37 +1384,45 @@ export default function RiderHomeScreen() {
 
   const handleCancelLaundryLeg = (order: LaundryOrder, leg: 'leg1' | 'leg2') => {
     if (!riderId) return;
-    showAlert(
-      'ยืนยันยกเลิกขางานซัก-อบผ้า',
-      `ต้องการยกเลิกการรับงานซัก-อบผ้า #${order.order_no || order.id} (${leg === 'leg1' ? 'ขาที่ 1 รับผ้าจากลูกค้า' : 'ขาที่ 2 ส่งผ้าสะอาดคืนลูกค้า'}) เพื่อให้ระบบเปิดให้ไรเดอร์ท่านอื่นรับแทนทันทีใช่หรือไม่?`,
-      [
-        { text: 'วิ่งงานต่อ', style: 'cancel' },
-        {
-          text: 'ยืนยันยกเลิกขางาน',
-          style: 'destructive',
-          onPress: async () => {
-            if (laundryMutatingRef.current) return;
-            const busyKey = `cancel-${leg}-${order.id}`;
-            laundryMutatingRef.current = true;
-            try {
-              setLaundryBusyKey(busyKey);
-              await LaundryService.riderCancelLeg(
-                order.id,
-                leg,
-                'ไรเดอร์ขอยกเลิกขางานก่อนรับผ้า ระบบกระจายงานให้ไรเดอร์คนใหม่'
-              );
-              await loadAvailableJobs();
-              showQuickToast('ยกเลิกขางานและคืนเข้าคิวกลางเรียบร้อยแล้ว', 'success', 2000);
-            } catch (err: any) {
-              showAlert('ยกเลิกไม่สำเร็จ', err?.message || 'ไม่สามารถยกเลิกขางานนี้ได้');
-            } finally {
-              laundryMutatingRef.current = false;
-              setLaundryBusyKey(null);
-            }
-          },
-        },
-      ]
-    );
+    setCancelLaundryReason('');
+    setCancelLaundryTarget({ order, leg });
+  };
+
+  const handleConfirmCancelLaundryLeg = async () => {
+    if (
+      !riderId ||
+      !cancelLaundryTarget ||
+      isCancellingLaundryRef.current ||
+      laundryMutatingRef.current
+    ) {
+      return;
+    }
+    const trimmedReason = cancelLaundryReason.trim();
+    if (trimmedReason.length < 3) {
+      showAlert(
+        'กรุณาระบุเหตุผลการยกเลิก',
+        'ตามกฎข้อ 26 กรุณาเลือกหรือกรอกเหตุผลการยกเลิกขางานอย่างน้อย 3 ตัวอักษรครับ'
+      );
+      return;
+    }
+    const { order, leg } = cancelLaundryTarget;
+    const busyKey = `cancel-${leg}-${order.id}`;
+    isCancellingLaundryRef.current = true;
+    laundryMutatingRef.current = true;
+    try {
+      setLaundryBusyKey(busyKey);
+      await LaundryService.riderCancelLeg(order.id, leg, trimmedReason);
+      setCancelLaundryTarget(null);
+      setCancelLaundryReason('');
+      await loadAvailableJobs();
+      showQuickToast('ยกเลิกขางานและคืนเข้าคิวกลางเรียบร้อยแล้ว', 'success', 2000);
+    } catch (err: any) {
+      showAlert('ยกเลิกไม่สำเร็จ', err?.message || 'ไม่สามารถยกเลิกขางานนี้ได้');
+    } finally {
+      isCancellingLaundryRef.current = false;
+      laundryMutatingRef.current = false;
+      setLaundryBusyKey(null);
+    }
   };
 
   const handleLaundryLeg1Pickup = async (order: LaundryOrder) => {
@@ -1971,16 +1998,16 @@ export default function RiderHomeScreen() {
                         <TouchableOpacity
                           style={styles.laundryUtilityBtn}
                           onPress={() => {
-                            const query =
-                              order.shop_lat && order.shop_lng
-                                ? `${order.shop_lat},${order.shop_lng}`
-                                : encodeURIComponent(order.shop_address || order.shop_name || 'DUMRI');
-                            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
-                            if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                              window.open(mapUrl, '_blank', 'noopener,noreferrer');
-                            } else {
-                              Linking.openURL(mapUrl).catch(() => {});
-                            }
+                            void launchGoogleMapsGpsNavigation(
+                              {
+                                lat: order.shop_lat,
+                                lng: order.shop_lng,
+                                name: order.shop_name,
+                                address: order.shop_address,
+                              },
+                              null,
+                              activeVehicleMode === 'car' ? 'car' : 'bike'
+                            );
                           }}
                           activeOpacity={0.8}
                         >
@@ -1989,16 +2016,16 @@ export default function RiderHomeScreen() {
                         <TouchableOpacity
                           style={styles.laundryUtilityBtn}
                           onPress={() => {
-                            const query =
-                              order.pickup_lat && order.pickup_lng
-                                ? `${order.pickup_lat},${order.pickup_lng}`
-                                : encodeURIComponent(order.pickup_address || 'DUMRI');
-                            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
-                            if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                              window.open(mapUrl, '_blank', 'noopener,noreferrer');
-                            } else {
-                              Linking.openURL(mapUrl).catch(() => {});
-                            }
+                            void launchGoogleMapsGpsNavigation(
+                              {
+                                lat: order.pickup_lat,
+                                lng: order.pickup_lng,
+                                name: order.customer_name,
+                                address: order.pickup_address,
+                              },
+                              null,
+                              activeVehicleMode === 'car' ? 'car' : 'bike'
+                            );
                           }}
                           activeOpacity={0.8}
                         >
@@ -2010,19 +2037,23 @@ export default function RiderHomeScreen() {
                         style={styles.laundryUtilityBtn}
                         onPress={() => {
                           const goCustomerPickup = order.leg1_status === 'assigned';
-                          const targetLat = goCustomerPickup ? order.pickup_lat : order.shop_lat;
-                          const targetLng = goCustomerPickup ? order.pickup_lng : order.shop_lng;
-                          const targetAddr = goCustomerPickup ? order.pickup_address : order.shop_address;
-                          const query =
-                            targetLat && targetLng
-                              ? `${targetLat},${targetLng}`
-                              : encodeURIComponent(targetAddr || 'DUMRI');
-                          const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
-                          if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                            window.open(mapUrl, '_blank', 'noopener,noreferrer');
-                          } else {
-                            Linking.openURL(mapUrl).catch(() => {});
-                          }
+                          void launchGoogleMapsGpsNavigation(
+                            goCustomerPickup
+                              ? {
+                                  lat: order.pickup_lat,
+                                  lng: order.pickup_lng,
+                                  name: order.customer_name,
+                                  address: order.pickup_address,
+                                }
+                              : {
+                                  lat: order.shop_lat,
+                                  lng: order.shop_lng,
+                                  name: order.shop_name,
+                                  address: order.shop_address,
+                                },
+                            null,
+                            activeVehicleMode === 'car' ? 'car' : 'bike'
+                          );
                         }}
                         activeOpacity={0.8}
                       >
@@ -2914,6 +2945,174 @@ export default function RiderHomeScreen() {
               <Text style={styles.safetyLockNoteText}>
                 กฎความปลอดภัย: ระหว่างจัดส่งออเดอร์ระบบจะล็อกไม่ให้สลับคันขับกลางทาง ต้องส่งมอบงานให้เสร็จสิ้นก่อน
               </Text>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Rule #26: Mandatory Cancel Reason Modal for Laundry Leg */}
+      <Modal
+        visible={Boolean(cancelLaundryTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isCancellingLaundryRef.current) {
+            setCancelLaundryTarget(null);
+            setCancelLaundryReason('');
+          }
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 18,
+              padding: 20,
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+            }}
+          >
+            <Text style={{ fontSize: 17, fontWeight: '900', color: '#0F172A', marginBottom: 4 }}>
+              🔄 ยกเลิกขางานซัก-อบผ้า
+            </Text>
+            {cancelLaundryTarget ? (
+              <Text style={{ fontSize: 12.5, color: '#475569', marginBottom: 14, lineHeight: 18 }}>
+                ออเดอร์ #{cancelLaundryTarget.order.order_no || cancelLaundryTarget.order.id} (
+                {cancelLaundryTarget.leg === 'leg1'
+                  ? 'ขาที่ 1 รับผ้าจากลูกค้า'
+                  : 'ขาที่ 2 ส่งผ้าสะอาดคืนลูกค้า'}
+                ) • ระบบจะเปิดให้ไรเดอร์ท่านอื่นรับแทนทันที
+              </Text>
+            ) : null}
+
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#334155', marginBottom: 8 }}>
+              เลือกเหตุผลด่วน (บังคับระบุเหตุผล):
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              {LAUNDRY_CANCEL_PRESETS.map((preset) => {
+                const selected = cancelLaundryReason.trim() === preset;
+                return (
+                  <TouchableOpacity
+                    key={preset}
+                    onPress={() => setCancelLaundryReason(preset)}
+                    style={{
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: selected ? '#CA8A04' : '#CBD5E1',
+                      backgroundColor: selected ? '#FEF9C3' : '#F8FAFC',
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: selected ? '800' : '600',
+                        color: selected ? '#854D0E' : '#334155',
+                      }}
+                    >
+                      {preset}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                minHeight: 74,
+                fontSize: 13,
+                color: '#0F172A',
+                backgroundColor: '#F8FAFC',
+                textAlignVertical: 'top',
+                marginBottom: 14,
+              }}
+              placeholder="กรอกเหตุผลการยกเลิกขางาน (อย่างน้อย 3 ตัวอักษร)..."
+              placeholderTextColor="#94A3B8"
+              multiline
+              maxLength={240}
+              value={cancelLaundryReason}
+              onChangeText={setCancelLaundryReason}
+              editable={!isCancellingLaundryRef.current}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: '#F1F5F9',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  borderRadius: 12,
+                  paddingVertical: 12,
+                  alignItems: 'center',
+                }}
+                onPress={() => {
+                  if (!isCancellingLaundryRef.current) {
+                    setCancelLaundryTarget(null);
+                    setCancelLaundryReason('');
+                  }
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#334155' }}>
+                  วิ่งงานต่อ
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1.3,
+                  backgroundColor: '#DC2626',
+                  borderRadius: 12,
+                  paddingVertical: 12,
+                  alignItems: 'center',
+                  opacity:
+                    cancelLaundryReason.trim().length < 3 ||
+                    Boolean(
+                      cancelLaundryTarget &&
+                        laundryBusyKey ===
+                          `cancel-${cancelLaundryTarget.leg}-${cancelLaundryTarget.order.id}`
+                    )
+                      ? 0.5
+                      : 1,
+                }}
+                onPress={() => void handleConfirmCancelLaundryLeg()}
+                disabled={
+                  cancelLaundryReason.trim().length < 3 ||
+                  Boolean(
+                    cancelLaundryTarget &&
+                      laundryBusyKey ===
+                        `cancel-${cancelLaundryTarget.leg}-${cancelLaundryTarget.order.id}`
+                  )
+                }
+                activeOpacity={0.85}
+              >
+                {cancelLaundryTarget &&
+                laundryBusyKey ===
+                  `cancel-${cancelLaundryTarget.leg}-${cancelLaundryTarget.order.id}` ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#FFFFFF' }}>
+                    ยืนยันยกเลิกขางาน
+                  </Text>
+                )}
+              </TouchableOpacity>
             </View>
           </View>
         </View>

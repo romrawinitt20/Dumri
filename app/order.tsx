@@ -1038,12 +1038,35 @@ export default function OrderTrackingScreen() {
     (paymentMethod === 'promptpay' || paymentMethod === 'transfer');
   const hasPendingPayment = Boolean(o.has_pending_payment || order.has_pending_payment);
   const refundStatus = String(o.refund_status || order.refund_status || '');
+  const bundleCancelledPaidStops = isBundleOrder
+    ? bundleOrders.filter(
+        (bo: any) =>
+          bo?.payment_status === 'paid' &&
+          bo?.payment_method !== 'cash' &&
+          ['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+      )
+    : [];
+  const effectiveRefundStatus =
+    bundleCancelledPaidStops.length > 0
+      ? bundleCancelledPaidStops.some((bo: any) => !bo?.refund_status)
+        ? ''
+        : String(bundleCancelledPaidStops[0]?.refund_status || refundStatus || '')
+      : refundStatus;
+  const effectiveRefundAmount =
+    bundleCancelledPaidStops.length > 0
+      ? Number(
+          bundleCancelledPaidStops
+            .reduce((sum: number, bo: any) => sum + Number(bo?.total_amount || 0), 0)
+            .toFixed(2)
+        )
+      : summaryTotalAmount;
   const pickupPhotoUrl = String(o.pickup_photo_url || order.pickup_photo_url || '');
   const deliveryPhotoUrl = String(o.delivery_photo_url || order.delivery_photo_url || '');
   const isRefundEligible =
-    paymentStatus === 'paid' &&
-    paymentMethod !== 'cash' &&
-    (orderStatus === 'cancelled' || orderStatus === 'merchant_rejected');
+    (paymentStatus === 'paid' &&
+      paymentMethod !== 'cash' &&
+      (orderStatus === 'cancelled' || orderStatus === 'merchant_rejected')) ||
+    bundleCancelledPaidStops.length > 0;
 
   const minOrderRemaining = isBundleOrder ? Math.max(1, activeBundleOrders.length) : 1;
   const maxOrderCoinsUsable = Math.max(0, Math.min(orderCoinMaxPerOrder, orderCoinBalance));
@@ -1084,7 +1107,7 @@ export default function OrderTrackingScreen() {
     isRedeemingOrderCoinRef.current = true;
     try {
       setRedeemingOrderCoins(true);
-      const res = await DumriCoinService.redeemCoinsOnOrder(Number(orderId), safeOrderCoinCount);
+      const res = await DumriCoinService.redeemCoinsOnOrder(effectiveTrackingOrderId, safeOrderCoinCount);
       setOrderCoinBalance(res.balance_after);
       await loadOrder();
       showAlert(
@@ -1196,7 +1219,7 @@ export default function OrderTrackingScreen() {
               <Path d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4" stroke="#0A0A0A" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
             </Svg>
           </TouchableOpacity>
-          <ScreenGuideHelpButton app="customer" topic="customer_order_tracking" compact />
+          <ScreenGuideHelpButton app="customer" topic="customer_order_tracking" compact variantStyle="floatingCircle" style={{ width: 30, height: 30, borderRadius: 15 }} />
           <TouchableOpacity
             onPress={() => router.push('/(customer)')}
             style={styles.refreshBtn}
@@ -1675,18 +1698,26 @@ export default function OrderTrackingScreen() {
                 {tr('💸 ขอคืนเงินออเดอร์นี้', '💸 Order Refund')}
               </Text>
               <Text style={styles.refundCardSub}>
-                {refundStatus === 'refunded' || refundStatus === 'completed'
+                {effectiveRefundStatus === 'refunded' || effectiveRefundStatus === 'completed'
                   ? tr('✅ โอนเงินคืนเข้าบัญชีของคุณเรียบร้อยแล้ว', '✅ Your refund has been transferred.')
-                  : refundStatus === 'approved'
+                  : effectiveRefundStatus === 'approved'
                   ? tr('✅ แอดมินอนุมัติคืนเงินแล้ว กำลังโอนเงินคืนให้คุณ', '✅ Refund approved — transfer in progress.')
-                  : refundStatus === 'requested' || refundStatus === 'pending'
+                  : effectiveRefundStatus === 'requested' || effectiveRefundStatus === 'pending' || (bundleCancelledPaidStops.length === 0 && refundStatus === 'requested')
                   ? tr('⏳ ระบบส่งคำขอคืนเงินให้แอดมินแล้ว กำลังตรวจสอบและโอนคืนโดยเร็ว', '⏳ Refund request submitted — admin is reviewing.')
-                  : refundStatus === 'rejected'
+                  : effectiveRefundStatus === 'rejected'
                   ? tr('⚠️ คำขอคืนเงินไม่ผ่านเกณฑ์ กรุณาติดต่อแอดมินผ่านแชทศูนย์ช่วยเหลือ', '⚠️ Refund request declined — please contact support.')
-                  : tr('ออเดอร์นี้ชำระเงินแล้วแต่ถูกยกเลิก คุณสามารถกดแจ้งขอคืนเงินได้ทันที', 'This paid order was cancelled. Tap below to request a refund.')}
+                  : bundleCancelledPaidStops.length > 0 && activeBundleOrders.length > 0
+                  ? tr(
+                      `มียอดร้านที่ถูกยกเลิกหลังชำระเงินแล้ว ฿${effectiveRefundAmount.toLocaleString()} (${bundleCancelledPaidStops.length} ร้าน) คุณสามารถกดแจ้งขอคืนเงินได้ทันที`,
+                      `Cancelled paid stop total ฿${effectiveRefundAmount.toLocaleString()} (${bundleCancelledPaidStops.length} stop(s)). Tap below to request a refund.`
+                    )
+                  : tr(
+                      `ออเดอร์นี้ชำระเงินแล้ว (฿${effectiveRefundAmount.toLocaleString()}) แต่ถูกยกเลิก คุณสามารถกดแจ้งขอคืนเงินได้ทันที`,
+                      `This paid order (฿${effectiveRefundAmount.toLocaleString()}) was cancelled. Tap below to request a refund.`
+                    )}
               </Text>
             </View>
-            {!refundStatus ? (
+            {!effectiveRefundStatus ? (
               <TouchableOpacity
                 style={styles.refundActionBtn}
                 onPress={() => setShowRefundModal(true)}
@@ -1699,11 +1730,11 @@ export default function OrderTrackingScreen() {
             ) : (
               <View style={styles.refundStatusPill}>
                 <Text style={styles.refundStatusPillText}>
-                  {refundStatus === 'refunded' || refundStatus === 'completed'
+                  {effectiveRefundStatus === 'refunded' || effectiveRefundStatus === 'completed'
                     ? tr('คืนเงินแล้ว', 'Refunded')
-                    : refundStatus === 'approved'
+                    : effectiveRefundStatus === 'approved'
                     ? tr('อนุมัติแล้ว', 'Approved')
-                    : refundStatus === 'rejected'
+                    : effectiveRefundStatus === 'rejected'
                     ? tr('ไม่ผ่าน', 'Declined')
                     : tr('รอดำเนินการ', 'Pending')}
                 </Text>
@@ -2781,8 +2812,8 @@ export default function OrderTrackingScreen() {
             </Text>
             <Text style={styles.modalSub}>
               {tr(
-                `ยอดที่ชำระแล้ว ฿${summaryTotalAmount.toLocaleString()} — ระบบจะส่งเรื่องให้แอดมินตรวจสอบและโอนเงินคืนให้คุณโดยเร็วที่สุด`,
-                `Paid amount ฿${summaryTotalAmount.toLocaleString()} — Admin will review and transfer your refund shortly.`
+                `ยอดที่ชำระแล้ว ฿${effectiveRefundAmount.toLocaleString()} — ระบบจะส่งเรื่องให้แอดมินตรวจสอบและโอนเงินคืนให้คุณโดยเร็วที่สุด`,
+                `Paid amount ฿${effectiveRefundAmount.toLocaleString()} — Admin will review and transfer your refund shortly.`
               )}
             </Text>
             <TextInput
@@ -3218,7 +3249,7 @@ const styles = StyleSheet.create({
   headerRightGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     flexShrink: 0,
   },
   backButton: {
@@ -3243,8 +3274,8 @@ const styles = StyleSheet.create({
     ...makeFontStyle('800', 'thai'),
   },
   headerHelpBtn: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: '#FFF8E1',
     borderWidth: 1,
@@ -3256,9 +3287,9 @@ const styles = StyleSheet.create({
     ...makeFontStyle('800', 'thai'),
   },
   refreshBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: '#F6F5F0',
     borderWidth: 1,
     borderColor: '#E5E2D9',

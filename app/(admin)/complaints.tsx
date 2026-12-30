@@ -382,6 +382,17 @@ export default function AdminComplaintsScreen() {
     }
   };
 
+  const resetTicketModalFields = () => {
+    setReplyText('');
+    setResolutionText('');
+    setRefundAmountText('0');
+    setRiderFeeCompText('0');
+    setRiderFoodReimbText('0');
+    setMerchantPayoutCompText('0');
+    setClaimType('wrong_or_damaged_food');
+    setFaultParty('platform');
+  };
+
   const handleResolve = async (targetStatus: 'resolved' | 'rejected') => {
     if (!selectedTicket) return;
     if (!resolutionText.trim()) {
@@ -453,11 +464,7 @@ export default function AdminComplaintsScreen() {
       }
 
       setSelectedTicket(updated);
-      setResolutionText('');
-      setRefundAmountText('0');
-      setRiderFeeCompText('0');
-      setRiderFoodReimbText('0');
-      setMerchantPayoutCompText('0');
+      resetTicketModalFields();
       await markTicketRead(updated);
       await loadTickets();
       showAlert(
@@ -871,10 +878,8 @@ export default function AdminComplaintsScreen() {
                   <TouchableOpacity
                     style={styles.openModalBtn}
                     onPress={async () => {
+                      resetTicketModalFields();
                       setSelectedTicket(t);
-                      setReplyText('');
-                      setResolutionText('');
-                      setRefundAmountText('0');
                       await markTicketRead(t);
                     }}
                   >
@@ -894,7 +899,14 @@ export default function AdminComplaintsScreen() {
         visible={Boolean(selectedTicket)}
         transparent
         animationType="slide"
-        onRequestClose={() => setSelectedTicket(null)}
+        onRequestClose={() => {
+          if (previewEvidenceImage) {
+            setPreviewEvidenceImage(null);
+            return;
+          }
+          setSelectedTicket(null);
+          resetTicketModalFields();
+        }}
       >
         <View style={styles.modalOverlay}>
           {selectedTicket && (
@@ -904,7 +916,12 @@ export default function AdminComplaintsScreen() {
                   <Text style={styles.modalTicketCode}>{selectedTicket.ticket_code} • {getComplaintStatusLabel(selectedTicket.status)}</Text>
                   <Text style={styles.modalTitle}>{selectedTicket.subject}</Text>
                 </View>
-                <TouchableOpacity onPress={() => setSelectedTicket(null)}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedTicket(null);
+                    resetTicketModalFields();
+                  }}
+                >
                   <TabIcon name="close" size={22} color="#475569" />
                 </TouchableOpacity>
               </View>

@@ -71,6 +71,7 @@ export default function AdminCommunitySosOversightScreen() {
   const [rejectReasonInput, setRejectReasonInput] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const busySosActionRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     const raw = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
@@ -201,6 +202,8 @@ export default function AdminCommunitySosOversightScreen() {
     inc: SosIncidentRecord,
     action: 'accept' | 'arrive' | 'resolve'
   ) => {
+    if (busySosActionRef.current.has(inc.id)) return;
+    busySosActionRef.current.add(inc.id);
     try {
       setBusyId(inc.id);
       await SosService.responderAction(inc.id, action);
@@ -216,11 +219,14 @@ export default function AdminCommunitySosOversightScreen() {
     } catch (err: any) {
       showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
     } finally {
+      busySosActionRef.current.delete(inc.id);
       setBusyId(null);
     }
   };
 
   const handleFlagFalseAlarmBan = async (inc: SosIncidentRecord) => {
+    if (busySosActionRef.current.has(inc.id)) return;
+    busySosActionRef.current.add(inc.id);
     try {
       setBusyId(inc.id);
       await SosService.adminFlagFalseAlarmBan(inc.id);
@@ -232,6 +238,7 @@ export default function AdminCommunitySosOversightScreen() {
     } catch (err: any) {
       showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
     } finally {
+      busySosActionRef.current.delete(inc.id);
       setBusyId(null);
     }
   };
@@ -650,6 +657,18 @@ export default function AdminCommunitySosOversightScreen() {
                       </Text>
                     </TouchableOpacity>
                   ) : null}
+
+                  {canManageSos && inc.status === 'open' && (
+                    <View style={styles.actionRow}>
+                      <TouchableOpacity
+                        style={[styles.approveBtn, { flex: 1, backgroundColor: '#15803D', opacity: busyId === inc.id ? 0.6 : 1 }]}
+                        disabled={busyId === inc.id}
+                        onPress={() => handleSosResponderAction(inc, 'resolve')}
+                      >
+                        <Text style={styles.approveBtnText}>✅ ปิดเคสช่วยเหลือแล้ว (แอดมินกำกับ)</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
 
                   {canManageSos && ['accepted', 'arrived'].includes(inc.status) && (
                     <View style={styles.actionRow}>

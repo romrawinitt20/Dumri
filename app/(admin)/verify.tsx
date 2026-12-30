@@ -10,6 +10,7 @@ import {
   RefreshControl,
   Image,
   Modal,
+  Share,
   TextInput,
   Linking,
 } from 'react-native';
@@ -269,6 +270,7 @@ export default function AdminVerifyScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState<string | number | null>(null);
+  const isVerifyingActionRef = React.useRef(false);
   const hasLoadedSnapshotRef = React.useRef(false);
   const lastLoadedScopeKeyRef = React.useRef<string | null>(null);
   const laundryLoadedRef = React.useRef(false);
@@ -675,7 +677,7 @@ export default function AdminVerifyScreen() {
     }
   }, [expensePeriod, generateFinancialReportText, targetEmail]);
 
-  const handleDownloadCsvReport = useCallback(() => {
+  const handleDownloadCsvReport = useCallback(async () => {
     const s = financialSummary;
     const lines = [
       '\uFEFF"รายงานบัญชีรายจ่ายและงบดุลระบบ (DUMRI FINANCIAL AUDIT)"',
@@ -706,29 +708,44 @@ export default function AdminVerifyScreen() {
     }
 
     const csvContent = lines.join('\n');
+    const fileName = `dumri_financial_audit_${expensePeriod}_${new Date().toISOString().slice(0, 10)}.csv`;
 
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.setAttribute('href', url);
-      link.setAttribute('download', `dumri_financial_audit_${expensePeriod}_${new Date().toISOString().slice(0, 10)}.csv`);
+      link.setAttribute('download', fileName);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       showAlert('ดาวน์โหลดสำเร็จ 📥', `ไฟล์ CSV รายงานบัญชีถูกดาวน์โหลดลงเครื่องเรียบร้อยแล้วครับ\n(dumri_financial_audit_${expensePeriod}.csv)`);
     } else {
-      showAlert('รายงานการเงิน', 'ระบบสร้างข้อมูล CSV เรียบร้อยแล้ว');
+      try {
+        await Share.share({
+          title: fileName,
+          message: csvContent,
+        });
+      } catch (err: any) {
+        showAlert('ไม่สามารถแชร์ไฟล์ CSV ได้', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      }
     }
   }, [expensePeriod, financialSummary, targetEmail]);
 
-  const handleCopyReportToClipboard = useCallback(() => {
+  const handleCopyReportToClipboard = useCallback(async () => {
     const reportText = generateFinancialReportText();
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(reportText);
       showAlert('คัดลอกสำเร็จ 📋', 'คัดลอกเนื้อหารายงานบัญชีทั้งหมดลง Clipboard เรียบร้อย สามารถนำไปวาง (Paste) ใน Line หรือ Email ได้ทันทีครับ');
     } else {
-      showAlert('รายงานบัญชี', reportText);
+      try {
+        await Share.share({
+          title: 'รายงานบัญชีรายจ่ายและงบดุลระบบ DUMRI',
+          message: reportText,
+        });
+      } catch (err: any) {
+        showAlert('ไม่สามารถแชร์รายงานได้', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      }
     }
   }, [generateFinancialReportText]);
 
@@ -1127,6 +1144,8 @@ export default function AdminVerifyScreen() {
 
   // Verify User (Merchant / Rider) — DB-first authoritative RPC + bounded timeout + instant UI update
   const handleVerifyUser = async (userId: number, role: string, approve: boolean, rejectionReason?: string) => {
+    if (isVerifyingActionRef.current) return;
+    isVerifyingActionRef.current = true;
     try {
       setProcessingId(userId);
 
@@ -1227,6 +1246,7 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       showAlert('ไม่สามารถดำเนินการได้', err?.message || 'เกิดข้อผิดพลาดในการบันทึกผลอนุมัติ');
     } finally {
+      isVerifyingActionRef.current = false;
       setProcessingId(null);
     }
   };
@@ -1246,6 +1266,8 @@ export default function AdminVerifyScreen() {
       return;
     }
     const doDisqualify = async () => {
+      if (isVerifyingActionRef.current) return;
+      isVerifyingActionRef.current = true;
       try {
         setProcessingId(user.user_id);
         const reasonText = userRejectionReason.trim() || 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด (ตัดสิทธิ์ถาวร)';
@@ -1315,6 +1337,7 @@ export default function AdminVerifyScreen() {
       } catch (err: any) {
         showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถยกเลิกใบสมัครได้');
       } finally {
+        isVerifyingActionRef.current = false;
         setProcessingId(null);
       }
     };
@@ -1353,6 +1376,8 @@ export default function AdminVerifyScreen() {
     const reasonToSave =
       userRejectionReason.trim() || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
 
+    if (isVerifyingActionRef.current) return;
+    isVerifyingActionRef.current = true;
     try {
       setProcessingId(targetUserForReject.user_id);
 
@@ -1404,6 +1429,7 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธใบสมัครได้');
     } finally {
+      isVerifyingActionRef.current = false;
       setProcessingId(null);
     }
   };
@@ -1546,6 +1572,8 @@ export default function AdminVerifyScreen() {
 
   // Approve Merchant Profile Edit Request
   const handleApproveMerchantEdit = async (req: MerchantProfileChangeRequest) => {
+    if (isVerifyingActionRef.current) return;
+    isVerifyingActionRef.current = true;
     try {
       setProcessingId(req.id);
       await withActionTimeout(
@@ -1572,6 +1600,7 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
     } finally {
+      isVerifyingActionRef.current = false;
       setProcessingId(null);
     }
   };
@@ -1585,7 +1614,8 @@ export default function AdminVerifyScreen() {
 
   // Confirm Reject Merchant Profile Edit
   const handleConfirmRejectMerchantEdit = async () => {
-    if (!selectedEditForReject) return;
+    if (!selectedEditForReject || isVerifyingActionRef.current) return;
+    isVerifyingActionRef.current = true;
     try {
       setProcessingId(selectedEditForReject.id);
       await withActionTimeout(
@@ -1617,12 +1647,15 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
     } finally {
+      isVerifyingActionRef.current = false;
       setProcessingId(null);
     }
   };
 
   // Approve Rider Profile Edit Request
   const handleApproveRiderEdit = async (req: RiderProfileChangeRequest) => {
+    if (isVerifyingActionRef.current) return;
+    isVerifyingActionRef.current = true;
     try {
       setProcessingId(req.id);
       await withActionTimeout(
@@ -1649,6 +1682,7 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
     } finally {
+      isVerifyingActionRef.current = false;
       setProcessingId(null);
     }
   };
@@ -1662,7 +1696,8 @@ export default function AdminVerifyScreen() {
 
   // Confirm Reject Rider Profile Edit
   const handleConfirmRejectRiderEdit = async () => {
-    if (!selectedRiderEditForReject) return;
+    if (!selectedRiderEditForReject || isVerifyingActionRef.current) return;
+    isVerifyingActionRef.current = true;
     try {
       setProcessingId(selectedRiderEditForReject.id);
       await withActionTimeout(
@@ -1694,6 +1729,7 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
     } finally {
+      isVerifyingActionRef.current = false;
       setProcessingId(null);
     }
   };
@@ -3786,7 +3822,17 @@ export default function AdminVerifyScreen() {
         visible={auditModalVisible}
         transparent={true}
         animationType="slide"
-        onRequestClose={() => setAuditModalVisible(false)}
+        onRequestClose={() => {
+          if (userRejectModalVisible) {
+            setUserRejectModalVisible(false);
+            return;
+          }
+          if (photoModalVisible) {
+            setPhotoModalVisible(false);
+            return;
+          }
+          setAuditModalVisible(false);
+        }}
       >
         <View style={styles.auditModalOverlay}>
           <SafeAreaView edges={['top', 'bottom']} style={styles.auditModalContainer}>
@@ -4674,7 +4720,9 @@ export default function AdminVerifyScreen() {
                     borderRadius: 10,
                     justifyContent: 'center',
                     alignItems: 'center',
+                    opacity: processingId ? 0.6 : 1,
                   }}
+                  disabled={Boolean(processingId)}
                   onPress={() => {
                     if (selectedUserForAudit) {
                       handleDirectDisqualify(selectedUserForAudit);
@@ -4694,8 +4742,9 @@ export default function AdminVerifyScreen() {
                     backgroundColor: '#F1F5F9',
                     borderColor: '#FACC15',
                   },
-                  { flex: 1 },
+                  { flex: 1, opacity: processingId ? 0.6 : 1 },
                 ]}
+                disabled={Boolean(processingId)}
                 onPress={() => {
                   if (selectedUserForAudit) {
                     handleOpenUserRejectModal(selectedUserForAudit);
@@ -4716,7 +4765,8 @@ export default function AdminVerifyScreen() {
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalApproveBtn, { flex: 1.2 }]}
+                style={[styles.modalApproveBtn, { flex: 1.2, opacity: processingId ? 0.6 : 1 }]}
+                disabled={Boolean(processingId)}
                 onPress={() => {
                   if (selectedUserForAudit) {
                     handleVerifyUser(selectedUserForAudit.user_id, selectedUserForAudit.role, true);
@@ -4835,7 +4885,9 @@ export default function AdminVerifyScreen() {
                             alignItems: 'center',
                             justifyContent: 'center',
                             gap: 8,
+                            opacity: processingId ? 0.6 : 1,
                           }}
+                          disabled={Boolean(processingId)}
                           onPress={handleConfirmDisqualifyUser}
                           activeOpacity={0.8}
                         >
@@ -4938,7 +4990,12 @@ export default function AdminVerifyScreen() {
       {/* ========================================================================= */}
       {/* REJECTION MODAL FOR MERCHANT EDIT (ระบุเหตุผลในการปฏิเสธ)                  */}
       {/* ========================================================================= */}
-      <Modal visible={rejectModalVisible} transparent={true} animationType="fade">
+      <Modal
+        visible={rejectModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setRejectModalVisible(false)}
+      >
         <View style={styles.rejectModalOverlay}>
           <View style={styles.rejectModalContent}>
             <Text style={styles.rejectModalTitle}>ปฏิเสธคำขอแก้ไขข้อมูลสำคัญ</Text>
@@ -4975,7 +5032,8 @@ export default function AdminVerifyScreen() {
                 <Text style={styles.cancelRejectText}>ยกเลิก</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.confirmRejectBtn}
+                style={[styles.confirmRejectBtn, processingId ? { opacity: 0.6 } : null]}
+                disabled={Boolean(processingId)}
                 onPress={handleConfirmRejectMerchantEdit}
                 activeOpacity={0.8}
               >
@@ -4989,7 +5047,12 @@ export default function AdminVerifyScreen() {
       {/* ========================================================================= */}
       {/* REJECTION MODAL FOR RIDER EDIT (ระบุเหตุผลในการปฏิเสธ)                     */}
       {/* ========================================================================= */}
-      <Modal visible={riderRejectModalVisible} transparent={true} animationType="fade">
+      <Modal
+        visible={riderRejectModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setRiderRejectModalVisible(false)}
+      >
         <View style={styles.rejectModalOverlay}>
           <View style={styles.rejectModalContent}>
             <Text style={styles.rejectModalTitle}>ปฏิเสธคำขอแก้ไขข้อมูลไรเดอร์</Text>
@@ -5026,7 +5089,8 @@ export default function AdminVerifyScreen() {
                 <Text style={styles.cancelRejectText}>ยกเลิก</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.confirmRejectBtn}
+                style={[styles.confirmRejectBtn, processingId ? { opacity: 0.6 } : null]}
+                disabled={Boolean(processingId)}
                 onPress={handleConfirmRejectRiderEdit}
                 activeOpacity={0.8}
               >
@@ -5127,7 +5191,9 @@ export default function AdminVerifyScreen() {
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: 8,
+                      opacity: processingId ? 0.6 : 1,
                     }}
+                    disabled={Boolean(processingId)}
                     onPress={handleConfirmDisqualifyUser}
                     activeOpacity={0.8}
                   >

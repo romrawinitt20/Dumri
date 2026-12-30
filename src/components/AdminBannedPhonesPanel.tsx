@@ -287,7 +287,13 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
         visible={managerVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => setManagerVisible(false)}
+        onRequestClose={() => {
+          if (unbanTarget) {
+            setUnbanTarget(null);
+            return;
+          }
+          setManagerVisible(false);
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>

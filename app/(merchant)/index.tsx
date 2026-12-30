@@ -167,6 +167,8 @@ export default function MerchantHomeScreen() {
   );
   const [deviceTimeLabel, setDeviceTimeLabel] = useState(initialSnap?.deviceTimeLabel || '');
   const [togglingOpen, setTogglingOpen] = useState(false);
+  const togglingOpenRef = useRef(false);
+  const applyingOpenRef = useRef(false);
   const [readinessGateVisible, setReadinessGateVisible] = useState(false);
   const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const pendingOpenShopRef = useRef(false);
@@ -632,7 +634,8 @@ export default function MerchantHomeScreen() {
   });
 
   const applyManualToggleOpen = async (next: boolean) => {
-    if (!merchantId || togglingOpen) return;
+    if (!merchantId || applyingOpenRef.current || togglingOpen) return;
+    applyingOpenRef.current = true;
     setTogglingOpen(true);
     try {
       await MerchantScheduleService.setManualIsOpen(merchantId, next);
@@ -653,6 +656,7 @@ export default function MerchantHomeScreen() {
     } catch (e: any) {
       showAlert('ไม่สามารถเปลี่ยนสถานะร้านได้', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      applyingOpenRef.current = false;
       setTogglingOpen(false);
     }
   };
@@ -697,18 +701,23 @@ export default function MerchantHomeScreen() {
       );
       return;
     }
-    if (togglingOpen || isOpen === null) return;
-    const next = !isOpen;
-    if (next && Platform.OS !== 'web') {
-      const readiness = await checkAlertReadiness('merchant', merchantId);
-      setReadinessState(readiness);
-      if (!readiness.isReadyToWork) {
-        pendingOpenShopRef.current = true;
-        setReadinessGateVisible(true);
-        return;
+    if (togglingOpenRef.current || applyingOpenRef.current || togglingOpen || isOpen === null) return;
+    togglingOpenRef.current = true;
+    try {
+      const next = !isOpen;
+      if (next && Platform.OS !== 'web') {
+        const readiness = await checkAlertReadiness('merchant', merchantId);
+        setReadinessState(readiness);
+        if (!readiness.isReadyToWork) {
+          pendingOpenShopRef.current = true;
+          setReadinessGateVisible(true);
+          return;
+        }
       }
+      await proceedToggleOpen(next);
+    } finally {
+      togglingOpenRef.current = false;
     }
-    await proceedToggleOpen(next);
   };
 
   const handleTestVoice = async () => {

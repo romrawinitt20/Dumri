@@ -29,17 +29,18 @@ import { getExpenseCategoryMeta } from '../../src/utils/systemExpenseRules';
 export default function InvestorIncomeExpenseSummaryScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ previewUserId?: string }>();
+  const { adminAccess, adminAccessLoading, signOut } = useAuth();
+  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const rawPreviewId = Array.isArray(params.previewUserId)
     ? params.previewUserId[0]
     : params.previewUserId;
+  const parsedPreviewId = rawPreviewId ? Number(rawPreviewId) : NaN;
   const previewUserId =
-    rawPreviewId && Number.isFinite(Number(rawPreviewId)) && Number(rawPreviewId) > 0
-      ? Number(rawPreviewId)
+    isSuperAdmin && Number.isInteger(parsedPreviewId) && parsedPreviewId > 0
+      ? parsedPreviewId
       : undefined;
   const previewQuery = previewUserId ? `?previewUserId=${previewUserId}` : '';
 
-  const { adminAccess, adminAccessLoading, signOut } = useAuth();
-  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const isAuthorizedInvestorView =
     adminAccess?.sub_role === 'investor' || isSuperAdmin;
 

@@ -1266,6 +1266,16 @@ export default function RiderActiveJobScreen() {
     }
   ) => {
     if (!activeOrder || isMutatingOrderRef.current) return;
+    if (newStatus === 'delivered' && isMultiStopBundle && unpickedBundleStops.length > 0) {
+      const remainingNames = unpickedBundleStops
+        .map((s: any) => s?.shop_name || `ร้าน #${s?.id}`)
+        .join(', ');
+      showAlert(
+        'ยังรับอาหารไม่ครบทุกร้าน',
+        `คุณยังเหลือจุดรับอาหารอีก ${unpickedBundleStops.length} ร้าน${remainingNames ? ` (${remainingNames})` : ''} กรุณารับอาหารและถ่ายรูปรับของให้ครบทุกร้านก่อนปิดงานส่งมอบครับ`
+      );
+      return;
+    }
     const effectivePickupUri = overrides?.pickupPhotoUri ?? pickupPhotoUri;
     const effectivePickupBase64 = overrides?.pickupPhotoBase64 ?? pickupPhotoBase64Ref.current;
     const effectiveDeliveryUri = overrides?.deliveryPhotoUri ?? deliveryPhotoUri;
@@ -3274,7 +3284,9 @@ export default function RiderActiveJobScreen() {
                               <TouchableOpacity
                                 style={[
                                   styles.sendDropoffChatBtn,
-                                  sentDropoffPhotoOrderIdsRef.current.has(Number(activeOrder.id)) && {
+                                  sentDropoffPhotoOrderIdsRef.current.has(
+                                    canonicalBundleCustomerChatOrderId || Number(activeOrder.id)
+                                  ) && {
                                     backgroundColor: '#DCFCE7',
                                     borderColor: '#16A34A',
                                   },
@@ -3287,7 +3299,9 @@ export default function RiderActiveJobScreen() {
                                   <ActivityIndicator size="small" color="#0F172A" />
                                 ) : (
                                   <Text style={styles.sendDropoffChatBtnText}>
-                                    {sentDropoffPhotoOrderIdsRef.current.has(Number(activeOrder.id))
+                                    {sentDropoffPhotoOrderIdsRef.current.has(
+                                      canonicalBundleCustomerChatOrderId || Number(activeOrder.id)
+                                    )
                                       ? '✓ ส่งรูปเข้าแชทลูกค้าแล้ว (แตะส่งซ้ำได้)'
                                       : 'ส่งรูปจุดวางของเข้าแชทลูกค้าทันที'}
                                   </Text>
@@ -3677,16 +3691,32 @@ export default function RiderActiveJobScreen() {
                   <TouchableOpacity
                     style={[
                       styles.mainStepBtn,
-                      { backgroundColor: isRideJob || effectiveDeliveryPhotoUri ? '#FACC15' : '#E2E8F0', marginTop: 10 },
+                      {
+                        backgroundColor:
+                          isMultiStopBundle && unpickedBundleStops.length > 0
+                            ? '#E2E8F0'
+                            : isRideJob || effectiveDeliveryPhotoUri
+                            ? '#FACC15'
+                            : '#E2E8F0',
+                        marginTop: 10,
+                      },
                     ]}
                     onPress={() => handleUpdateStatus('delivered')}
-                    disabled={updating}
+                    disabled={updating || (isMultiStopBundle && unpickedBundleStops.length > 0)}
                   >
                     {updating ? (
                       <ActivityIndicator color="#000000" />
                     ) : (
-                      <Text style={[styles.mainStepText, !isRideJob && !effectiveDeliveryPhotoUri && { color: '#475569' }]}>
-                        {isRideJob
+                      <Text
+                        style={[
+                          styles.mainStepText,
+                          ((isMultiStopBundle && unpickedBundleStops.length > 0) ||
+                            (!isRideJob && !effectiveDeliveryPhotoUri)) && { color: '#475569' },
+                        ]}
+                      >
+                        {isMultiStopBundle && unpickedBundleStops.length > 0
+                          ? 'กรุณารับอาหารให้ครบทุกร้านก่อนส่งมอบ'
+                          : isRideJob
                           ? '🏁 ส่งผู้โดยสารถึงจุดหมายแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
                           : effectiveDeliveryPhotoUri
                           ? isParcelJob

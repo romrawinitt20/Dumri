@@ -97,6 +97,8 @@ export default function MerchantLaundryControlScreen() {
   const [inspectNoteByOrder, setInspectNoteByOrder] = useState<Record<number, string>>({});
   const [adjustPanelOpenByOrder, setAdjustPanelOpenByOrder] = useState<Record<number, boolean>>({});
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
+  const busyOrderIdsRef = useRef<Set<number>>(new Set());
+  const savingSettingsRef = useRef(false);
 
   // Settings Tab State
   const [providerMode, setProviderMode] = useState<LaundryProviderMode>(
@@ -266,11 +268,12 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleSaveSettings = async () => {
-    if (!merchantId) return;
+    if (!merchantId || savingSettingsRef.current) return;
     if (!isOwner && !can('can_edit_menu_catalog')) {
       showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์แก้ไขรายการ/ราคาเท่านั้นที่บันทึกตั้งค่าซัก-อบผ้าได้');
       return;
     }
+    savingSettingsRef.current = true;
     try {
       setSavingSettings(true);
       await LaundryService.saveMerchantLaundryConfig(merchantId, {
@@ -290,6 +293,7 @@ export default function MerchantLaundryControlScreen() {
     } catch (err: any) {
       showAlert('บันทึกไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingSettingsRef.current = false;
       setSavingSettings(false);
     }
   };
@@ -331,14 +335,17 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
-      setBusyOrderId(order.id);
       await LaundryService.merchantAcceptOrder(order.id, merchantId);
       await loadAll();
     } catch (err: any) {
       showAlert('รับงานไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -351,6 +358,7 @@ export default function MerchantLaundryControlScreen() {
       showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์ยกเลิกออเดอร์เท่านั้นที่ปฏิเสธงานได้');
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
     showAlert(
       'ยืนยันปฏิเสธงานซัก-อบผ้า',
       `ต้องการปฏิเสธออเดอร์ซัก-อบผ้า #${order.order_no || order.id} ใช่หรือไม่?`,
@@ -360,15 +368,18 @@ export default function MerchantLaundryControlScreen() {
           text: 'ยืนยันปฏิเสธงาน',
           style: 'destructive',
           onPress: async () => {
+            if (busyOrderIdsRef.current.has(order.id)) return;
+            busyOrderIdsRef.current.add(order.id);
+            setBusyOrderId(order.id);
             try {
-              setBusyOrderId(order.id);
               await LaundryService.cancelLaundryOrder(order.id, 'พาร์ทเนอร์ไม่สะดวกรับงานนี้ในขณะนี้');
               await loadAll();
               showAlert('ปฏิเสธงานแล้ว', 'ระบบแจ้งเตือนลูกค้าและคืนสถานะเรียบร้อยแล้ว');
             } catch (err: any) {
               showAlert('ปฏิเสธงานไม่สำเร็จ', err?.message);
             } finally {
-              setBusyOrderId(null);
+              busyOrderIdsRef.current.delete(order.id);
+              setBusyOrderId((prev) => (prev === order.id ? null : prev));
             }
           },
         },
@@ -381,6 +392,7 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
     const weight = Number(inspectWeightByOrder[order.id] || order.estimated_weight_kg || 14);
     const tierCode = inspectTierByOrder[order.id] || order.estimated_tier_code || '14kg';
     const tier = tiers.find((t) => t.tier_code === tierCode) || tiers[0];
@@ -390,8 +402,9 @@ export default function MerchantLaundryControlScreen() {
       showAlert('น้ำหนักไม่ถูกต้อง', 'กรุณาระบุน้ำหนักผ้าจริงเป็นกิโลกรัม');
       return;
     }
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
-      setBusyOrderId(order.id);
       const updated = await LaundryService.merchantAdjustWeightAndPrice(order.id, merchantId, {
         actualWeightKg: weight,
         actualTier: tier,
@@ -412,7 +425,8 @@ export default function MerchantLaundryControlScreen() {
     } catch (err: any) {
       showAlert('แจ้งปรับราคาไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -421,14 +435,17 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
-      setBusyOrderId(order.id);
       await LaundryService.remindCustomerPayment(order.id);
       showQuickToast('ส่งแจ้งเตือนให้ลูกค้าสแกนชำระ QR แล้ว ✓', 'success', 2200);
     } catch (err: any) {
       showAlert('ส่งแจ้งเตือนไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -441,6 +458,7 @@ export default function MerchantLaundryControlScreen() {
       showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์ยกเลิกออเดอร์เท่านั้น');
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
     showAlert(
       'ยืนยันยกเลิกงานค้างชำระ QR เกิน 30 นาที',
       `ลูกค้ายังไม่ชำระ PromptPay QR ของออเดอร์ #${order.order_no || order.id} เกิน 30 นาที ต้องการยกเลิกงานนี้เพื่อเคลียร์คิวเครื่องใช่หรือไม่?`,
@@ -450,8 +468,10 @@ export default function MerchantLaundryControlScreen() {
           text: 'ยืนยันยกเลิกงาน',
           style: 'destructive',
           onPress: async () => {
+            if (busyOrderIdsRef.current.has(order.id)) return;
+            busyOrderIdsRef.current.add(order.id);
+            setBusyOrderId(order.id);
             try {
-              setBusyOrderId(order.id);
               await LaundryService.cancelLaundryOrder(
                 order.id,
                 'ลูกค้าไม่ชำระ PromptPay QR ภายใน 30 นาทีหลังพาร์ทเนอร์แจ้งน้ำหนักจริง'
@@ -461,7 +481,8 @@ export default function MerchantLaundryControlScreen() {
             } catch (err: any) {
               showAlert('ยกเลิกงานไม่สำเร็จ', err?.message);
             } finally {
-              setBusyOrderId(null);
+              busyOrderIdsRef.current.delete(order.id);
+              setBusyOrderId((prev) => (prev === order.id ? null : prev));
             }
           },
         },
@@ -474,16 +495,19 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
       const pic = await pickRequiredPhoto();
       if (!pic) return;
-      setBusyOrderId(order.id);
       await LaundryService.merchantStartWashing(order.id, merchantId, pic.uri, pic.base64);
       await loadAll();
     } catch (err: any) {
       showAlert('เริ่มซักไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -492,14 +516,17 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
-      setBusyOrderId(order.id);
       await LaundryService.merchantStartDrying(order.id, merchantId);
       await loadAll();
     } catch (err: any) {
       showAlert('เริ่มอบไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -508,14 +535,17 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
-      setBusyOrderId(order.id);
       await LaundryService.merchantExtendDrying(order.id, merchantId, 10);
       await loadAll();
     } catch (err: any) {
       showAlert('ต่อเวลาอบไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -524,17 +554,20 @@ export default function MerchantLaundryControlScreen() {
       denyManageOrders();
       return;
     }
+    if (busyOrderIdsRef.current.has(order.id)) return;
+    busyOrderIdsRef.current.add(order.id);
+    setBusyOrderId(order.id);
     try {
       const pic = await pickRequiredPhoto();
       if (!pic) return;
-      setBusyOrderId(order.id);
       await LaundryService.merchantMarkReadyForReturn(order.id, merchantId, pic.uri, pic.base64);
       await loadAll();
       showQuickToast('พร้อมส่งคืนแล้ว แจ้งไรเดอร์มารับทันที ✓', 'success', 2200);
     } catch (err: any) {
       showAlert('อัปเดตพร้อมส่งไม่สำเร็จ', err?.message);
     } finally {
-      setBusyOrderId(null);
+      busyOrderIdsRef.current.delete(order.id);
+      setBusyOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -970,8 +1003,10 @@ export default function MerchantLaundryControlScreen() {
                                   denyManageOrders();
                                   return;
                                 }
+                                if (busyOrderIdsRef.current.has(order.id)) return;
+                                busyOrderIdsRef.current.add(order.id);
+                                setBusyOrderId(order.id);
                                 try {
-                                  setBusyOrderId(order.id);
                                   await LaundryService.remindCustomerPayment(order.id);
                                   showQuickToast(
                                     `ส่งแจ้งเตือนยอดส่วนต่าง +฿${Number(order.extra_charge_amount).toFixed(2)} ให้ลูกค้าแล้ว`
@@ -979,7 +1014,8 @@ export default function MerchantLaundryControlScreen() {
                                 } catch (err: any) {
                                   showAlert('แจ้งเตือนไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
                                 } finally {
-                                  setBusyOrderId(null);
+                                  busyOrderIdsRef.current.delete(order.id);
+                                  setBusyOrderId((prev) => (prev === order.id ? null : prev));
                                 }
                               }}
                               disabled={isBusy}

@@ -426,24 +426,68 @@ export default function RiderProfileScreen() {
         return false;
       }
     }
-    setIsOnline(nextOnline);
+    const persistLocalOnline = async (onlineFlag: boolean) => {
+      await OrderVoiceAlertService.setRiderOnline(onlineFlag);
+      await AsyncStorage.setItem('dumri_rider_is_online', onlineFlag ? 'true' : 'false');
+      await AsyncStorage.setItem('dumri_rider_tracking_active', onlineFlag ? 'true' : 'false');
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem('dumri_rider_is_online', onlineFlag ? 'true' : 'false');
+        window.localStorage.setItem('dumri_rider_tracking_active', onlineFlag ? 'true' : 'false');
+      }
+    };
+    const promptGoWalletForOnlineError = (msg: string) => {
+      if (Platform.OS === 'web') {
+        const goWallet =
+          typeof window !== 'undefined'
+            ? window.confirm(`เปิดออนไลน์รับงานไม่สำเร็จ\n\n${msg}\n\nกดตกลงเพื่อไปหน้ากระเป๋าเงินและเคลียร์ยอด`)
+            : false;
+        if (goWallet) router.push('/(rider)/wallet');
+      } else {
+        Alert.alert('เปิดออนไลน์รับงานไม่สำเร็จ', msg, [
+          { text: 'ปิด', style: 'cancel' },
+          { text: 'ไปเคลียร์ยอด →', onPress: () => router.push('/(rider)/wallet') },
+        ]);
+      }
+    };
+
+    if (nextOnline) {
+      try {
+        const { error: rpcErr } = await supabase.rpc('fn_rider_set_online', {
+          p_is_online: true,
+        });
+        if (rpcErr) {
+          setIsOnline(false);
+          await persistLocalOnline(false);
+          promptGoWalletForOnlineError(
+            rpcErr.message || 'ไม่สามารถเปิดออนไลน์ได้ กรุณาตรวจสอบยอดค้างในกระเป๋าเงินครับ'
+          );
+          return false;
+        }
+      } catch (err: any) {
+        setIsOnline(false);
+        await persistLocalOnline(false);
+        promptGoWalletForOnlineError(
+          err?.message || 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อเปิดออนไลน์ได้ กรุณาลองใหม่อีกครั้ง'
+        );
+        return false;
+      }
+      setIsOnline(true);
+      await persistLocalOnline(true);
+      return true;
+    }
+
+    setIsOnline(false);
     try {
       const { error: rpcErr } = await supabase.rpc('fn_rider_set_online', {
-        p_is_online: nextOnline,
+        p_is_online: false,
       });
       if (rpcErr) {
-        await FleetService.setRiderOnlineStatus(riderId, nextOnline);
+        await FleetService.setRiderOnlineStatus(riderId, false);
       }
     } catch {
-      await FleetService.setRiderOnlineStatus(riderId, nextOnline);
+      await FleetService.setRiderOnlineStatus(riderId, false);
     }
-    await OrderVoiceAlertService.setRiderOnline(nextOnline);
-    await AsyncStorage.setItem('dumri_rider_is_online', nextOnline ? 'true' : 'false');
-    await AsyncStorage.setItem('dumri_rider_tracking_active', nextOnline ? 'true' : 'false');
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem('dumri_rider_is_online', nextOnline ? 'true' : 'false');
-      window.localStorage.setItem('dumri_rider_tracking_active', nextOnline ? 'true' : 'false');
-    }
+    await persistLocalOnline(false);
     return true;
   };
 
@@ -478,7 +522,8 @@ export default function RiderProfileScreen() {
       };
 
       await RiderProfileService.updateDirectProfile(riderId, directInput);
-      await syncRiderOnlineStateLive(isOnline);
+      const onlineSynced = await syncRiderOnlineStateLive(isOnline);
+      if (isOnline && !onlineSynced) return;
       showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลทั่วไป รูปโปรไฟล์ และสถานะรับงานเรียบร้อยแล้ว (มีผลทันที)');
       await loadData();
     } catch (err: any) {
@@ -2002,7 +2047,44 @@ export default function RiderProfileScreen() {
                       <Text style={{ color: '#94A3B8', fontSize: 13 }}>🛵 ยังไม่มีประวัติออเดอร์ที่วิ่งส่งสำเร็จ (ระบบจะบันทึกอัตโนมัติเมื่อจบงาน)</Text>
                     </View>
                   ) : (
-                    <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ออเดอร์ล่าสุดที่ส่งสำเร็จ:</Text>
+                    <View style={{ marginTop: 16, gap: 12 }}>
+                      <View
+                        style={{
+                          backgroundColor: '#F8FAFC',
+                          borderWidth: 1,
+                          borderColor: '#E2E8F0',
+                          borderRadius: 12,
+                          padding: 14,
+                        }}
+                      >
+                        <Text style={{ color: '#0F172A', fontSize: 13, fontWeight: '700', marginBottom: 4 }}>
+                          สรุปประวัติงานที่วิ่งส่งสำเร็จแล้ว
+                        </Text>
+                        <Text style={{ color: '#475569', fontSize: 12.5, lineHeight: 19 }}>
+                          คุณจัดส่งสำเร็จสะสมแล้ว {completedOrdersCount} งาน
+                          {totalDistanceKm > 0 ? ` (ระยะทางรวม ${totalDistanceKm} กม.)` : ''} สามารถดูรายการออเดอร์ย้อนหลัง ค่ารอบรายวัน และโบนัสทั้งหมดได้ที่หน้ากระเป๋าเงินครับ
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={{
+                          backgroundColor: '#FACC15',
+                          borderRadius: 12,
+                          paddingVertical: 13,
+                          paddingHorizontal: 16,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                        onPress={() => {
+                          setActiveDetailModal(null);
+                          router.push('/(rider)/wallet');
+                        }}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={{ color: '#0F172A', fontSize: 13.5, fontWeight: '900' }}>
+                          ดูประวัติงานและรายได้ทั้งหมดในกระเป๋าเงิน →
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   )}
                 </View>
               )}

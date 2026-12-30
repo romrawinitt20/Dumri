@@ -206,6 +206,7 @@ export default function CustomerSupportScreen() {
   const [uploadingRiderPhoto, setUploadingRiderPhoto] = useState(false);
   const [previewChatImageUrl, setPreviewChatImageUrl] = useState<string | null>(null);
   const autoOpenedOrderIdRef = useRef<string | null>(null);
+  const autoHandledOpenTicketKeyRef = useRef<string | null>(null);
 
   // Admin Tickets state
   const [tickets, setTickets] = useState<ComplaintTicket[]>([]);
@@ -441,20 +442,27 @@ export default function CustomerSupportScreen() {
     }
   };
 
+  // Sync selectedOrderId whenever a new valid orderId param arrives on an already-mounted tab
+  useEffect(() => {
+    const nextOrderId = Number(params.orderId || 0);
+    if (Number.isFinite(nextOrderId) && nextOrderId > 0) {
+      setSelectedOrderId(nextOrderId);
+    }
+  }, [params.orderId]);
+
   // Auto-switch tab and auto-open order chat once when navigated with ?tab=...&orderId=...
   useEffect(() => {
     if (params.openTicket === '1') {
-      setActiveTab('admin_chat');
-    } else if (params.tab === 'admin') {
-      setActiveTab('admin_chat');
-    } else if (params.tab === 'rider_chat' || params.tab === 'rider') {
-      setActiveTab('rider_chat');
-    } else if (params.tab === 'create_ticket') {
-      setActiveTab('create_ticket');
-    }
-    if (params.openTicket === '1') {
       const targetComplaintId = Number(params.complaintId || 0);
       const targetOrderId = Number(params.orderId || 0);
+      const openTicketKey = `${targetComplaintId}:${targetOrderId}`;
+      if (loadingTickets) {
+        setActiveTab('admin_chat');
+        return;
+      }
+      if (autoHandledOpenTicketKeyRef.current === openTicketKey) {
+        return;
+      }
       const matchedTicket =
         (targetComplaintId > 0
           ? tickets.find((t) => Number(t.id) === targetComplaintId)
@@ -462,11 +470,26 @@ export default function CustomerSupportScreen() {
         (targetOrderId > 0
           ? tickets.find((t) => Number(t.order_id) === targetOrderId)
           : undefined);
+      autoHandledOpenTicketKeyRef.current = openTicketKey;
       if (matchedTicket) {
+        setActiveTab('admin_chat');
         setSelectedTicket(matchedTicket);
         setTicketReplyModalVisible(true);
+      } else {
+        if (targetOrderId > 0) {
+          setSelectedOrderId(targetOrderId);
+        }
+        setActiveTab('create_ticket');
       }
       return;
+    }
+    autoHandledOpenTicketKeyRef.current = null;
+    if (params.tab === 'admin') {
+      setActiveTab('admin_chat');
+    } else if (params.tab === 'rider_chat' || params.tab === 'rider') {
+      setActiveTab('rider_chat');
+    } else if (params.tab === 'create_ticket') {
+      setActiveTab('create_ticket');
     }
     const targetId = params.orderId ? String(params.orderId) : '';
     if (!targetId || autoOpenedOrderIdRef.current === targetId) return;
@@ -480,7 +503,7 @@ export default function CustomerSupportScreen() {
       setActiveTab('rider_chat');
       openRiderChat(matched);
     }
-  }, [params.tab, params.orderId, params.openTicket, params.complaintId, activeOrders, tickets]);
+  }, [params.tab, params.orderId, params.openTicket, params.complaintId, activeOrders, tickets, loadingTickets]);
 
   // Live Realtime subscription while Rider Chat Modal is open (strictly isolated to customer_rider channel)
   useEffect(() => {
@@ -805,7 +828,17 @@ export default function CustomerSupportScreen() {
       </View>
 
       {/* Modern Segmented Navigation Tabs */}
-      <View style={styles.tabsRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{
+          flexGrow: 0,
+          backgroundColor: '#FFFFFF',
+          borderBottomWidth: 1,
+          borderBottomColor: '#F1F5F9',
+        }}
+        contentContainerStyle={styles.tabsRow}
+      >
         <TouchableOpacity
           style={[styles.tabPill, activeTab === 'rider_chat' && styles.tabPillActive]}
           onPress={() => setActiveTab('rider_chat')}
@@ -868,7 +901,7 @@ export default function CustomerSupportScreen() {
             {tr('+ แจ้งเรื่องใหม่', '+ New Issue')}
           </Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
 
       {/* Main Content Area */}
       <ScrollView
@@ -2191,10 +2224,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
     gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
   },
   tabPill: {
     flexDirection: 'row',

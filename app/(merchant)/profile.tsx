@@ -166,6 +166,10 @@ export default function MerchantProfileScreen() {
   const [reqPassbookPhoto, setReqPassbookPhoto] = useState<string | null>(null);
   const [reqReason, setReqReason] = useState('');
   const [submittingKycReq, setSubmittingKycReq] = useState(false);
+  const isSubmittingKycReqRef = useRef(false);
+  const savingGeneralInfoRef = useRef(false);
+  const pickingMediaRef = useRef(false);
+  const savingDayHoursRef = useRef(false);
 
   // Optional VAT & Daily Email
   const [vatEnabled, setVatEnabled] = useState(Boolean(cachedProf?.profile.vat_enabled));
@@ -408,6 +412,11 @@ export default function MerchantProfileScreen() {
 
   const handleSubmitBankKycRequest = async () => {
     if (!merchantId) return;
+    if (!isOwner) {
+      showAlert('จำกัดสิทธิ์เฉพาะเจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่ยื่นคำขอเปลี่ยนบัญชีธนาคารหรือข้อมูลสำคัญได้');
+      return;
+    }
+    if (isSubmittingKycReqRef.current || submittingKycReq) return;
     if (!reqOwnerName.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อเจ้าของร้าน / ผู้ติดต่อ');
       return;
@@ -432,6 +441,7 @@ export default function MerchantProfileScreen() {
       return;
     }
 
+    isSubmittingKycReqRef.current = true;
     setSubmittingKycReq(true);
     try {
       const submitted = await MerchantProfileService.requestSensitiveProfileUpdate(merchantId, {
@@ -459,6 +469,7 @@ export default function MerchantProfileScreen() {
     } catch (err: any) {
       showAlert('ส่งคำขอไม่สำเร็จ', err?.message || 'ไม่สามารถส่งคำขอแก้ไขข้อมูลได้ กรุณาลองใหม่');
     } finally {
+      isSubmittingKycReqRef.current = false;
       setSubmittingKycReq(false);
     }
   };
@@ -487,7 +498,7 @@ export default function MerchantProfileScreen() {
   };
 
   const handleSaveGeneralInfo = async () => {
-    if (!merchantId) return;
+    if (!merchantId || savingGeneralInfoRef.current) return;
     if (!isOwner) {
       showAlert('จำกัดสิทธิ์เฉพาะเจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่แก้ไขข้อมูลหลักของร้านได้');
       return;
@@ -518,6 +529,7 @@ export default function MerchantProfileScreen() {
       return;
     }
 
+    savingGeneralInfoRef.current = true;
     setSaving(true);
     try {
       await MerchantProfileService.updateDirectProfile(merchantId, {
@@ -542,16 +554,18 @@ export default function MerchantProfileScreen() {
     } catch (e: any) {
       showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingGeneralInfoRef.current = false;
       setSaving(false);
     }
   };
 
   const handlePickMedia = async (kind: 'avatar' | 'cover' | 'banner') => {
-    if (!merchantId) return;
+    if (!merchantId || pickingMediaRef.current) return;
     if (!isOwner) {
       showAlert('จำกัดสิทธิ์เฉพาะเจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่เปลี่ยนรูปภาพร้านได้');
       return;
     }
+    pickingMediaRef.current = true;
     try {
       const asset = await pickImageWithSourceChoice({
         title: kind === 'avatar' ? 'รูปโปรไฟล์ร้าน' : kind === 'cover' ? 'ภาพปกร้านค้า' : 'ภาพหน้าร้าน',
@@ -602,6 +616,7 @@ export default function MerchantProfileScreen() {
     } catch (e: any) {
       showAlert('อัปโหลดไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      pickingMediaRef.current = false;
       setSaving(false);
     }
   };
@@ -618,7 +633,11 @@ export default function MerchantProfileScreen() {
   };
 
   const handleSaveDayHours = async () => {
-    if (!editingDay || !merchantId) return;
+    if (!can('can_toggle_open_hours')) {
+      showAlert('ไม่มีสิทธิ์แก้เวลาทำการ', 'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้ปรับเวลาเปิด-ปิดร้าน');
+      return;
+    }
+    if (!editingDay || !merchantId || savingDayHoursRef.current) return;
     const validOpen = parseCustomTimeHHMM(editOpenTime);
     const validClose = parseCustomTimeHHMM(editCloseTime);
     if (editDayOpen && (!validOpen || !validClose)) {
@@ -628,6 +647,7 @@ export default function MerchantProfileScreen() {
       );
       return;
     }
+    savingDayHoursRef.current = true;
     setSavingDay(true);
     try {
       const updated = await MerchantHoursService.saveDaySchedule(merchantId, {
@@ -666,6 +686,7 @@ export default function MerchantProfileScreen() {
     } catch (e: any) {
       showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingDayHoursRef.current = false;
       setSavingDay(false);
     }
   };
@@ -1663,7 +1684,7 @@ export default function MerchantProfileScreen() {
               />
 
               <TouchableOpacity
-                style={[styles.sheetSaveBtn, { marginTop: 16 }]}
+                style={[styles.sheetSaveBtn, { marginTop: 16 }, submittingKycReq && { opacity: 0.6 }]}
                 onPress={handleSubmitBankKycRequest}
                 disabled={submittingKycReq}
               >

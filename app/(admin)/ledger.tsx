@@ -143,6 +143,7 @@ export default function AdminLedgerScreen() {
   const [selectedTopupReceipt, setSelectedTopupReceipt] = useState<RiderCreditTopupRequest | null>(null);
   const [creditAccounts, setCreditAccounts] = useState<RiderCreditAccountRow[]>([]);
   const [reviewingTopupId, setReviewingTopupId] = useState<number | null>(null);
+  const isReviewingTopupRef = React.useRef(false);
   const [previewTopupSlipUrl, setPreviewTopupSlipUrl] = useState<string | null>(null);
   const [rejectTargetTopup, setRejectTargetTopup] = useState<RiderCreditTopupRequest | null>(null);
   const [rejectTopupReason, setRejectTopupReason] = useState('');
@@ -480,7 +481,7 @@ export default function AdminLedgerScreen() {
         })();
       } else if (activeSubTab === 'settlement') {
         activeTabTask = (async () => {
-          const [pSummary, allPSummaries, txs, wdReceipts, invRes] = await Promise.all([
+          const [pSummary, allPSummaries, txs, wdReceipts, invRes, annualSum] = await Promise.all([
             PlatformFinanceService.getYearPayoutSummary(selectedYear, effectiveZoneFilter),
             PlatformFinanceService.getAllYearsPayoutSummary(effectiveZoneFilter),
             PlatformFinanceService.getPayoutTransactions(
@@ -506,7 +507,9 @@ export default function AdminLedgerScreen() {
                 )
               `)
               .order('period_start', { ascending: false }),
+            PlatformFinanceService.getAnnualSummary(selectedYear, effectiveZoneFilter),
           ]);
+          setYearSummary(annualSum);
           setYearPayoutSummary(pSummary);
           setAllYearsPayoutSummary(allPSummaries);
           setPayoutTransactions(txs);
@@ -627,6 +630,8 @@ export default function AdminLedgerScreen() {
     decision: 'approved' | 'rejected',
     reason?: string
   ) => {
+    if (isReviewingTopupRef.current) return;
+    isReviewingTopupRef.current = true;
     try {
       setReviewingTopupId(item.id);
       const res = await RiderCreditWalletService.reviewTopupRequest({
@@ -651,6 +656,7 @@ export default function AdminLedgerScreen() {
     } catch (err: any) {
       showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isReviewingTopupRef.current = false;
       setReviewingTopupId(null);
     }
   };
@@ -1951,25 +1957,6 @@ export default function AdminLedgerScreen() {
               {payoutTransactions.map((item) => renderPayoutItem(item))}
             </View>
           )}
-
-          {/* 7. Daily Batch Invoice Generation Card (เดิมสำหรับประมวลผลรอบบิลร้านค้า) */}
-          <View style={styles.cutoffCard}>
-            <Text style={styles.cutoffHeader}>⚡ ประมวลผลรอบโอนเงินอัตโนมัติ (รอบประจำวัน)</Text>
-            <Text style={styles.cutoffDesc}>
-              คำนวณยอดขายสำเร็จ หักส่วนแบ่ง GP และตัดรอบบิลโอนเงินสุทธิให้ร้านค้าประจำรอบวัน (10:00 - 12:00 น.)
-            </Text>
-            <TouchableOpacity
-              style={styles.cutoffBtn}
-              disabled={generatingInvoices}
-              onPress={handleGenerateDailyInvoices}
-            >
-              {generatingInvoices ? (
-                <ActivityIndicator color="#000000" />
-              ) : (
-                <Text style={styles.cutoffBtnText}>⚡ กดประมวลผลสรุปบิลรอบวัน</Text>
-              )}
-            </TouchableOpacity>
-          </View>
         </ScrollView>
       ) : null}
 
@@ -3157,7 +3144,15 @@ export default function AdminLedgerScreen() {
                 <Text style={{ color: '#334155', fontWeight: '700' }}>ยกเลิก</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={{ flex: 1.2, backgroundColor: '#DC2626', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+                style={{
+                  flex: 1.2,
+                  backgroundColor: '#DC2626',
+                  paddingVertical: 11,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  opacity: reviewingTopupId ? 0.6 : 1,
+                }}
+                disabled={Boolean(reviewingTopupId)}
                 onPress={() => {
                   if (rejectTargetTopup) {
                     handleReviewRiderTopup(rejectTargetTopup, 'rejected', rejectTopupReason.trim());

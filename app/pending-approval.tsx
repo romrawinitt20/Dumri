@@ -248,11 +248,11 @@ export default function PendingApprovalScreen() {
   };
 
   const handleContactSupport = async () => {
-    const called = await callPhoneNumber('0627627202', 'ศูนย์ช่วยเหลือ DUMRI');
+    const called = await callPhoneNumber('0637249191', 'ศูนย์ช่วยเหลือ DUMRI');
     if (!called) {
       showAlert(
         'ติดต่อฝ่ายดูแลระบบ DUMRI',
-        'กรุณาติดต่อศูนย์ช่วยเหลือ DUMRI ได้ที่เบอร์ 062-762-7202 (ทุกวัน) เพื่อตรวจสอบสถานะบัญชีของคุณ'
+        'กรุณาติดต่อศูนย์ช่วยเหลือ DUMRI ได้ที่เบอร์ 063-724-9191 (ทุกวัน) เพื่อตรวจสอบสถานะบัญชีของคุณ'
       );
     }
   };
@@ -327,7 +327,7 @@ export default function PendingApprovalScreen() {
               activeOpacity={0.85}
             >
               <Text style={styles.refreshButtonText}>
-                📞 ติดต่อฝ่ายดูแลระบบ (062-762-7202)
+                📞 ติดต่อฝ่ายดูแลระบบ (063-724-9191)
               </Text>
             </TouchableOpacity>
 
@@ -520,8 +520,21 @@ export default function PendingApprovalScreen() {
             </View>
           )}
 
-          {/* Print A4 Application Button */}
-          {!isUnsubmittedShell && (
+          {/* Suspended Merchant / Rider Contact Support Button */}
+          {isSuspended && (
+            <TouchableOpacity
+              style={styles.refreshButton}
+              onPress={handleContactSupport}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.refreshButtonText}>
+                📞 ติดต่อฝ่ายดูแลระบบ (063-724-9191)
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Print A4 Application Button (hidden on suspended/banned accounts) */}
+          {!isUnsubmittedShell && !isSuspended && (
             <TouchableOpacity
               style={styles.printButton}
               onPress={handleOpenPrintModal}

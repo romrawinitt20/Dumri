@@ -402,7 +402,12 @@ export default function CustomerOrdersScreen() {
       </View>
 
       {/* Filter Pills */}
-      <View style={styles.tabsRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, marginBottom: 14 }}
+        contentContainerStyle={styles.tabsRow}
+      >
         {[
           { key: 'all', label: tr('ทั้งหมด', 'All') },
           { key: 'active', label: tr('กำลังดำเนินการ', 'Active') },
@@ -422,7 +427,7 @@ export default function CustomerOrdersScreen() {
             </TouchableOpacity>
           );
         })}
-      </View>
+      </ScrollView>
 
       {loading && orders.length === 0 ? (
         <View style={styles.centerBox}>
@@ -562,7 +567,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     paddingHorizontal: 20,
     gap: 8,
-    marginBottom: 14,
   },
   tabPill: {
     paddingHorizontal: 16,

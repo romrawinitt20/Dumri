@@ -74,13 +74,13 @@ export default function ForgotPasswordScreen() {
   }, [otpCooldown]);
 
   const handleOpenHelpCenter = async () => {
-    const called = await callPhoneNumber('0627627202', tr('ศูนย์ช่วยเหลือ DUMRI', 'DUMRI Help Centre'));
+    const called = await callPhoneNumber('0637249191', tr('ศูนย์ช่วยเหลือ DUMRI', 'DUMRI Help Centre'));
     if (!called) {
       showAlert(
         tr('ศูนย์ช่วยเหลือ Dumri Help Centre', 'Dumri Help Centre'),
         tr(
-          'ติดต่อฝ่ายดูแลผู้ใช้งาน DUMRI ได้ที่เบอร์ 062-762-7202 (ทุกวัน) เพื่อขอความช่วยเหลือในการกู้คืนบัญชี',
-          'Contact DUMRI Support at 062-762-7202 (daily) for account recovery assistance.'
+          'ติดต่อฝ่ายดูแลผู้ใช้งาน DUMRI ได้ที่เบอร์ 063-724-9191 (ทุกวัน) เพื่อขอความช่วยเหลือในการกู้คืนบัญชี',
+          'Contact DUMRI Support at 063-724-9191 (daily) for account recovery assistance.'
         )
       );
     }

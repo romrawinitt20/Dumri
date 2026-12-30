@@ -468,6 +468,16 @@ export default function ShopDetailScreen() {
       setOrderSchedule('now', null);
       return;
     }
+    if (hasOtherShopInCart) {
+      showAlert(
+        tr('มีสินค้าจากร้านอื่นอยู่ในตะกร้า', 'Items From Another Store in Cart'),
+        tr(
+          'การสั่งล่วงหน้าใช้ได้ครั้งละ 1 ร้านค้า กรุณาชำระเงินหรือล้างตะกร้าปัจจุบันก่อนตั้งเวลาสั่งล่วงหน้าสำหรับร้านนี้ครับ',
+          'Pre-order applies to one store at a time. Please complete or clear your current cart before scheduling this store.'
+        )
+      );
+      return;
+    }
     const picked = pickEarliestScheduledSlot({
       schedules: merchantHours,
       lang: language,
@@ -854,19 +864,36 @@ export default function ShopDetailScreen() {
     0,
     Number((modalLineTotal - modalUnitDiscount * quantity).toFixed(2))
   );
-  const shopCartPromoResult =
-    liveMerchant && cartMerchantId === liveMerchant.id && cartItems.length > 0
+  const currentShopCartItems = liveMerchant
+    ? cartItems.filter(
+        (ci) => Number(ci.merchantId || ci.item?.merchant_id || 0) === Number(liveMerchant.id)
+      )
+    : [];
+  const currentShopCartSubtotal = Number(
+    currentShopCartItems.reduce((sum, ci) => sum + Number(ci.lineTotal || 0), 0).toFixed(2)
+  );
+  const singleShopPromoResult =
+    liveMerchant && currentShopCartItems.length > 0
       ? PromotionService.calculateDiscount({
-          subtotal,
-          items: cartItems,
+          subtotal: isMultiShop ? currentShopCartSubtotal : subtotal,
+          items: isMultiShop ? currentShopCartItems : cartItems,
           promotions: activePromotions,
         })
-      : {
-          discountAmount: 0,
-          netSubtotal: subtotal,
-          appliedPromotion: null,
-          freeGiftText: null,
-        };
+      : null;
+  const shopCartPromoResult = singleShopPromoResult
+    ? {
+        ...singleShopPromoResult,
+        netSubtotal: Math.max(
+          0,
+          Number((subtotal - Number(singleShopPromoResult.discountAmount || 0)).toFixed(2))
+        ),
+      }
+    : {
+        discountAmount: 0,
+        netSubtotal: subtotal,
+        appliedPromotion: null,
+        freeGiftText: null,
+      };
 
   const filteredMenuItems = menuItems.filter((item) => {
     if (item.is_available === false && item.track_stock !== true) return false;
