@@ -44,6 +44,7 @@ import {
 import { makeFontStyle } from '../../src/theme/typography';
 import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import {
   compressImageIfPossible,
   IMAGE_UPLOAD_SPECS,
@@ -817,6 +818,30 @@ export default function MerchantMenuScreen() {
     await MenuService.adjustStock(item.id, delta, merchantId);
   };
 
+  const handleToggleItemAvailability = async (item: MenuItem, nextVal: boolean) => {
+    if (!merchantId) return;
+    if (!can('can_toggle_menu_stock')) {
+      showAlert(
+        'ไม่มีสิทธิ์เปิด-ปิดเมนู',
+        'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้เปิด-ปิดหรือปรับสต็อกสินค้า'
+      );
+      return;
+    }
+    const isTrackedOutOfStock =
+      nextVal && Boolean(item.track_stock) && Number(item.stock_quantity || 0) <= 0;
+    if (isTrackedOutOfStock) {
+      const restockQty = Math.max(10, Number((item as any).daily_quota || 10));
+      await MenuService.adjustStock(item.id, restockQty, merchantId);
+      await MenuService.toggleAvailability(item.id, true, merchantId);
+      showAlert(
+        'เติมสต็อกอัตโนมัติและเปิดขายแล้ว',
+        `เมนู "${item.name}" เดิมมีสต็อก 0 ระบบจึงเติมสต็อกให้อัตโนมัติเป็น ${restockQty} รายการ และเปิดขายเรียบร้อยแล้วครับ`
+      );
+      return;
+    }
+    await MenuService.toggleAvailability(item.id, nextVal, merchantId);
+  };
+
   const handleMoveItem = async (itemId: number, direction: -1 | 1) => {
     if (!merchantId) return;
     const idx = menuItems.findIndex((i) => i.id === itemId);
@@ -988,6 +1013,29 @@ export default function MerchantMenuScreen() {
       setSavingGroup(false);
     }
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <View style={styles.topHeaderLeft}>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => router.push('/(merchant)' as any)}
+            >
+              <Text style={styles.backArrow}>←</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>เมนู</Text>
+          </View>
+          <ScreenGuideHelpButton app="merchant" topic="merchant_menu_stock" compact />
+        </View>
+        <View style={styles.emptyBox}>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+          <Text style={[styles.emptySub, { marginTop: 12 }]}>กำลังโหลดรายการเมนู...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (isLaundryStore) {
     return (
@@ -1224,13 +1272,19 @@ export default function MerchantMenuScreen() {
                                     </Text>
                                     <View style={styles.quickStockControls}>
                                       <TouchableOpacity
-                                        style={styles.quickStockBtn}
+                                        style={[
+                                          styles.quickStockBtn,
+                                          !can('can_toggle_menu_stock') && { opacity: 0.45 },
+                                        ]}
                                         onPress={() => handleQuickStockStep(item, -1)}
                                       >
                                         <Text style={styles.quickStockBtnText}>−</Text>
                                       </TouchableOpacity>
                                       <TouchableOpacity
-                                        style={styles.quickStockBtn}
+                                        style={[
+                                          styles.quickStockBtn,
+                                          !can('can_toggle_menu_stock') && { opacity: 0.45 },
+                                        ]}
                                         onPress={() => handleQuickStockStep(item, 1)}
                                       >
                                         <Text style={styles.quickStockBtnText}>+</Text>
@@ -1256,14 +1310,28 @@ export default function MerchantMenuScreen() {
                                   <Text style={styles.arrowText}>▼</Text>
                                 </TouchableOpacity>
                               </View>
-                            ) : (
+                            ) : can('can_toggle_menu_stock') ? (
                               <DumriSwitch
                                 value={item.is_available && !soldOut}
                                 onValueChange={(val) => {
-                                  if (!merchantId) return;
-                                  MenuService.toggleAvailability(item.id, val, merchantId);
+                                  void handleToggleItemAvailability(item, val);
                                 }}
                               />
+                            ) : (
+                              <TouchableOpacity
+                                style={{ opacity: 0.45 }}
+                                activeOpacity={0.7}
+                                onPress={() => {
+                                  void handleToggleItemAvailability(item, !(item.is_available && !soldOut));
+                                }}
+                              >
+                                <View pointerEvents="none">
+                                  <DumriSwitch
+                                    value={item.is_available && !soldOut}
+                                    disabled
+                                  />
+                                </View>
+                              </TouchableOpacity>
                             )}
                           </View>
                         );
@@ -1335,7 +1403,11 @@ export default function MerchantMenuScreen() {
               />
             </View>
 
-            {filteredOptionGroups.length === 0 ? (
+            {loading ? (
+              <View style={styles.emptyBox}>
+                <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+              </View>
+            ) : filteredOptionGroups.length === 0 ? (
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyTitle}>
                   {optionGroups.length > 0 && searchQuery.trim()
@@ -1821,9 +1893,20 @@ export default function MerchantMenuScreen() {
               <Text style={styles.fieldLabel}>กลุ่มตัวเลือกเสริมสำหรับเมนูนี้</Text>
               <TouchableOpacity
                 onPress={() => {
-                  setItemModalVisible(false);
-                  setActiveTab('options');
-                  openAddGroupModal();
+                  if (!can('can_edit_menu_catalog')) {
+                    showAlert(
+                      'ไม่มีสิทธิ์แก้ไขตัวเลือกเสริม',
+                      'บัญชีพนักงานของคุณได้รับสิทธิ์เฉพาะเปิด-ปิดและปรับสต็อกเมนูเท่านั้น'
+                    );
+                    return;
+                  }
+                  switchModalSafely(
+                    () => setItemModalVisible(false),
+                    () => {
+                      setActiveTab('options');
+                      openAddGroupModal();
+                    }
+                  );
                 }}
               >
                 <Text style={styles.addGroupInlineLink}>+ สร้างกลุ่มใหม่</Text>

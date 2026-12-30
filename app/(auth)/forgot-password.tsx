@@ -86,7 +86,22 @@ export default function ForgotPasswordScreen() {
     }
   };
 
+  const readFunctionError = async (err: any, fallback: string): Promise<string> => {
+    let message = err?.message || fallback;
+    try {
+      const ctxBody = await err?.context?.json?.();
+      if (ctxBody?.error) message = String(ctxBody.error);
+    } catch {}
+    return message;
+  };
+
   const handleRequestOtp = async () => {
+    const targetRole = isSingleRoleApp
+      ? getDefaultRoleForCurrentApp() === 'admin'
+        ? 'customer'
+        : getDefaultRoleForCurrentApp()
+      : 'customer';
+
     if (resetMethod === 'email') {
       const cleanEmail = identifier.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
@@ -98,6 +113,27 @@ export default function ForgotPasswordScreen() {
       }
       setSendingOtp(true);
       try {
+        const { data: prepRes, error: prepErr } = await supabase.functions.invoke(
+          'dumri-admin-auth',
+          {
+            body: {
+              action: 'prepare_email_password_reset',
+              email: cleanEmail,
+              role: targetRole,
+              strictRole: isSingleRoleApp,
+            },
+          }
+        );
+        if (prepErr || !prepRes?.ok) {
+          throw new Error(
+            prepRes?.error ||
+              (await readFunctionError(
+                prepErr,
+                tr('ไม่สามารถเตรียมการส่งรหัส OTP ทางอีเมลได้', 'Failed to prepare Email OTP reset')
+              ))
+          );
+        }
+
         const { error } = await supabase.auth.signInWithOtp({
           email: cleanEmail,
           options: { shouldCreateUser: false },
@@ -112,8 +148,8 @@ export default function ForgotPasswordScreen() {
         showAlert(
           tr('ส่งรหัส OTP ทางอีเมลแล้ว', 'Email OTP Sent'),
           tr(
-            `ส่งรหัสยืนยัน 6 หลักไปยังอีเมล ${cleanEmail} เรียบร้อยแล้ว กรุณานำรหัสมากรอกเพื่อตั้งรหัสผ่านใหม่`,
-            `A 6-digit OTP code has been sent to ${cleanEmail}. Please enter it below to set your new password.`
+            `ส่งรหัสยืนยัน 6–8 หลักไปยังอีเมล ${cleanEmail} เรียบร้อยแล้ว กรุณานำรหัสมากรอกเพื่อตั้งรหัสผ่านใหม่`,
+            `A 6-8 digit OTP code has been sent to ${cleanEmail}. Please enter it below to set your new password.`
           )
         );
       } catch (err: any) {
@@ -137,11 +173,6 @@ export default function ForgotPasswordScreen() {
     }
     setSendingOtp(true);
     try {
-      const targetRole = isSingleRoleApp
-        ? getDefaultRoleForCurrentApp() === 'admin'
-          ? 'customer'
-          : getDefaultRoleForCurrentApp()
-        : 'customer';
       const res = await requestPhoneOtp(cleanPhone, targetRole);
       setOtpSent(true);
       setOtpCooldown(60);
@@ -194,13 +225,17 @@ export default function ForgotPasswordScreen() {
     }
 
     const cleanOtp = otpInput.trim().replace(/[^0-9]/g, '');
-    if (!otpSent || cleanOtp.length !== 6) {
+    const isOtpValid =
+      resetMethod === 'email'
+        ? cleanOtp.length >= 6 && cleanOtp.length <= 8
+        : cleanOtp.length === 6;
+    if (!otpSent || !isOtpValid) {
       showAlert(
         tr('กรุณายืนยันรหัส OTP', 'OTP verification required'),
         resetMethod === 'email'
           ? tr(
-              'กรุณากด "ขอรหัส OTP" และกรอกรหัสยืนยัน 6 หลักที่ได้รับทางอีเมลก่อนเปลี่ยนรหัสผ่าน',
-              'Please request an OTP and enter the 6-digit email code before resetting your password.'
+              'กรุณากด "ขอรหัส OTP" และกรอกรหัสยืนยัน 6–8 หลักที่ได้รับทางอีเมลก่อนเปลี่ยนรหัสผ่าน',
+              'Please request an OTP and enter the 6-8 digit email code before resetting your password.'
             )
           : tr(
               'กรุณากด "ขอรหัส OTP" และกรอกรหัสยืนยัน 6 หลักที่ได้รับทาง SMS ก่อนเปลี่ยนรหัสผ่าน',
@@ -238,6 +273,7 @@ export default function ForgotPasswordScreen() {
     }
 
     setLoading(true);
+    let establishedTempSession = false;
     try {
       const targetRole = isSingleRoleApp
         ? getDefaultRoleForCurrentApp() === 'admin'
@@ -257,27 +293,42 @@ export default function ForgotPasswordScreen() {
             emailOtpErr?.message || tr('รหัส OTP ทางอีเมลไม่ถูกต้องหรือหมดอายุแล้ว', 'Invalid or expired Email OTP')
           );
         }
+        establishedTempSession = true;
 
-        const { data: syncPayload } = await supabase.functions.invoke('dumri-admin-auth', {
-          body: {
-            action: 'sync_oauth_user',
-            accessToken: emailOtpRes.session.access_token,
-            roleHint: targetRole,
-            strictRole: isSingleRoleApp,
-          },
-          headers: {
-            Authorization: `Bearer ${emailOtpRes.session.access_token}`,
-          },
-        });
-
-        if (syncPayload?.switchedSession && syncPayload?.sessionExchange?.tokenHash) {
-          await supabase.auth.verifyOtp({
-            token_hash: String(syncPayload.sessionExchange.tokenHash),
-            type: 'magiclink',
-          });
+        const { data: completePayload, error: completeErr } = await supabase.functions.invoke(
+          'dumri-admin-auth',
+          {
+            body: {
+              action: 'complete_email_password_reset',
+              accessToken: emailOtpRes.session.access_token,
+              email: cleanEmail,
+              role: targetRole,
+              new_password: newPassword.trim(),
+            },
+            headers: {
+              Authorization: 'Bearer ' + emailOtpRes.session.access_token,
+            },
+          }
+        );
+        if (completeErr || completePayload?.ok === false) {
+          throw new Error(
+            completePayload?.error ||
+              (await readFunctionError(
+                completeErr,
+                tr('ไม่สามารถบันทึกรหัสผ่านใหม่ได้ กรุณาลองใหม่อีกครั้ง', 'Failed to save new password')
+              ))
+          );
         }
 
-        res = await resetPassword(cleanEmail, newPassword.trim());
+        res = {
+          success: true,
+          message:
+            completePayload?.message ||
+            tr(
+              'รหัสผ่านของคุณได้รับการอัปเดตเรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที',
+              'Your password has been updated. You can now sign in with your new password.'
+            ),
+        };
       } else {
         // Strictly verify SMS OTP ownership before permitting password reset
         await verifyPhoneOtp({
@@ -285,11 +336,9 @@ export default function ForgotPasswordScreen() {
           token: cleanOtp,
           roleHint: targetRole,
         });
+        establishedTempSession = true;
         res = await resetPassword(cleanPhone, newPassword.trim());
       }
-
-      // Sign out temporary recovery session cleanly so user signs in fresh with their new password
-      await signOut().catch(() => {});
 
       setIsSuccess(true);
       showAlert(
@@ -314,6 +363,10 @@ export default function ForgotPasswordScreen() {
         err.message || tr('รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว', 'Invalid or expired OTP code')
       );
     } finally {
+      // Always sign out temporary recovery session cleanly so failed resets never leave a session logged in
+      if (establishedTempSession) {
+        await signOut().catch(() => {});
+      }
       setLoading(false);
     }
   };
@@ -449,7 +502,7 @@ export default function ForgotPasswordScreen() {
                   <Text style={[styles.methodTitle, resetMethod === 'email' && styles.methodTitleActive]}>
                     {tr('อีเมลที่ลงทะเบียน', 'Registered Email')}
                   </Text>
-                  <Text style={styles.methodSub}>{tr('รับรหัส OTP 6 หลักทางอีเมล • ตั้งรหัสในแอปทันที', 'Receive 6-digit Email OTP • Reset in-app')}</Text>
+                  <Text style={styles.methodSub}>{tr('รับรหัส OTP 6–8 หลักทางอีเมล • ตั้งรหัสในแอปทันที', 'Receive 6-8 digit Email OTP • Reset in-app')}</Text>
                 </View>
                 <View style={[styles.radioCircle, resetMethod === 'email' && styles.radioCircleActive]}>
                   {resetMethod === 'email' && <View style={styles.radioDot} />}
@@ -501,7 +554,7 @@ export default function ForgotPasswordScreen() {
                 <View style={styles.otpHeaderRow}>
                   <Text style={styles.otpLabel}>
                     {resetMethod === 'email'
-                      ? tr('รหัสยืนยัน Email OTP (6 หลัก)', 'Email OTP Code (6 digits)')
+                      ? tr('รหัสยืนยัน Email OTP (6–8 หลัก)', 'Email OTP Code (6-8 digits)')
                       : tr('รหัสยืนยัน SMS OTP (6 หลัก)', 'SMS OTP Code (6 digits)')}
                   </Text>
                   <TouchableOpacity
@@ -522,12 +575,18 @@ export default function ForgotPasswordScreen() {
                 </View>
                 <TextInput
                   style={[styles.input, { textAlign: 'center', letterSpacing: 8, fontSize: 18 }]}
-                  placeholder={tr('กรอกรหัส OTP 6 หลัก', 'Enter 6-digit OTP')}
+                  placeholder={
+                    resetMethod === 'email'
+                      ? tr('กรอกรหัส OTP 6–8 หลัก', 'Enter 6-8 digit OTP')
+                      : tr('กรอกรหัส OTP 6 หลัก', 'Enter 6-digit OTP')
+                  }
                   placeholderTextColor="#94A3B8"
                   keyboardType="number-pad"
-                  maxLength={6}
+                  maxLength={resetMethod === 'email' ? 8 : 6}
                   value={otpInput}
-                  onChangeText={(txt) => setOtpInput(txt.replace(/[^0-9]/g, '').slice(0, 6))}
+                  onChangeText={(txt) =>
+                    setOtpInput(txt.replace(/[^0-9]/g, '').slice(0, resetMethod === 'email' ? 8 : 6))
+                  }
                   editable={!loading}
                 />
               </View>

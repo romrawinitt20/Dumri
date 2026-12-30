@@ -36,6 +36,7 @@ import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { CountdownRingBadge } from '../../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../../src/utils/alert';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -48,11 +49,21 @@ interface MerchantLaundrySnapshot {
 }
 
 const merchantLaundrySnapshotCache = new Map<number, MerchantLaundrySnapshot>();
+registerScreenCacheClearer('merchant:laundry', () => {
+  merchantLaundrySnapshotCache.clear();
+});
 
 export default function MerchantLaundryControlScreen() {
   const router = useRouter();
   const { profile } = useAuth();
   const { isOwner, can } = useMerchantStaffSession();
+  const canManageOrders = isOwner || can('can_manage_orders');
+  const denyManageOrders = () => {
+    showAlert(
+      'ไม่มีสิทธิ์จัดการงานซัก-อบผ้า',
+      'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้รับงาน แจ้งราคา/น้ำหนัก หรืออัปเดตสถานะงาน กรุณาแจ้งหัวหน้าหรือเจ้าของร้าน'
+    );
+  };
   const merchantId = Number(profile?.id || 0);
   const sheetBottomPad = useSafeSheetPadding(24);
   const initialSnap = merchantId ? merchantLaundrySnapshotCache.get(merchantId) : undefined;
@@ -169,6 +180,10 @@ export default function MerchantLaundryControlScreen() {
           setTiers(snap.config.tiers.length > 0 ? snap.config.tiers : DEFAULT_LAUNDRY_TIERS);
         }
         setLoading(false);
+      } else {
+        setConfig(null);
+        setOrders([]);
+        setLoading(Boolean(merchantId));
       }
     }
     loadAll();
@@ -188,12 +203,26 @@ export default function MerchantLaundryControlScreen() {
     [orders]
   );
 
+  const hasUnpaidQuoteTimer = useMemo(
+    () =>
+      orders.some(
+        (o) =>
+          o.status === 'received_inspecting_payment' &&
+          o.payment_status === 'awaiting_qr_payment' &&
+          Boolean(o.qr_requested_at)
+      ),
+    [orders]
+  );
+
   useEffect(() => {
-    if (activeTab !== 'orders' || !hasActiveCycleTimer) return;
+    if (activeTab !== 'orders' || (!hasActiveCycleTimer && !hasUnpaidQuoteTimer)) return;
     setNowMs(Date.now());
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    const t = setInterval(
+      () => setNowMs(Date.now()),
+      hasActiveCycleTimer ? 1000 : 15000
+    );
     return () => clearInterval(t);
-  }, [activeTab, hasActiveCycleTimer]);
+  }, [activeTab, hasActiveCycleTimer, hasUnpaidQuoteTimer]);
 
   const tierDropdownOptions: SelectOption<string>[] = useMemo(
     () =>
@@ -298,6 +327,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleAccept = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     try {
       setBusyOrderId(order.id);
       await LaundryService.merchantAcceptOrder(order.id, merchantId);
@@ -310,6 +343,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleRejectOrder = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     if (!isOwner && !can('can_cancel_orders')) {
       showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์ยกเลิกออเดอร์เท่านั้นที่ปฏิเสธงานได้');
       return;
@@ -340,6 +377,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleSendActualQR = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     const weight = Number(inspectWeightByOrder[order.id] || order.estimated_weight_kg || 14);
     const tierCode = inspectTierByOrder[order.id] || order.estimated_tier_code || '14kg';
     const tier = tiers.find((t) => t.tier_code === tierCode) || tiers[0];
@@ -376,6 +417,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleRemindCustomerQr = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     try {
       setBusyOrderId(order.id);
       await LaundryService.remindCustomerPayment(order.id);
@@ -388,6 +433,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleCancelUnpaidQrOrder = (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     if (!isOwner && !can('can_cancel_orders')) {
       showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์ยกเลิกออเดอร์เท่านั้น');
       return;
@@ -421,6 +470,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleStartWash = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     try {
       const pic = await pickRequiredPhoto();
       if (!pic) return;
@@ -435,6 +488,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleStartDry = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     try {
       setBusyOrderId(order.id);
       await LaundryService.merchantStartDrying(order.id, merchantId);
@@ -447,6 +504,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleExtendDry = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     try {
       setBusyOrderId(order.id);
       await LaundryService.merchantExtendDrying(order.id, merchantId, 10);
@@ -459,6 +520,10 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleReadyForReturn = async (order: LaundryOrder) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     try {
       const pic = await pickRequiredPhoto();
       if (!pic) return;
@@ -517,12 +582,14 @@ export default function MerchantLaundryControlScreen() {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <ScreenGuideHelpButton app="merchant" topic="merchant_laundry" variantStyle="light" compact />
-          <TouchableOpacity
-            style={styles.reportPillBtn}
-            onPress={() => router.push('/(merchant)/reports?mode=wallet' as any)}
-          >
-            <Text style={styles.reportPillText}>กระเป๋าเงิน</Text>
-          </TouchableOpacity>
+          {isOwner && can('access_wallet_withdraw') && (
+            <TouchableOpacity
+              style={styles.reportPillBtn}
+              onPress={() => router.push('/(merchant)/reports?mode=wallet' as any)}
+            >
+              <Text style={styles.reportPillText}>กระเป๋าเงิน</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -704,14 +771,22 @@ export default function MerchantLaundryControlScreen() {
                   {order.status === 'pending_washer' && (
                     <View style={styles.twoCol}>
                       <TouchableOpacity
-                        style={[styles.rejectWashBtn, isBusy && { opacity: 0.6 }]}
+                        style={[
+                          styles.rejectWashBtn,
+                          (!canManageOrders || (!isOwner && !can('can_cancel_orders'))) && { opacity: 0.45 },
+                          isBusy && { opacity: 0.6 },
+                        ]}
                         onPress={() => handleRejectOrder(order)}
                         disabled={isBusy}
                       >
                         <Text style={styles.rejectWashText}>ปฏิเสธงาน</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
-                        style={[styles.primaryBtnFlex, isBusy && { opacity: 0.6 }]}
+                        style={[
+                          styles.primaryBtnFlex,
+                          !canManageOrders && { opacity: 0.45 },
+                          isBusy && { opacity: 0.6 },
+                        ]}
                         onPress={() => handleAccept(order)}
                         disabled={isBusy}
                       >
@@ -742,17 +817,30 @@ export default function MerchantLaundryControlScreen() {
                       </Text>
                       <View style={styles.twoCol}>
                         <TouchableOpacity
-                          style={[styles.goldBtn, { flex: 1, marginTop: 0 }, isBusy && { opacity: 0.6 }]}
+                          style={[
+                            styles.goldBtn,
+                            { flex: 1, marginTop: 0 },
+                            !canManageOrders && { opacity: 0.45 },
+                            isBusy && { opacity: 0.6 },
+                          ]}
                           onPress={() => handleRemindCustomerQr(order)}
                           disabled={isBusy}
                         >
                           <Text style={styles.goldBtnText}>🔔 แจ้งเตือนลูกค้าจ่าย QR</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                          style={[styles.outlineAmberBtn, isBusy && { opacity: 0.6 }]}
-                          onPress={() =>
-                            setAdjustPanelOpenByOrder((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
-                          }
+                          style={[
+                            styles.outlineAmberBtn,
+                            !canManageOrders && { opacity: 0.45 },
+                            isBusy && { opacity: 0.6 },
+                          ]}
+                          onPress={() => {
+                            if (!canManageOrders) {
+                              denyManageOrders();
+                              return;
+                            }
+                            setAdjustPanelOpenByOrder((prev) => ({ ...prev, [order.id]: !prev[order.id] }));
+                          }}
                           disabled={isBusy}
                         >
                           <Text style={styles.outlineAmberText}>
@@ -807,7 +895,12 @@ export default function MerchantLaundryControlScreen() {
                             placeholder="หมายเหตุแจ้งลูกค้า (เช่น ผ้านวมหนาต้องขยายเป็นถัง 18 กก.)"
                           />
                           <TouchableOpacity
-                            style={[styles.primaryBtn, { marginTop: 2 }, isBusy && { opacity: 0.6 }]}
+                            style={[
+                              styles.primaryBtn,
+                              { marginTop: 2 },
+                              !canManageOrders && { opacity: 0.45 },
+                              isBusy && { opacity: 0.6 },
+                            ]}
                             onPress={() => handleSendActualQR(order)}
                             disabled={isBusy}
                           >
@@ -823,6 +916,7 @@ export default function MerchantLaundryControlScreen() {
                             style={[
                               styles.outlineAmberBtn,
                               { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', marginTop: 8 },
+                              (!canManageOrders || (!isOwner && !can('can_cancel_orders'))) && { opacity: 0.45 },
                               isBusy && { opacity: 0.6 },
                             ]}
                             onPress={() => handleCancelUnpaidQrOrder(order)}
@@ -839,7 +933,12 @@ export default function MerchantLaundryControlScreen() {
                   {order.payment_status === 'paid' && order.status === 'waiting_machine' && (
                     <View style={{ marginTop: 8 }}>
                       <TouchableOpacity
-                        style={[styles.skyBtn, { marginTop: 0 }, isBusy && { opacity: 0.6 }]}
+                        style={[
+                          styles.skyBtn,
+                          { marginTop: 0 },
+                          !canManageOrders && { opacity: 0.45 },
+                          isBusy && { opacity: 0.6 },
+                        ]}
                         onPress={() => handleStartWash(order)}
                         disabled={isBusy}
                       >
@@ -863,9 +962,14 @@ export default function MerchantLaundryControlScreen() {
                                   backgroundColor: '#FFFBEB',
                                   borderColor: '#F59E0B',
                                 },
+                                !canManageOrders && { opacity: 0.45 },
                                 isBusy && { opacity: 0.6 },
                               ]}
                               onPress={async () => {
+                                if (!canManageOrders) {
+                                  denyManageOrders();
+                                  return;
+                                }
                                 try {
                                   setBusyOrderId(order.id);
                                   await LaundryService.remindCustomerPayment(order.id);
@@ -890,13 +994,21 @@ export default function MerchantLaundryControlScreen() {
                           order.extra_charge_status !== 'pending_admin' && (
                             <>
                               <TouchableOpacity
-                                style={[styles.outlineAmberBtn, { paddingVertical: 9 }]}
-                                onPress={() =>
+                                style={[
+                                  styles.outlineAmberBtn,
+                                  { paddingVertical: 9 },
+                                  !canManageOrders && { opacity: 0.45 },
+                                ]}
+                                onPress={() => {
+                                  if (!canManageOrders) {
+                                    denyManageOrders();
+                                    return;
+                                  }
                                   setAdjustPanelOpenByOrder((prev) => ({
                                     ...prev,
                                     [order.id]: !prev[order.id],
-                                  }))
-                                }
+                                  }));
+                                }}
                                 disabled={isBusy}
                               >
                                 <Text style={styles.outlineAmberText}>
@@ -973,7 +1085,11 @@ export default function MerchantLaundryControlScreen() {
                                     placeholder="หมายเหตุแจ้งลูกค้า (เช่น ผ้าล้นถัง 14 กก. ต้องขยายเป็นถัง 18 กก.)"
                                   />
                                   <TouchableOpacity
-                                    style={[styles.goldBtn, isBusy && { opacity: 0.6 }]}
+                                    style={[
+                                      styles.goldBtn,
+                                      !canManageOrders && { opacity: 0.45 },
+                                      isBusy && { opacity: 0.6 },
+                                    ]}
                                     onPress={() => handleSendActualQR(order)}
                                     disabled={isBusy}
                                   >
@@ -990,7 +1106,11 @@ export default function MerchantLaundryControlScreen() {
 
                   {order.status === 'washing' && (
                     <TouchableOpacity
-                      style={[styles.goldBtn, isBusy && { opacity: 0.6 }]}
+                      style={[
+                        styles.goldBtn,
+                        !canManageOrders && { opacity: 0.45 },
+                        isBusy && { opacity: 0.6 },
+                      ]}
                       onPress={() => handleStartDry(order)}
                       disabled={isBusy}
                     >
@@ -1003,14 +1123,22 @@ export default function MerchantLaundryControlScreen() {
                   {order.status === 'drying' && (
                     <View style={styles.twoCol}>
                       <TouchableOpacity
-                        style={styles.outlineAmberBtn}
+                        style={[
+                          styles.outlineAmberBtn,
+                          !canManageOrders && { opacity: 0.45 },
+                          isBusy && { opacity: 0.6 },
+                        ]}
                         onPress={() => handleExtendDry(order)}
                         disabled={isBusy}
                       >
                         <Text style={styles.outlineAmberText}>+10 นาที (ผ้าหนา)</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
-                        style={styles.primaryBtnFlex}
+                        style={[
+                          styles.primaryBtnFlex,
+                          !canManageOrders && { opacity: 0.45 },
+                          isBusy && { opacity: 0.6 },
+                        ]}
                         onPress={() => handleReadyForReturn(order)}
                         disabled={isBusy}
                       >

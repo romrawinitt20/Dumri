@@ -60,6 +60,8 @@ import {
   MERCHANT_HERO_SHADOW,
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import {
   clampMerchantPrepMinutes,
   computeMerchantPrepSlaStats,
@@ -121,6 +123,9 @@ interface MerchantHomeSnapshot {
 }
 
 const merchantHomeSnapshotCache = new Map<number, MerchantHomeSnapshot>();
+registerScreenCacheClearer('merchant:home', () => {
+  merchantHomeSnapshotCache.clear();
+});
 
 function buildDefaultEffectiveTier(): MerchantEffectiveTierInfo {
   const base = PlatformSettingsService.getMerchantGpTier(0);
@@ -562,6 +567,24 @@ export default function MerchantHomeScreen() {
         merchantHomeSnapshotCache.set(merchantId, snap);
         applyHomeSnapshot(snap);
         setLoading(false);
+      } else {
+        setShopName('ร้านค้า DUMRI');
+        setBusinessType('food');
+        setIsOpen(null);
+        setStatusPillText('กำลังตรวจเวลาทำการ...');
+        setTodayHours(null);
+        setTodaySales(0);
+        setTodayNet(0);
+        setTodayOrderCount(0);
+        setPendingOrders([]);
+        setQualityScore(100);
+        setAvgRating(0);
+        setReviewCount(0);
+        setCancelledCount(0);
+        setLowStockCount(0);
+        setOutOfStockCount(0);
+        setEffectiveTier(buildDefaultEffectiveTier());
+        setLoading(Boolean(merchantId));
       }
       setPrinterStatus(
         merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
@@ -950,7 +973,13 @@ export default function MerchantHomeScreen() {
           <ScreenGuideHelpButton app="merchant" topic="merchant_hub" compact />
           <TouchableOpacity
             style={styles.headerGearBtn}
-            onPress={() => router.push('/(merchant)/orders' as any)}
+            onPress={() =>
+              router.push(
+                (businessType === 'laundry'
+                  ? '/(merchant)/laundry'
+                  : '/(merchant)/orders') as any
+              )
+            }
             activeOpacity={0.75}
             accessibilityLabel="ออเดอร์ใหม่รอรับ"
           >
@@ -1351,8 +1380,10 @@ export default function MerchantHomeScreen() {
         onClose={() => setHelpGuideVisible(false)}
         audience="merchant"
         onContactSupport={() => {
-          setHelpGuideVisible(false);
-          setReportModalVisible(true);
+          switchModalSafely(
+            () => setHelpGuideVisible(false),
+            () => setReportModalVisible(true)
+          );
         }}
       />
 

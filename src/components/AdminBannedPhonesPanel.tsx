@@ -18,6 +18,7 @@ import {
   type BannedPhoneAuditEntry,
   type BannedPhoneRecord,
   type CashRestrictedPhoneRecord,
+  type WarningPhoneRecord,
 } from '../services/platformSecurityGuard';
 import { showAlert } from '../utils/alert';
 import { makeFontStyle } from '../theme/typography';
@@ -38,6 +39,7 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
 }) => {
   const sheetBottomPad = useSafeSheetPadding(18);
   const [bannedList, setBannedList] = useState<BannedPhoneRecord[]>([]);
+  const [warningList, setWarningList] = useState<WarningPhoneRecord[]>([]);
   const [cashRestrictedList, setCashRestrictedList] = useState<CashRestrictedPhoneRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<BannedPhoneAuditEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -67,12 +69,14 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
   const loadAll = useCallback(async () => {
     try {
       setLoading(true);
-      const [banned, restricted, logs] = await Promise.all([
+      const [banned, warnings, restricted, logs] = await Promise.all([
         PlatformSecurityGuard.getBannedPhones(),
+        PlatformSecurityGuard.getWarningPhones(),
         PlatformSecurityGuard.getCashRestrictedPhones(),
         PlatformSecurityGuard.getBanAuditLogs(50),
       ]);
       setBannedList(banned);
+      setWarningList(warnings);
       setCashRestrictedList(restricted);
       setAuditLogs(logs);
     } catch (err) {
@@ -104,6 +108,21 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
         b.reason.toLowerCase().includes(q)
     );
   }, [bannedList, searchQuery]);
+
+  const filteredWarning = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return warningList;
+    const normQ = normalizeThaiPhone(q);
+    const digitsQ = q.replace(/[^0-9]/g, '');
+    return warningList.filter(
+      (w) =>
+        w.phone.toLowerCase().includes(q) ||
+        (normQ.length >= 3 && w.normalizedPhone.includes(normQ)) ||
+        (digitsQ.length >= 3 && w.normalizedPhone.includes(digitsQ)) ||
+        w.orderNo.toLowerCase().includes(q) ||
+        w.reason.toLowerCase().includes(q)
+    );
+  }, [warningList, searchQuery]);
 
   const filteredProbation = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -230,10 +249,18 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
           <View style={{ flex: 1 }}>
             <Text style={styles.cardTitle}>จัดการเบอร์โทรถูกแบน & ปลดแบน</Text>
             <Text style={styles.cardSub}>
-              ตรวจสอบเบอร์ลูกค้าที่ถูกระงับจากกรณีไม่รับของ/ไม่รับสาย และกดปลดแบนได้ทันทีพร้อมบันทึกประวัติแอดมินผู้ดำเนินการ
+              แบนอัตโนมัติเมื่อลูกค้าไม่รับสินค้าติดต่อกันครบ 3 ครั้ง (แจ้งเตือน 1/3, 2/3, 3/3 • รับของสำเร็จคั่นกลางรีเซ็ตเป็น 0) • ส่วนการแบนโดยแอดมินมีผลทันทีและปลดแบนพร้อม Audit Log ได้
             </Text>
           </View>
         </View>
+
+        {warningList.length > 0 && (
+          <View style={styles.warningSummaryBar}>
+            <Text style={styles.warningSummaryText}>
+              ⚠️ เฝ้าระวังไม่รับสินค้า (1/3 – 2/3 ครั้งติดต่อกัน): {warningList.length} เบอร์
+            </Text>
+          </View>
+        )}
 
         <View style={styles.metricsRow}>
           <View style={[styles.metricPill, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}>
@@ -373,46 +400,89 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
               {loading ? (
                 <ActivityIndicator size="small" color="#FACC15" style={{ marginTop: 24 }} />
               ) : activeTab === 'banned' ? (
-                filteredBanned.length === 0 ? (
-                  <View style={styles.emptyBox}>
-                    <Text style={styles.emptyTitle}>ไม่มีเบอร์ที่กำลังถูกแบนอยู่</Text>
-                    <Text style={styles.emptySub}>
-                      เบอร์ลูกค้าที่โดนแบนอัตโนมัติจากกรณีไม่รับของ หรือแบนโดยแอดมินจะแสดงที่นี่
+                <>
+                  <View style={styles.policyNoteBar}>
+                    <Text style={styles.policyNoteText}>
+                      ระบบแบนอัตโนมัติเมื่อไม่รับสินค้าติดต่อกันครบ 3 ครั้งเท่านั้น (แต่ละครั้งแจ้งเตือนลูกค้า 1/3, 2/3, 3/3 • หากรับของสำเร็จคั่นกลางรีเซ็ตเป็น 0) • แอดมินแบนเองมีผลทันที
                     </Text>
                   </View>
-                ) : (
-                  filteredBanned.map((item) => (
-                    <View key={item.normalizedPhone} style={styles.phoneRowCard}>
-                      <View style={styles.phoneRowTop}>
-                        <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <Text style={styles.phoneNumberText}>📞 {item.phone}</Text>
-                            {(item.banCount || 1) > 1 && (
-                              <View style={styles.repeatBadge}>
-                                <Text style={styles.repeatBadgeText}>
-                                  ⚠️ เคยโดนแบน {item.banCount} ครั้ง
-                                </Text>
-                              </View>
-                            )}
-                          </View>
-                          <Text style={styles.metaText}>
-                            ออเดอร์ #{item.orderNo || '-'} • เมื่อ {formatDateTime(item.bannedAt)}
-                          </Text>
-                        </View>
 
-                        <TouchableOpacity
-                          style={styles.unbanBtn}
-                          onPress={() => openUnbanDialog(item)}
-                          activeOpacity={0.85}
-                        >
-                          <Text style={styles.unbanBtnText}>🔓 ปลดแบน</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <Text style={styles.reasonText}>เหตุผล: {item.reason}</Text>
-                      <Text style={styles.actorText}>บันทึกโดย: {item.bannedBy || 'ระบบอัตโนมัติ'}</Text>
+                  {filteredWarning.length > 0 && (
+                    <View style={styles.warningSectionBox}>
+                      <Text style={styles.warningSectionTitle}>
+                        ⚠️ เฝ้าระวังไม่รับสินค้า (1/3 – 2/3 ครั้งติดต่อกัน) • {filteredWarning.length} เบอร์
+                      </Text>
+                      {filteredWarning.map((item) => (
+                        <View key={`warn-${item.normalizedPhone}`} style={styles.warningRowCard}>
+                          <View style={styles.phoneRowTop}>
+                            <View style={{ flex: 1 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <Text style={styles.phoneNumberText}>📞 {item.phone}</Text>
+                                <View style={styles.streakWarnBadge}>
+                                  <Text style={styles.streakWarnBadgeText}>
+                                    {Math.min(2, Math.max(1, item.consecutiveNoShows))}/3 ครั้งติดต่อกัน
+                                  </Text>
+                                </View>
+                              </View>
+                              <Text style={styles.metaText}>
+                                ออเดอร์ #{item.orderNo || '-'} • ล่าสุด {formatDateTime(item.lastNoShowAt)}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text style={styles.reasonText}>เหตุผล: {item.reason}</Text>
+                        </View>
+                      ))}
                     </View>
-                  ))
-                )
+                  )}
+
+                  {filteredBanned.length === 0 ? (
+                    <View style={styles.emptyBox}>
+                      <Text style={styles.emptyTitle}>ไม่มีเบอร์ที่กำลังถูกแบนอยู่</Text>
+                      <Text style={styles.emptySub}>
+                        เบอร์ลูกค้าที่โดนแบนอัตโนมัติเมื่อไม่รับสินค้าติดต่อกันครบ 3 ครั้ง หรือแบนโดยแอดมินจะแสดงที่นี่
+                      </Text>
+                    </View>
+                  ) : (
+                    filteredBanned.map((item) => (
+                      <View key={item.normalizedPhone} style={styles.phoneRowCard}>
+                        <View style={styles.phoneRowTop}>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <Text style={styles.phoneNumberText}>📞 {item.phone}</Text>
+                              {(item.consecutiveNoShows || 0) > 0 && (
+                                <View style={styles.streakBanBadge}>
+                                  <Text style={styles.streakBanBadgeText}>
+                                    ไม่รับติดต่อกัน {item.consecutiveNoShows}/3 ครั้ง
+                                  </Text>
+                                </View>
+                              )}
+                              {(item.banCount || 1) > 1 && (
+                                <View style={styles.repeatBadge}>
+                                  <Text style={styles.repeatBadgeText}>
+                                    ⚠️ เคยโดนแบน {item.banCount} ครั้ง
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                            <Text style={styles.metaText}>
+                              ออเดอร์ #{item.orderNo || '-'} • เมื่อ {formatDateTime(item.bannedAt)}
+                            </Text>
+                          </View>
+
+                          <TouchableOpacity
+                            style={styles.unbanBtn}
+                            onPress={() => openUnbanDialog(item)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.unbanBtnText}>🔓 ปลดแบน</Text>
+                          </TouchableOpacity>
+                        </View>
+                        <Text style={styles.reasonText}>เหตุผล: {item.reason}</Text>
+                        <Text style={styles.actorText}>บันทึกโดย: {item.bannedBy || 'ระบบอัตโนมัติ'}</Text>
+                      </View>
+                    ))
+                  )}
+                </>
               ) : activeTab === 'probation' ? (
                 filteredProbation.length === 0 ? (
                   <View style={styles.emptyBox}>
@@ -456,6 +526,8 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
                           styles.auditActionBadge,
                           log.action === 'ban'
                             ? { backgroundColor: '#FEE2E2', color: '#B91C1C' }
+                            : log.action === 'no_show_warning'
+                            ? { backgroundColor: '#FEF3C7', color: '#B45309' }
                             : log.action === 'unban'
                             ? { backgroundColor: '#DCFCE7', color: '#15803D' }
                             : { backgroundColor: '#EFF6FF', color: '#1D4ED8' },
@@ -463,6 +535,8 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
                       >
                         {log.action === 'ban'
                           ? '🚫 แบนเบอร์'
+                          : log.action === 'no_show_warning'
+                          ? '⚠️ เตือนไม่รับสินค้า'
                           : log.action === 'unban'
                           ? '🔓 ปลดแบน'
                           : '💵 ปลดล็อกเงินสด'}
@@ -1005,6 +1079,79 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
+  },
+  warningSummaryBar: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 10,
+  },
+  warningSummaryText: {
+    fontSize: 12,
+    color: '#B45309',
+    ...makeFontStyle('700'),
+  },
+  policyNoteBar: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  policyNoteText: {
+    fontSize: 11.5,
+    color: '#475569',
+    lineHeight: 16,
+    ...makeFontStyle('600'),
+  },
+  warningSectionBox: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+    gap: 6,
+  },
+  warningSectionTitle: {
+    fontSize: 12.5,
+    color: '#92400E',
+    marginBottom: 2,
+    ...makeFontStyle('800'),
+  },
+  warningRowCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    padding: 10,
+  },
+  streakWarnBadge: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  streakWarnBadgeText: {
+    fontSize: 10.5,
+    color: '#B45309',
+    ...makeFontStyle('800'),
+  },
+  streakBanBadge: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  streakBanBadgeText: {
+    fontSize: 10.5,
+    color: '#B91C1C',
+    ...makeFontStyle('800'),
   },
   submitUnbanBtnText: {
     color: '#FFFFFF',

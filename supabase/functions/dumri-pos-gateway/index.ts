@@ -371,7 +371,7 @@ Deno.serve(async (req: Request) => {
           .select(`
             id, order_no, status, delivery_mode, payment_method, payment_status,
             subtotal, delivery_fee, platform_fee, total_amount,
-            drop_address, contact_phone, created_at,
+            drop_address, contact_phone, placed_at,
             order_items (
               id, item_name, quantity, line_total, note,
               order_item_options ( option_name, extra_price )
@@ -379,7 +379,7 @@ Deno.serve(async (req: Request) => {
           `)
           .eq("merchant_id", merchantId)
           .in("status", ["placed", "merchant_accepted", "preparing", "rider_assigned", "ready_for_pickup"])
-          .order("created_at", { ascending: false })
+          .order("placed_at", { ascending: false })
           .limit(50);
 
         if (error) return json({ ok: false, error: error.message }, 500);
@@ -395,7 +395,11 @@ Deno.serve(async (req: Request) => {
           response_excerpt: `Returned ${(orders || []).length} active orders`,
         });
 
-        return json({ ok: true, merchant_id: merchantId, orders: orders || [] });
+        return json({
+          ok: true,
+          merchant_id: merchantId,
+          orders: (orders || []).map((o: any) => ({ ...o, created_at: o.placed_at })),
+        });
       }
 
       if (action === "update_order_status") {

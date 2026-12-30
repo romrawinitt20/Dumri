@@ -32,7 +32,7 @@ import {
   getAdminSubRoleLabel,
 } from '../../src/services/adminManagementService';
 import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
-import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
+import { getDefaultAdminRoute, isAllowedAdminPathname } from '../../src/utils/adminRoleGuard';
 import {
   SuperAdminZoneFilterBar,
   useSuperAdminZoneFilter,
@@ -377,6 +377,7 @@ export default function AdminVerifyScreen() {
   const [expensePeriod, setExpensePeriod] = useState<'today' | '7days' | 'month' | 'all'>('all');
   const [financialSummary, setFinancialSummary] = useState<SystemFinancialSummary | null>(null);
   const [loadingExpenses, setLoadingExpenses] = useState(false);
+  const [loadingLaundrySlips, setLoadingLaundrySlips] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [targetEmail, setTargetEmail] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -405,7 +406,7 @@ export default function AdminVerifyScreen() {
         supabase
           .from('orders')
           .select(
-            'id, status, service_type, delivery_mode, payment_method, payment_status, gp_excluded, gp_exclusion_reason, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, delivered_at, placed_at, created_at'
+            'id, status, service_type, delivery_mode, payment_method, payment_status, gp_excluded, gp_exclusion_reason, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, delivered_at, placed_at'
           )
           .eq('status', 'delivered')
           .limit(5000),
@@ -426,7 +427,7 @@ export default function AdminVerifyScreen() {
       const nowDate = new Date();
       const validOrders = (ordersRes.data || []).filter((o: any) => {
         if (!isOrderCountedInRealizedSystemFinance(o)) return false;
-        const ymd = toBangkokYmd(o.delivered_at || o.placed_at || o.created_at);
+        const ymd = toBangkokYmd(o.delivered_at || o.placed_at);
         return ymd ? isDateInExpensePeriod(ymd, targetPeriod, nowDate) : targetPeriod === 'all';
       });
 
@@ -773,6 +774,7 @@ export default function AdminVerifyScreen() {
   useEffect(() => {
     if (!canSeeSlips || activeTab !== 'slips') return;
     let cancelled = false;
+    setLoadingLaundrySlips(true);
     LaundryService.adminListPendingPayments()
       .then((rows) => {
         if (!cancelled) {
@@ -783,6 +785,11 @@ export default function AdminVerifyScreen() {
       .catch(() => {
         if (!cancelled) {
           laundryLoadedRef.current = true;
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingLaundrySlips(false);
         }
       });
     return () => {
@@ -837,6 +844,7 @@ export default function AdminVerifyScreen() {
   ]);
 
   useEffect(() => {
+    if (!isScreenFocused) return;
     if (loading || !verifySnapshot || !adminAccess) return;
     let cancelled = false;
 
@@ -910,6 +918,7 @@ export default function AdminVerifyScreen() {
     loading,
     activeTab,
     verifySnapshot,
+    pendingLaundrySlips.length,
     adminAccess?.user_id,
     zoneFilterKey,
   ]);
@@ -966,6 +975,7 @@ export default function AdminVerifyScreen() {
 
       const currentTab = activeTabRef.current;
       const shouldFetchLaundry = canSeeSlips && currentTab === 'slips';
+      if (shouldFetchLaundry) setLoadingLaundrySlips(true);
       const [snap, bankCfg, laundrySlips] = await Promise.all([
         AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter),
         canApproveWithdrawals
@@ -975,6 +985,7 @@ export default function AdminVerifyScreen() {
           ? LaundryService.adminListPendingPayments().catch(() => [] as LaundryOrder[])
           : Promise.resolve(null),
       ]);
+      if (shouldFetchLaundry) setLoadingLaundrySlips(false);
 
       hasLoadedSnapshotRef.current = true;
       lastLoadedScopeKeyRef.current = adminScopeKey;
@@ -1003,6 +1014,7 @@ export default function AdminVerifyScreen() {
     } catch (err: any) {
       console.warn('Admin verify load error:', err.message);
     } finally {
+      setLoadingLaundrySlips(false);
       setLoading(false);
       setRefreshing(false);
     }
@@ -1766,7 +1778,7 @@ export default function AdminVerifyScreen() {
               <Text style={styles.markAllReadBtnText}>✓ อ่านแล้ว ({totalUnseenWithLaundry})</Text>
             </TouchableOpacity>
           )}
-          {adminAccess?.sub_role !== 'investor' && (
+          {isAllowedAdminPathname('/(admin)/community-sos', adminAccess) && (
             <TouchableOpacity
               onPress={() => router.push('/(admin)/community-sos' as any)}
               style={{
@@ -3350,6 +3362,12 @@ export default function AdminVerifyScreen() {
                 </View>
 
                 {/* Real Financial KPI Cards */}
+                {loadingExpenses && !financialSummary && (
+                  <View style={{ paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#FEF9C3', borderRadius: 12, borderWidth: 1, borderColor: '#FDE047' }}>
+                    <ActivityIndicator size="small" color="#854D0E" />
+                    <Text style={{ color: '#854D0E', fontSize: 12.5, fontWeight: '800' }}>กำลังโหลดสรุปรายรับ-รายจ่ายระบบจริง...</Text>
+                  </View>
+                )}
                 <View style={styles.kpiGrid}>
                   <View style={[styles.kpiCard, styles.kpiCardRed]}>
                     <Text style={styles.kpiLabel}>🔴 รวมรายจ่ายระบบทั้งหมด</Text>
@@ -3666,7 +3684,12 @@ export default function AdminVerifyScreen() {
                 </View>
               )}
 
-              {pendingPayments.length === 0 && pendingLaundrySlips.length === 0 ? (
+              {(loading || loadingLaundrySlips) && pendingPayments.length === 0 && pendingLaundrySlips.length === 0 ? (
+                <View style={{ padding: 40, alignItems: 'center' }}>
+                  <ActivityIndicator size="large" color="#FACC15" />
+                  <Text style={{ color: '#475569', marginTop: 10 }}>กำลังโหลดรายการสลิปที่รอตรวจสอบ...</Text>
+                </View>
+              ) : pendingPayments.length === 0 && pendingLaundrySlips.length === 0 ? (
                 <View style={styles.emptyContainer}>
                   <TabIcon name="card" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีสลิปที่รอตรวจสอบในขณะนี้</Text>

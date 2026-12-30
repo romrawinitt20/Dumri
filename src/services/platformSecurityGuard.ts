@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { MerchantProfileService } from './merchantProfileService';
 
 export const STORAGE_KEY_BANNED_PHONES = 'dumri_banned_customer_phones_v1';
+export const STORAGE_KEY_WARNING_PHONES = 'dumri_warning_phones_v1';
 export const STORAGE_KEY_BAN_AUDIT = 'dumri_banned_phone_audit_v1';
 export const STORAGE_KEY_CASH_RESTRICTED_PHONES = 'dumri_cash_restricted_phones_v1';
 export const STORAGE_KEY_USED_SLIPS = 'dumri_used_payment_slips_v1';
@@ -16,11 +17,21 @@ export interface BannedPhoneRecord {
   reason: string;
   bannedBy?: string;
   banCount?: number;
+  consecutiveNoShows?: number;
+}
+
+export interface WarningPhoneRecord {
+  phone: string;
+  normalizedPhone: string;
+  orderNo: string;
+  lastNoShowAt: string;
+  reason: string;
+  consecutiveNoShows: number;
 }
 
 export interface BannedPhoneAuditEntry {
   id: string;
-  action: 'ban' | 'unban' | 'clear_cash_restriction';
+  action: 'ban' | 'unban' | 'clear_cash_restriction' | 'no_show_warning';
   phone: string;
   normalizedPhone: string;
   orderNo?: string;
@@ -37,6 +48,7 @@ export interface CashRestrictedPhoneRecord {
   reason: string;
   restrictedAt: string;
   actedByAdminName: string;
+  consecutiveNoShows?: number;
 }
 
 export interface ActingAdminContext {
@@ -472,6 +484,7 @@ export class PlatformSecurityGuard {
       handleStorage = (e: StorageEvent) => {
         if (
           e.key === STORAGE_KEY_BANNED_PHONES ||
+          e.key === STORAGE_KEY_WARNING_PHONES ||
           e.key === STORAGE_KEY_BAN_AUDIT ||
           e.key === STORAGE_KEY_CASH_RESTRICTED_PHONES
         ) {
@@ -524,6 +537,7 @@ export class PlatformSecurityGuard {
 
   private static async fetchServerBanSnapshot(limit: number = 100): Promise<{
     banned_phones: BannedPhoneRecord[];
+    warning_phones: WarningPhoneRecord[];
     cash_restricted_phones: CashRestrictedPhoneRecord[];
     audit_logs: BannedPhoneAuditEntry[];
   } | null> {
@@ -540,9 +554,25 @@ export class PlatformSecurityGuard {
               item.normalizedPhone || normalizeThaiPhone(item.phone),
             orderNo: String(item.orderNo || '-'),
             bannedAt: String(item.bannedAt || new Date().toISOString()),
-            reason: String(item.reason || 'ไม่รับสายครบ 3 สายและไม่มารับสินค้า ณ จุดส่ง'),
+            reason: String(item.reason || 'ไม่รับสินค้าติดต่อกันครบ 3 ครั้ง'),
             bannedBy: item.bannedBy ? String(item.bannedBy) : 'ระบบอัตโนมัติ',
             banCount: Number.isFinite(Number(item.banCount)) ? Number(item.banCount) : 1,
+            consecutiveNoShows: Number.isFinite(Number(item.consecutiveNoShows))
+              ? Number(item.consecutiveNoShows)
+              : 0,
+          }))
+        : [];
+      const warnings: WarningPhoneRecord[] = Array.isArray(payload.warning_phones)
+        ? payload.warning_phones.map((item: any) => ({
+            phone: String(item.phone || ''),
+            normalizedPhone:
+              item.normalizedPhone || normalizeThaiPhone(item.phone),
+            orderNo: String(item.orderNo || '-'),
+            lastNoShowAt: String(item.lastNoShowAt || new Date().toISOString()),
+            reason: String(item.reason || 'ไม่รับสาย/ไม่มารับสินค้า ณ จุดส่ง'),
+            consecutiveNoShows: Number.isFinite(Number(item.consecutiveNoShows))
+              ? Number(item.consecutiveNoShows)
+              : 0,
           }))
         : [];
       const restricted: CashRestrictedPhoneRecord[] = Array.isArray(payload.cash_restricted_phones)
@@ -553,12 +583,20 @@ export class PlatformSecurityGuard {
             reason: String(item.reason || 'ปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น'),
             restrictedAt: String(item.restrictedAt || new Date().toISOString()),
             actedByAdminName: String(item.actedByAdminName || 'Admin'),
+            consecutiveNoShows: Number.isFinite(Number(item.consecutiveNoShows))
+              ? Number(item.consecutiveNoShows)
+              : 0,
           }))
         : [];
       const logs: BannedPhoneAuditEntry[] = Array.isArray(payload.audit_logs)
         ? payload.audit_logs.map((item: any) => ({
             id: String(item.id || `BANLOG-${Date.now()}`),
-            action: item.action === 'unban' || item.action === 'clear_cash_restriction' ? item.action : 'ban',
+            action:
+              item.action === 'unban' ||
+              item.action === 'clear_cash_restriction' ||
+              item.action === 'no_show_warning'
+                ? item.action
+                : 'ban',
             phone: String(item.phone || ''),
             normalizedPhone: item.normalizedPhone || normalizeThaiPhone(item.phone),
             orderNo: item.orderNo ? String(item.orderNo) : undefined,
@@ -572,12 +610,47 @@ export class PlatformSecurityGuard {
         : [];
       await Promise.all([
         AsyncStorage.setItem(STORAGE_KEY_BANNED_PHONES, JSON.stringify(banned)),
+        AsyncStorage.setItem(STORAGE_KEY_WARNING_PHONES, JSON.stringify(warnings)),
         AsyncStorage.setItem(STORAGE_KEY_CASH_RESTRICTED_PHONES, JSON.stringify(restricted)),
         AsyncStorage.setItem(STORAGE_KEY_BAN_AUDIT, JSON.stringify(logs)),
       ]).catch(() => {});
-      return { banned_phones: banned, cash_restricted_phones: restricted, audit_logs: logs };
+      return {
+        banned_phones: banned,
+        warning_phones: warnings,
+        cash_restricted_phones: restricted,
+        audit_logs: logs,
+      };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Retrieve phones with 1/3 – 2/3 consecutive no-show warnings (Supabase DB-first).
+   */
+  static async getWarningPhones(): Promise<WarningPhoneRecord[]> {
+    const remote = await this.fetchServerBanSnapshot(100);
+    if (remote) {
+      return remote.warning_phones;
+    }
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_WARNING_PHONES);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((item: any) => ({
+        phone: String(item.phone || ''),
+        normalizedPhone:
+          item.normalizedPhone || normalizeThaiPhone(item.phone),
+        orderNo: String(item.orderNo || '-'),
+        lastNoShowAt: String(item.lastNoShowAt || new Date().toISOString()),
+        reason: String(item.reason || 'ไม่รับสาย/ไม่มารับสินค้า ณ จุดส่ง'),
+        consecutiveNoShows: Number.isFinite(Number(item.consecutiveNoShows))
+          ? Number(item.consecutiveNoShows)
+          : 0,
+      }));
+    } catch {
+      return [];
     }
   }
 

@@ -126,6 +126,9 @@ export interface NoShowReturnResult {
   payment_collected_by_platform: number;
   total_claim_payout: number;
   platform_net_impact: number;
+  phone_banned?: boolean;
+  consecutive_no_shows?: number;
+  no_show_ban_threshold?: number;
 }
 
 function mapClaimRow(raw: any): ClaimPayoutItem {
@@ -192,6 +195,9 @@ export class ClaimsAccountingService {
       payment_collected_by_platform: Number(r.payment_collected_by_platform || 0),
       total_claim_payout: Number(r.total_claim_payout || 0),
       platform_net_impact: Number(r.platform_net_impact || 0),
+      phone_banned: Boolean(r.phone_banned),
+      consecutive_no_shows: Number(r.consecutive_no_shows || 0),
+      no_show_ban_threshold: Number(r.no_show_ban_threshold || 3),
     };
   }
 

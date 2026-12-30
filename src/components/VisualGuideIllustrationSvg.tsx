@@ -712,7 +712,7 @@ function renderScreenContent(kind: VisualGuideIllustrationKind) {
           {/* Return Refund */}
           <Rect x={66} y={165} width={188} height={38} rx={9} fill="#0F172A" />
           <SvgText x={160} y={181} fontSize={7.3} fontWeight="900" fill="#FACC15" textAnchor="middle">GPS ร้าน + 📸 รูปคืนอาหาร</SvgText>
-          <SvgText x={160} y={194} fontSize={6.4} fill="#E2E8F0" textAnchor="middle">แบนเบอร์ลูกค้า + คืนทุนค่าอาหาร + ค่ารอบ</SvgText>
+          <SvgText x={160} y={194} fontSize={5.8} fill="#E2E8F0" textAnchor="middle">คืนทุน+ค่ารอบทุกครั้ง • เตือน 1/3–3/3 แบนเมื่อครบ 3 ติด</SvgText>
         </G>
       );
 

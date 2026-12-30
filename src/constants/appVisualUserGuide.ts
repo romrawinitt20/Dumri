@@ -393,11 +393,11 @@ export const VISUAL_GUIDE_TOPICS: VisualGuideTopic[] = [
     ],
     proTipsTh: [
       'หากไรเดอร์โทรหาแล้วคุณไม่สะดวกลงมารับ ให้พิมพ์แจ้งในแชทว่าให้วางของตรงไหน ไรเดอร์จะถ่ายรูปส่งลงแชทแล้วปิดงานให้ทันที',
-      'กรณีลูกค้าไม่รับสายและไม่ตอบแชทเกิน 3 สาย + รอครบ 10 นาทีตาม GPS จริง ไรเดอร์ต้องนำของคืนร้านและเบอร์อาจถูกระงับชั่วคราว',
+      'กรณีลูกค้าไม่รับสายและไม่ตอบแชทครบ 3 สาย + รอครบ 10 นาทีตาม GPS จริง ไรเดอร์ต้องนำของคืนร้าน ระบบแจ้งเตือนลูกค้า (1/3, 2/3, 3/3) และแบนเบอร์เมื่อไม่รับของติดต่อกันครบ 3 ครั้ง (รับของสำเร็จคั่นกลางรีเซ็ตเป็น 0)',
     ],
     proTipsEn: [
       'If you cannot come down when the rider arrives, message your drop-off spot in chat so they can leave it with a photo proof.',
-      'Unreachable orders (3 calls + 10 min wait at real GPS) are returned to the store and may trigger a phone ban.',
+      'Unreachable orders (3 calls + 10 min wait at real GPS) are returned to the store; each no-show notifies the customer (1/3, 2/3, 3/3) and 3 consecutive no-shows trigger a phone ban (reset to 0 upon a successful delivery).',
     ],
     deepLinkRoute: '/(customer)/orders',
     deepLinkLabelTh: 'ดูรายการสั่งซื้อของฉัน',
@@ -1095,13 +1095,13 @@ export const VISUAL_GUIDE_TOPICS: VisualGuideTopic[] = [
         badge: '④',
         titleTh: 'GPS กลับถึงร้าน + ถ่ายรูปคืนอาหาร → รับทุนคืน + ค่ารอบ',
         titleEn: 'Return to Store GPS + Live Photo = Refund',
-        detailTh: 'นำของกลับไปคืนร้านค้า เช็ก GPS หน้าร้านและถ่ายรูปสดคืนอาหารให้ร้าน ระบบแบนเบอร์ลูกค้าอัตโนมัติ คืนเงินทุนค่าอาหารที่สำรองจ่าย + จ่ายค่ารอบให้คุณ',
-        detailEn: 'Once GPS confirms you are back at the store with a live return photo, the customer is banned and DUMRI refunds your food advance plus delivery fee.',
+        detailTh: 'นำของกลับไปคืนร้านค้า เช็ก GPS หน้าร้านและถ่ายรูปสดคืนอาหารให้ร้าน ไรเดอร์และร้านค้ายังได้รับเงินชดเชยครบทุกครั้งที่ทำตามขั้นตอน GPS + รูปถ่าย (คืนเงินทุนค่าอาหารที่สำรองจ่าย + จ่ายค่ารอบ) ส่วนลูกค้าจะได้รับแจ้งเตือน 1/3, 2/3, 3/3 และแบนเบอร์เมื่อไม่รับของติดต่อกันครบ 3 ครั้ง (รับสำเร็จคั่นกลางรีเซ็ตเป็น 0)',
+        detailEn: 'Once GPS confirms you are back at the store with a live return photo, DUMRI refunds your food advance plus delivery fee every time. Each no-show notifies the customer (1/3, 2/3, 3/3) and 3 consecutive no-shows trigger a ban (reset to 0 on a delivered order).',
       },
     ],
     proTipsTh: [
       'ห้ามนำอาหารไปทิ้งหรือรับประทานเองโดยไม่คืนร้าน เพราะระบบต้องใช้พิกัด GPS ร้านและรูปคืนอาหารในการอนุมัติเงินชดเชย',
-      'แอดมินสามารถพิจารณาปลดแบนเบอร์ลูกค้าภายหลังได้ โดยค่าเริ่มต้นจะบังคับโอน PromptPay QR เท่านั้นเพื่อกันเทงานซ้ำ',
+      'แอดมินสามารถแบนเองได้ทันที หรือพิจารณาปลดแบนเบอร์ลูกค้าภายหลังพร้อมบันทึก Audit Log โดยค่าเริ่มต้นจะบังคับโอน PromptPay QR เท่านั้นเพื่อกันเทงานซ้ำ',
     ],
     proTipsEn: [
       'Always return the order to the store with GPS and photo proof so compensation can be approved.',

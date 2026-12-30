@@ -148,7 +148,11 @@ export default function AdminComplaintsScreen() {
   };
 
   const executeMarkAllComplaintsSeen = async () => {
-    if (!canHandleComplaints) return;
+    if (!canHandleComplaints) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       const effectiveZoneFilter =
         adminAccess?.sub_role === 'super_admin'
@@ -174,6 +178,9 @@ export default function AdminComplaintsScreen() {
       }
     } catch (err: any) {
       console.warn('Complaints load error:', err?.message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -192,11 +199,14 @@ export default function AdminComplaintsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!canHandleComplaints) return;
+      if (!canHandleComplaints) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       const key = `${adminAccess?.user_id || ''}|${adminAccess?.sub_role || ''}|${zoneFilterKey}`;
       if (skipInitialFocusKeyRef.current === key) {
         skipInitialFocusKeyRef.current = null;
-        return;
       }
       let cancelled = false;
       const initAndMarkSeen = async () => {
@@ -228,6 +238,11 @@ export default function AdminComplaintsScreen() {
           }
         } catch (err: any) {
           console.warn('Complaints focus load error:', err?.message);
+        } finally {
+          if (!cancelled) {
+            setLoading(false);
+            setRefreshing(false);
+          }
         }
       };
 

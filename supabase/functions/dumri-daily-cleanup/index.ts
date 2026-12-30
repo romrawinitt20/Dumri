@@ -358,19 +358,19 @@ Deno.serve(async (req: Request) => {
     const [{ data: merchantKyc }, { data: riderKyc }, { data: commKyc }] = await Promise.all([
       db
         .from("merchant_profiles")
-        .select("user_id, is_verified, approved_at, created_at, id_card_photo_url, passbook_photo_url")
+        .select("user_id, is_verified, approved_at, id_card_photo_url, passbook_photo_url")
         .or("id_card_photo_url.not.is.null,passbook_photo_url.not.is.null")
-        .order("created_at", { ascending: true })
+        .order("user_id", { ascending: true })
         .limit(300),
       db
         .from("rider_profiles")
         .select(
-          "user_id, is_verified, approved_at, created_at, id_card_photo_url, driver_license_photo_url, passbook_photo_url, vehicle_photo_url, motorcycle_photo_url, motorcycle_license_photo_url, car_photo_url, car_license_photo_url"
+          "user_id, is_verified, approved_at, id_card_photo_url, driver_license_photo_url, passbook_photo_url, vehicle_photo_url, motorcycle_photo_url, motorcycle_license_photo_url, car_photo_url, car_license_photo_url"
         )
         .or(
           "id_card_photo_url.not.is.null,driver_license_photo_url.not.is.null,passbook_photo_url.not.is.null,vehicle_photo_url.not.is.null,motorcycle_photo_url.not.is.null,motorcycle_license_photo_url.not.is.null,car_photo_url.not.is.null,car_license_photo_url.not.is.null"
         )
-        .order("created_at", { ascending: true })
+        .order("user_id", { ascending: true })
         .limit(300),
       db
         .from("community_providers")
@@ -405,7 +405,8 @@ Deno.serve(async (req: Request) => {
       const uid = Number(mp.user_id);
       const uRow = userStatusMap.get(uid);
       const status = String(uRow?.status || "");
-      const stalePending = String(uRow?.created_at || mp.created_at || "") < cutoff14dIso;
+      const createdIso = String(uRow?.created_at || "");
+      const stalePending = Boolean(createdIso && createdIso < cutoff14dIso);
       if (mp.is_verified || status === "active" || status === "suspended" || stalePending) {
         const p1 = extractObjectPath("kyc-documents", mp.id_card_photo_url);
         const p2 = extractObjectPath("kyc-documents", mp.passbook_photo_url);
@@ -420,7 +421,8 @@ Deno.serve(async (req: Request) => {
       const uid = Number(rp.user_id);
       const uRow = userStatusMap.get(uid);
       const status = String(uRow?.status || "");
-      const stalePending = String(uRow?.created_at || rp.created_at || "") < cutoff14dIso;
+      const createdIso = String(uRow?.created_at || "");
+      const stalePending = Boolean(createdIso && createdIso < cutoff14dIso);
       if (rp.is_verified || status === "active" || status === "suspended" || stalePending) {
         for (const c of [
           rp.id_card_photo_url,

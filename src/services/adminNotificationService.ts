@@ -636,7 +636,8 @@ export class AdminNotificationService {
 
   /**
    * Scan live Supabase `rider_profiles` for expired documents and notify admins automatically.
-   * Returns cleanly with 0 alerts when there are no expired documents or no riders yet.
+   * Note: `license_expiry_date` and `id_card_expiry_date` columns do not exist on `rider_profiles`,
+   * so return cleanly without firing a guaranteed HTTP 400 query until schema expiry tracking is added.
    */
   static async checkAndNotifyExpiredRiderDocuments(): Promise<{
     expiredCount: number;
@@ -651,114 +652,12 @@ export class AdminNotificationService {
     if (lastExpiredDocCheckAt > 0 && nowMs - lastExpiredDocCheckAt < EXPIRED_DOC_CHECK_TTL_MS) {
       return lastExpiredDocCheckResult;
     }
-
-    const today = new Date().toISOString().split('T')[0];
-    const expiredList: Array<{
+    const res = { expiredCount: 0, expiredRiders: [] as Array<{
       riderId: number;
       fullName: string;
       docType: 'driving_license' | 'id_card';
       expiryDate: string;
-    }> = [];
-
-    try {
-      const { data: riderRows, error } = await supabase
-        .from('rider_profiles')
-        .select(
-          'user_id, vehicle_plate, zone_id, zone, license_no, national_id, license_expiry_date, id_card_expiry_date'
-        )
-        .limit(500);
-
-      if (error || !Array.isArray(riderRows) || riderRows.length === 0) {
-        if (!error) {
-          lastExpiredDocCheckAt = nowMs;
-          lastExpiredDocCheckResult = { expiredCount: 0, expiredRiders: [] };
-        }
-        return { expiredCount: 0, expiredRiders: [] };
-      }
-
-      const candidates = (riderRows as any[]).filter((row) => {
-        const licExp = typeof row.license_expiry_date === 'string' ? row.license_expiry_date.slice(0, 10) : '';
-        const idExp = typeof row.id_card_expiry_date === 'string' ? row.id_card_expiry_date.slice(0, 10) : '';
-        return (licExp && licExp < today) || (idExp && idExp < today);
-      });
-
-      if (candidates.length === 0) {
-        lastExpiredDocCheckAt = nowMs;
-        lastExpiredDocCheckResult = { expiredCount: 0, expiredRiders: [] };
-        return { expiredCount: 0, expiredRiders: [] };
-      }
-
-      const userIds = candidates.map((r) => Number(r.user_id)).filter((id) => Number.isFinite(id) && id > 0);
-      const userMap = new Map<number, { full_name?: string | null; phone?: string | null }>();
-      if (userIds.length > 0) {
-        const { data: usersData } = await supabase
-          .from('users')
-          .select('id, full_name, phone')
-          .in('id', userIds);
-        if (Array.isArray(usersData)) {
-          usersData.forEach((u: any) => userMap.set(Number(u.id), u));
-        }
-      }
-
-      for (const r of candidates) {
-        const riderId = Number(r.user_id);
-        const userInfo = userMap.get(riderId);
-        const fullName = String(userInfo?.full_name || `ไรเดอร์ #${riderId}`);
-        const phone = String(userInfo?.phone || '');
-        const vehiclePlate = String(r.vehicle_plate || '-');
-        const zoneId = r.zone_id != null ? Number(r.zone_id) : null;
-        const zoneName = r.zone ? String(r.zone) : null;
-
-        const licExp = typeof r.license_expiry_date === 'string' ? r.license_expiry_date.slice(0, 10) : '';
-        if (licExp && licExp < today) {
-          expiredList.push({
-            riderId,
-            fullName,
-            docType: 'driving_license',
-            expiryDate: licExp,
-          });
-          await this.notifyRiderDocumentExpired({
-            riderId,
-            fullName,
-            phone,
-            vehiclePlate,
-            documentType: 'driving_license',
-            documentNumber: String(r.license_no || '-'),
-            expiryDate: licExp,
-            zoneId,
-            zoneName,
-          });
-        }
-
-        const idExp = typeof r.id_card_expiry_date === 'string' ? r.id_card_expiry_date.slice(0, 10) : '';
-        if (idExp && idExp < today) {
-          expiredList.push({
-            riderId,
-            fullName,
-            docType: 'id_card',
-            expiryDate: idExp,
-          });
-          await this.notifyRiderDocumentExpired({
-            riderId,
-            fullName,
-            phone,
-            vehiclePlate,
-            documentType: 'id_card',
-            documentNumber: String(r.national_id || '-'),
-            expiryDate: idExp,
-            zoneId,
-            zoneName,
-          });
-        }
-      }
-    } catch {
-      return { expiredCount: 0, expiredRiders: [] };
-    }
-
-    const res = {
-      expiredCount: expiredList.length,
-      expiredRiders: expiredList,
-    };
+    }> };
     lastExpiredDocCheckAt = nowMs;
     lastExpiredDocCheckResult = res;
     return res;

@@ -43,6 +43,7 @@ import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
 import { RollingCurrencyText } from '../../src/components/DumriNumberMotions';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 
 type PeriodType = 'today' | 'month' | 'all';
 
@@ -88,6 +89,9 @@ type RiderWalletCacheSnapshot = {
 };
 
 const riderWalletCache = new Map<number, RiderWalletCacheSnapshot>();
+registerScreenCacheClearer('riderWalletCache', () => {
+  riderWalletCache.clear();
+});
 
 const DEFAULT_PLATFORM_PROMPTPAY: PlatformPromptPayTarget = {
   bankName: 'พร้อมเพย์บัญชีกลาง DUMRI',
@@ -146,6 +150,9 @@ export default function RiderWalletScreen() {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
   const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
+  const [previewSlipTitle, setPreviewSlipTitle] = useState<string>(
+    '🖼️ หลักฐานสลิปโอนเงินจาก Super Admin'
+  );
   const [previewSlipModalVisible, setPreviewSlipModalVisible] = useState(false);
   const [resolvingSlip, setResolvingSlip] = useState(false);
 
@@ -219,15 +226,14 @@ export default function RiderWalletScreen() {
         skipInitialFocusRef.current = riderId;
         return;
       }
-      DemoStore.getRiderReviewSummary(riderId)
-        .then((rev) => setRiderReview(rev))
-        .catch(() => {});
+      void loadWalletData();
     }, [riderId])
   );
 
-  const handlePreviewTransferSlip = async (rawUrl?: string | null) => {
+  const handlePreviewTransferSlip = async (rawUrl?: string | null, title?: string) => {
     const cleaned = String(rawUrl || '').trim();
     if (!cleaned) return;
+    setPreviewSlipTitle(title || '🖼️ หลักฐานสลิปโอนเงินจาก Super Admin');
     if (/^https?:\/\//i.test(cleaned)) {
       setPreviewSlipUrl(cleaned);
       setResolvingSlip(false);
@@ -299,7 +305,7 @@ export default function RiderWalletScreen() {
             return await supabase
               .from('orders')
               .select(
-                'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, total_amount, payment_method, payment_status, placed_at, created_at, delivered_at, merchant_profiles(shop_name, address_text)'
+                'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, total_amount, payment_method, payment_status, placed_at, delivered_at'
               )
               .eq('rider_id', riderId)
               .in('status', ['delivered', 'rider_assigned', 'picked_up', 'delivering'])
@@ -384,10 +390,27 @@ export default function RiderWalletScreen() {
 
       const { data: liveRiderOrders, error: ordErr } = ordersRes;
       if (!ordErr && Array.isArray(liveRiderOrders)) {
+        const walletOrderMetaMap = new Map<number, any>();
+        const liveOrderIds = liveRiderOrders
+          .map((r: any) => Number(r?.id))
+          .filter((id: number) => Number.isFinite(id) && id > 0);
+        if (liveOrderIds.length > 0) {
+          try {
+            const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
+              p_order_ids: liveOrderIds,
+            });
+            if (Array.isArray(metaRows)) {
+              metaRows.forEach((mr: any) => {
+                if (mr && mr.order_id != null) {
+                  walletOrderMetaMap.set(Number(mr.order_id), mr);
+                }
+              });
+            }
+          } catch {}
+        }
+
         for (const row of liveRiderOrders as any[]) {
-          const mp = Array.isArray(row.merchant_profiles)
-            ? row.merchant_profiles[0]
-            : row.merchant_profiles;
+          const meta = walletOrderMetaMap.get(Number(row.id));
           const mappedOrder: DemoOrder = {
             id: Number(row.id),
             order_no: String(row.order_no || `#${row.id}`),
@@ -395,13 +418,13 @@ export default function RiderWalletScreen() {
             delivery_mode: row.delivery_mode || 'delivery',
             merchant_id: Number(row.merchant_id || 0),
             shop_name:
-              mp?.shop_name ||
+              meta?.shop_name ||
               (row.service_type === 'ride'
                 ? 'บริการเรียกรถ Dumri Ride'
                 : row.service_type === 'parcel'
                 ? 'ส่งพัสดุด่วน Dumri Express'
                 : 'ร้านค้า DUMRI'),
-            shop_address: mp?.address_text || row.pickup_address || '',
+            shop_address: meta?.shop_address || row.pickup_address || '',
             customer_id: Number(row.customer_id || 0),
             customer_name: 'ลูกค้า DUMRI',
             customer_phone: '',
@@ -420,7 +443,7 @@ export default function RiderWalletScreen() {
             status: row.status,
             rider_id: Number(row.rider_id || riderId),
             items: [],
-            placed_at: String(row.placed_at || row.created_at || new Date().toISOString()),
+            placed_at: String(row.placed_at || new Date().toISOString()),
             completed_at: row.delivered_at ? String(row.delivered_at) : undefined,
           };
           if (row.status === 'delivered') {
@@ -462,7 +485,7 @@ export default function RiderWalletScreen() {
               !leg1Done && ['assigned', 'picked_up'].includes(String(lo.leg1_status || ''));
             const leg1Fee = Number(lo.leg1_delivery_fee ?? 0);
             const leg1Entry: DemoOrder = {
-              id: Number(lo.id) * 10 + 1,
+              id: -(Number(lo.id) * 10 + 1),
               order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 1)`,
               order_type: 'parcel' as any,
               merchant_id: Number(lo.merchant_id || 0),
@@ -507,7 +530,7 @@ export default function RiderWalletScreen() {
               ['assigned', 'picked_up', 'delivering'].includes(String(lo.leg2_status || ''));
             const leg2Fee = Number(lo.leg2_delivery_fee ?? 0);
             const leg2Entry: DemoOrder = {
-              id: Number(lo.id) * 10 + 2,
+              id: -(Number(lo.id) * 10 + 2),
               order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 2)`,
               order_type: 'parcel' as any,
               merchant_id: Number(lo.merchant_id || 0),
@@ -673,9 +696,12 @@ export default function RiderWalletScreen() {
   const totalEarnings = deliveryEarnings + bonusEarnings;
   const pendingEarnings = activeJobs.reduce((sum, j) => sum + (j.rider_payout || 0), 0);
 
+  const convertingBonusRef = useRef(false);
+
   const handleConvertBonusToCredit = async () => {
+    if (convertingBonusRef.current || convertingBonus) return;
     const avail = Number(bonusWallet?.available_balance || 0);
-    if (convertingBonus || avail < 1) {
+    if (avail < 1) {
       showAlert(
         'ยอดโบนัสยังไม่ถึงขั้นต่ำ',
         'ต้องมียอดโบนัสสะสมคงเหลือตั้งแต่ ฿1.00 ขึ้นไปจึงจะโยกเป็นเครดิตรับงานเงินสดได้ครับ'
@@ -683,6 +709,7 @@ export default function RiderWalletScreen() {
       return;
     }
     try {
+      convertingBonusRef.current = true;
       setConvertingBonus(true);
       const { data, error } = await supabase.rpc('fn_rider_convert_bonus_to_credit', {
         p_amount: null,
@@ -691,6 +718,7 @@ export default function RiderWalletScreen() {
         throw new Error(error?.message || 'ไม่สามารถโยกโบนัสเป็นเครดิตได้');
       }
       const res: any = Array.isArray(data) ? data[0] : data;
+      RiderCreditWalletService.invalidateCreditWalletCache(riderId);
       await loadWalletData();
       showAlert(
         '⚡ โยกโบนัสเป็นเครดิตรับงานเงินสดสำเร็จ!',
@@ -699,6 +727,7 @@ export default function RiderWalletScreen() {
     } catch (err: any) {
       showAlert('โยกโบนัสไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      convertingBonusRef.current = false;
       setConvertingBonus(false);
     }
   };
@@ -1217,7 +1246,12 @@ export default function RiderWalletScreen() {
                     </Text>
                   </View>
                   <TouchableOpacity
-                    onPress={() => void handlePreviewTransferSlip(req.slip_url)}
+                    onPress={() =>
+                      void handlePreviewTransferSlip(
+                        req.slip_url,
+                        '🖼️ หลักฐานสลิปเติมเงินรับงานเงินสด'
+                      )
+                    }
                     style={{ paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#334155', borderRadius: 6 }}
                   >
                     <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FDE047' }}>ดูสลิป</Text>
@@ -1665,7 +1699,10 @@ export default function RiderWalletScreen() {
             </View>
           ) : (
             filteredJobs.map((job) => (
-              <View key={job.id} style={styles.jobCard}>
+              <View
+                key={`${job.id < 0 ? 'laundry' : 'order'}_${job.id}_${job.order_no}`}
+                style={styles.jobCard}
+              >
                 <View style={styles.jobTopRow}>
                   <View>
                     <Text style={styles.jobOrderNo}>#{job.order_no}</Text>
@@ -1861,7 +1898,14 @@ export default function RiderWalletScreen() {
       </ScrollView>
 
       {/* Withdrawal Modal */}
-      <Modal visible={showWithdrawModal} transparent animationType="fade">
+      <Modal
+        visible={showWithdrawModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!withdrawing) setShowWithdrawModal(false);
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>แจ้งถอนเงินเข้าบัญชี (กฎสรุปรายวัน T+1)</Text>
@@ -2146,7 +2190,7 @@ export default function RiderWalletScreen() {
       >
         <View style={styles.riderSlipModalOverlay}>
           <View style={styles.riderSlipModalCard}>
-            <Text style={styles.riderSlipModalTitle}>🖼️ หลักฐานสลิปโอนเงินจาก Super Admin</Text>
+            <Text style={styles.riderSlipModalTitle}>{previewSlipTitle}</Text>
             {resolvingSlip ? (
               <View
                 style={[

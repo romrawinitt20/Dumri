@@ -41,6 +41,9 @@ export type DemoOrder = {
   delivery_mode?: 'delivery' | 'pickup';
   order_type?: 'food' | 'ride' | 'parcel';
   vehicle_type?: 'bike' | 'car';
+  bundle_group_id?: string | null;
+  bundle_shop_count?: number | null;
+  bundle_sequence?: number | null;
   order_note?: string;
   store_landmark?: string;
   shopping_items?: Array<{ name: string; quantity: string; price?: number; checked?: boolean }>;
@@ -273,6 +276,24 @@ export function normalizeMonthlyOrderNumbers(orders: DemoOrder[]): DemoOrder[] {
 const INITIAL_ORDERS_RAW: DemoOrder[] = [];
 const INITIAL_ORDERS: DemoOrder[] = [];
 
+/**
+ * Counts distinct rider active tasks by grouping multi-shop bundle legs under their shared bundle_group_id
+ * so a 4- or 5-shop bundle counts as 1 bundle task (up to 3 distinct tasks allowed).
+ */
+export function countDistinctRiderActiveTasks(
+  orders: Array<{ id?: number | string | null; bundle_group_id?: string | null }>
+): number {
+  const seen = new Set<string>();
+  for (const o of orders) {
+    if (!o) continue;
+    const key = o.bundle_group_id
+      ? String(o.bundle_group_id)
+      : `single_${String(o.id ?? '')}`;
+    seen.add(key);
+  }
+  return seen.size;
+}
+
 export class DemoStore {
   private static orderListeners = new Set<OrderEventListener>();
   private static ordersCache: { items: DemoOrder[]; fetchedAt: number } | null = null;
@@ -295,6 +316,18 @@ export class DemoStore {
 
   static invalidateOrdersCache(): void {
     this.ordersCache = null;
+    this.inFlightGetOrders = null;
+  }
+
+  static clearMemoryCache(): void {
+    this.ordersCache = null;
+    this.inFlightGetOrders = null;
+    this.riderReviewSummaryCache.clear();
+    this.inFlightRiderReviewSummary.clear();
+  }
+
+  static invalidateRiderActiveOrdersCache(_riderId?: number): void {
+    this.invalidateOrdersCache();
   }
 
   static subscribeOrders(listener: OrderEventListener): () => void {
@@ -373,15 +406,18 @@ export class DemoStore {
     await purgeLegacyDemoData();
   }
 
-  static async getOrders(): Promise<DemoOrder[]> {
-    if (this.ordersCache && Date.now() - this.ordersCache.fetchedAt < 4_000) {
+  static async getOrders(options?: { forceRefresh?: boolean }): Promise<DemoOrder[]> {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    if (!forceRefresh && this.ordersCache && Date.now() - this.ordersCache.fetchedAt < 4_000) {
       return this.ordersCache.items;
     }
-    if (this.inFlightGetOrders) {
+    if (!forceRefresh && this.inFlightGetOrders) {
       return this.inFlightGetOrders;
     }
     const flight = this.fetchOrdersInternal().finally(() => {
-      this.inFlightGetOrders = null;
+      if (this.inFlightGetOrders === flight) {
+        this.inFlightGetOrders = null;
+      }
     });
     this.inFlightGetOrders = flight;
     return flight;
@@ -463,6 +499,11 @@ export class DemoStore {
                 id: dbo.id,
                 order_no: dbo.order_no || `DMR-${new Date().getFullYear()}-${dbo.id}`,
                 order_type: dbo.service_type || 'food',
+                bundle_group_id: dbo.bundle_group_id || null,
+                bundle_shop_count:
+                  dbo.bundle_shop_count != null ? Number(dbo.bundle_shop_count) : null,
+                bundle_sequence:
+                  dbo.bundle_sequence != null ? Number(dbo.bundle_sequence) : null,
                 customer_id: dbo.customer_id,
                 merchant_id: dbo.merchant_id,
                 rider_id: dbo.rider_id,
@@ -518,6 +559,22 @@ export class DemoStore {
               const local = localMap.get(dbo.id)!;
               if (dbo.order_no && local.order_no !== dbo.order_no) {
                 local.order_no = dbo.order_no;
+                hasChange = true;
+              }
+              if ((dbo.bundle_group_id || null) !== (local.bundle_group_id || null)) {
+                local.bundle_group_id = dbo.bundle_group_id || null;
+                hasChange = true;
+              }
+              const nextBundleCount =
+                dbo.bundle_shop_count != null ? Number(dbo.bundle_shop_count) : null;
+              if ((local.bundle_shop_count ?? null) !== nextBundleCount) {
+                local.bundle_shop_count = nextBundleCount;
+                hasChange = true;
+              }
+              const nextBundleSeq =
+                dbo.bundle_sequence != null ? Number(dbo.bundle_sequence) : null;
+              if ((local.bundle_sequence ?? null) !== nextBundleSeq) {
+                local.bundle_sequence = nextBundleSeq;
                 hasChange = true;
               }
               if (dbo.drop_detail && local.delivery_detail !== dbo.drop_detail) {
@@ -817,7 +874,8 @@ export class DemoStore {
     this.acceptLocks.add(riderLockKey);
 
     try {
-      const orders = await this.getOrders();
+      this.invalidateRiderActiveOrdersCache(Number(riderId));
+      const orders = await this.getOrders({ forceRefresh: true });
       const idx = orders.findIndex((o) => Number(o.id) === numericId);
       if (idx === -1) {
         throw new Error('ไม่พบคำสั่งซื้อนี้ในระบบ');
@@ -834,14 +892,16 @@ export class DemoStore {
         throw new Error('งานนี้มีไรเดอร์ท่านอื่นกดรับไปแล้วครับ');
       }
 
+      const targetBundleId = target.bundle_group_id ? String(target.bundle_group_id) : null;
       const otherActiveJobs = orders.filter(
         (o) =>
           Number(o.id) !== numericId &&
+          (!targetBundleId || String(o.bundle_group_id || '') !== targetBundleId) &&
           o.delivery_mode !== 'pickup' &&
           ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
           Number(o.rider_id) === Number(riderId)
       );
-      if (otherActiveJobs.length >= 3) {
+      if (countDistinctRiderActiveTasks(otherActiveJobs) >= 3) {
         throw new Error('คุณมีงานค้างในคิวครบสูงสุด 3 งานแล้ว กรุณาปิดงานเดิมก่อนรับงานใหม่');
       }
 
@@ -849,7 +909,7 @@ export class DemoStore {
         rider_id: riderId,
         rider_accepted_at: new Date().toISOString(),
       });
-      this.invalidateOrdersCache();
+      this.invalidateRiderActiveOrdersCache(Number(riderId));
       if (!updated) {
         throw new Error('ไม่สามารถบันทึกการรับงานได้');
       }

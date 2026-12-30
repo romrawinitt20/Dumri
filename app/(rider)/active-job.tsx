@@ -22,7 +22,11 @@ import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { ClaimsAccountingService } from '../../src/services/claimsAccountingService';
-import { DemoStore, DemoOrder } from '../../src/services/demoStore';
+import {
+  DemoStore,
+  DemoOrder,
+  countDistinctRiderActiveTasks,
+} from '../../src/services/demoStore';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
 import {
@@ -53,12 +57,14 @@ import {
 } from '../../src/services/platformSecurityGuard';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import { TabIcon } from '../../src/components/TabIcon';
 import type { OrderStatus } from '../../src/types/database.types';
 import { calculateDeliveryFee } from '../../src/utils/pricing';
 import { RiderUrgentCountdownRing } from '../../src/components/DumriNumberMotions';
 import { showAlert } from '../../src/utils/alert';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 
 function toCoord(val: unknown): number | null {
   return parseValidCoord(val);
@@ -115,6 +121,9 @@ type RiderActiveJobSnapshot = {
 };
 
 const riderActiveJobCache = new Map<number, RiderActiveJobSnapshot>();
+registerScreenCacheClearer('riderActiveJobCache', () => {
+  riderActiveJobCache.clear();
+});
 
 export default function RiderActiveJobScreen() {
   const router = useRouter();
@@ -504,32 +513,56 @@ export default function RiderActiveJobScreen() {
   const effectiveRiderCoords = liveNavGps.coords || riderCoords;
   const effectiveSpeedKmh = liveNavGps.speedKmh ?? riderSpeedKmh;
   const effectiveHeading = liveNavGps.heading ?? riderHeading;
-  const effectiveHasLiveGps = liveNavGps.hasLiveFix || hasLiveGpsFix;
+  const hasFreshLiveNavFix =
+    liveNavGps.hasLiveFix &&
+    (liveNavGps.lastFixAt == null || Date.now() - liveNavGps.lastFixAt <= 60_000);
+  const effectiveHasLiveGps = hasFreshLiveNavFix || hasLiveGpsFix;
   const effectiveIsMock = liveNavGps.isMockLocation || isMockLocation;
 
   const skipInitialFocusKeyRef = useRef<string | null>(null);
+  const lastConsumedParamKeyRef = useRef('');
 
   useEffect(() => {
-    const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
-    const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
-    skipInitialFocusKeyRef.current = `${profile?.id || 0}|${requestedOrderId || ''}|${params.view || ''}|${params.acceptedAt || ''}`;
+    const paramKey = `${params.orderId || ''}_${params.acceptedAt || ''}`;
+    const hasFreshParam =
+      Boolean(params.orderId || params.acceptedAt) &&
+      lastConsumedParamKeyRef.current !== paramKey;
+    if (hasFreshParam && riderId > 0) {
+      lastConsumedParamKeyRef.current = paramKey;
+    }
+    const requestedOrderId =
+      hasFreshParam && params.orderId ? Number(params.orderId) : undefined;
+    const forceDetail =
+      hasFreshParam &&
+      (params.view === 'detail' || Boolean(params.acceptedAt) || Boolean(params.orderId));
+    skipInitialFocusKeyRef.current = `${riderId}|${paramKey}`;
     loadActiveJobs(false, { requestedOrderId, forceDetail });
-  }, [profile, params.orderId, params.view, params.acceptedAt]);
+  }, [riderId, params.orderId, params.view, params.acceptedAt]);
 
   useFocusEffect(
     React.useCallback(() => {
-      const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
-      const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
-      const focusKey = `${profile?.id || 0}|${requestedOrderId || ''}|${params.view || ''}|${params.acceptedAt || ''}`;
+      const paramKey = `${params.orderId || ''}_${params.acceptedAt || ''}`;
+      const focusKey = `${riderId}|${paramKey}`;
       if (skipInitialFocusKeyRef.current === focusKey) {
         skipInitialFocusKeyRef.current = null;
         return;
       }
+      const hasFreshParam =
+        Boolean(params.orderId || params.acceptedAt) &&
+        lastConsumedParamKeyRef.current !== paramKey;
+      if (hasFreshParam && riderId > 0) {
+        lastConsumedParamKeyRef.current = paramKey;
+      }
+      const requestedOrderId =
+        hasFreshParam && params.orderId ? Number(params.orderId) : undefined;
+      const forceDetail =
+        hasFreshParam &&
+        (params.view === 'detail' || Boolean(params.acceptedAt) || Boolean(params.orderId));
       loadActiveJobs(Boolean(forceDetail ? false : activeOrders.length > 0), {
         requestedOrderId,
         forceDetail,
       });
-    }, [profile?.id, params.orderId, params.view, params.acceptedAt])
+    }, [riderId, params.orderId, params.view, params.acceptedAt])
   );
 
   useEffect(() => {
@@ -703,7 +736,7 @@ export default function RiderActiveJobScreen() {
     if (!activeOrder) return;
     const isEnRouteToCustomer = activeOrder.status === 'delivering' || activeOrder.status === 'picked_up';
     if (!isEnRouteToCustomer) return;
-    if (activeOrder.is_approaching) return;
+    if (activeOrder.is_approaching || activeOrder.approaching_at) return;
     if (autoApproachingSentRef.current[activeOrder.id]) return;
 
     // Check if within 500-600 meters (0.6 km) or ~2 minutes arrival window
@@ -711,7 +744,13 @@ export default function RiderActiveJobScreen() {
       autoApproachingSentRef.current[activeOrder.id] = true;
       triggerAutoApproachingNotification(activeOrder.id);
     }
-  }, [activeOrder?.id, activeOrder?.status, activeOrder?.is_approaching, distanceToCustomerKm]);
+  }, [
+    activeOrder?.id,
+    activeOrder?.status,
+    activeOrder?.is_approaching,
+    activeOrder?.approaching_at,
+    distanceToCustomerKm,
+  ]);
 
   const handleNavigateTo = (target: 'shop' | 'customer') => {
     setNavTarget(target);
@@ -796,8 +835,8 @@ export default function RiderActiveJobScreen() {
       ) {
         setLoading(true);
       }
-      const requestedOrderId = options?.requestedOrderId ?? (params.orderId ? Number(params.orderId) : undefined);
-      const forceDetail = Boolean(options?.forceDetail || params.view === 'detail' || params.acceptedAt);
+      const requestedOrderId = options?.requestedOrderId;
+      const forceDetail = Boolean(options?.forceDetail);
 
       const [legsResult, ordersResult] = await Promise.all([
         LaundryService.listRiderActiveLegs(riderId)
@@ -899,7 +938,7 @@ export default function RiderActiveJobScreen() {
               lat: resolvedPickupLat,
               lng: resolvedPickupLng,
             },
-            is_approaching: Boolean(d.is_approaching),
+            is_approaching: Boolean(d.is_approaching || d.approaching_at),
             approaching_at: d.approaching_at || null,
           };
         });
@@ -940,7 +979,7 @@ export default function RiderActiveJobScreen() {
         payment_status: found.payment_status,
         pickup_photo_url: found.pickup_photo_url,
         delivery_photo_url: found.delivery_photo_url,
-        is_approaching: Boolean((found as any).is_approaching),
+        is_approaching: Boolean((found as any).is_approaching || (found as any).approaching_at),
         approaching_at: (found as any).approaching_at || null,
         merchant_profiles: {
           shop_name: found.shop_name,
@@ -1079,23 +1118,28 @@ export default function RiderActiveJobScreen() {
             prev.pickup_lng === currentTarget.pickup_lng &&
             prev.drop_lat === currentTarget.drop_lat &&
             prev.drop_lng === currentTarget.drop_lng &&
-            prev.is_approaching === currentTarget.is_approaching
+            prev.is_approaching === currentTarget.is_approaching &&
+            prev.approaching_at === currentTarget.approaching_at
           ) {
             return prev;
           }
           return currentTarget;
         });
 
-        if (selectedOrderIdRef.current !== currentTarget.id || forceDetail) {
+        if (selectedOrderIdRef.current !== currentTarget.id) {
           selectedOrderIdRef.current = currentTarget.id;
           setSelectedOrderId(currentTarget.id);
           setPickupPhotoUri(currentTarget.pickup_photo_url || null);
           setDeliveryPhotoUri(currentTarget.delivery_photo_url || null);
           setNavTarget(currentTarget.status === 'rider_assigned' ? 'shop' : 'customer');
+        } else if (forceDetail) {
+          setPickupPhotoUri((prev) => prev || currentTarget.pickup_photo_url || null);
+          setDeliveryPhotoUri((prev) => prev || currentTarget.delivery_photo_url || null);
+          setNavTarget(currentTarget.status === 'rider_assigned' ? 'shop' : 'customer');
         }
 
         // View mode determination:
-        // If explicitly redirected to a newly accepted order (orderId / view=detail / acceptedAt), ALWAYS enter detail navigation view!
+        // If explicitly redirected to a newly accepted order (unconsumed orderId / acceptedAt), ALWAYS enter detail navigation view!
         if (forceDetail && requestedOrderId) {
           setViewMode('detail');
           setUserToggledView(true);
@@ -1104,7 +1148,7 @@ export default function RiderActiveJobScreen() {
             scrollRef.current?.scrollTo({ y: 0, animated: true });
           }, 50);
         } else if (!silent && !userToggledViewRef.current) {
-          if (params.orderId || params.view === 'detail') {
+          if (requestedOrderId) {
             setViewMode('detail');
           } else if (activeList.length > 1) {
             setViewMode('queue');
@@ -1253,7 +1297,18 @@ export default function RiderActiveJobScreen() {
     }
 
     // 2. Mandatory Photo Check: When delivering to customer before closing job (exempt passenger Ride, matching fn_rider_set_status)
-    if (!isRideJob && newStatus === 'delivered' && !effectiveDeliveryUri && !activeOrder.delivery_photo_url) {
+    const canonicalSiblingDeliveryPhoto = (() => {
+      if (!activeOrder?.bundle_group_id) return null;
+      const sibs = activeOrders.filter(
+        (o) => o.bundle_group_id === activeOrder.bundle_group_id
+      );
+      if (sibs.length < 2) return null;
+      const withPhoto = sibs.find((s) => Boolean(s?.delivery_photo_url));
+      return withPhoto?.delivery_photo_url ? String(withPhoto.delivery_photo_url) : null;
+    })();
+    const resolvedDeliveryProof =
+      effectiveDeliveryUri || activeOrder.delivery_photo_url || canonicalSiblingDeliveryPhoto;
+    if (!isRideJob && newStatus === 'delivered' && !resolvedDeliveryProof) {
       showAlert(
         'ต้องถ่ายรูปยืนยันจบงานก่อนปิดงาน 📸',
         'กรุณาถ่ายรูปส่งมอบอาหาร/สินค้า/พัสดุ หรือจุดส่งปลายทาง เพื่อเป็นหลักฐานยืนยันก่อนปิดงานทุกออเดอร์ครับ'
@@ -1297,7 +1352,7 @@ export default function RiderActiveJobScreen() {
 
       const photoUrlForRpc =
         newStatus === 'delivered'
-          ? patch.delivery_photo_url || null
+          ? patch.delivery_photo_url || canonicalSiblingDeliveryPhoto || null
           : patch.pickup_photo_url || null;
 
       // Send unattended drop-off photo into customer_rider chat STRICTLY BEFORE fn_rider_set_status(..., 'delivered')
@@ -1466,6 +1521,7 @@ export default function RiderActiveJobScreen() {
   const handleNotifyApproachingCustomer = async () => {
     if (!activeOrder) return;
     if (['delivered', 'cancelled', 'merchant_rejected'].includes(activeOrder.status)) return;
+    if (activeOrder.is_approaching || activeOrder.approaching_at) return;
     if (isMutatingOrderRef.current) return;
     isMutatingOrderRef.current = true;
     try {
@@ -1621,19 +1677,22 @@ export default function RiderActiveJobScreen() {
       return;
     }
 
+    const returnTargetLabel = isParcelJob && !hasMerchantParty ? 'จุดรับพัสดุต้นทาง' : 'ร้านค้า';
+    const itemNoun = isParcelJob && !hasMerchantParty ? 'พัสดุ' : 'อาหาร';
+
     if (!isShopGpsArrived) {
       showAlert(
-        'พิกัด GPS ยังไม่ยืนยันว่ากลับถึงร้านค้า 🏪',
+        `พิกัด GPS ยังไม่ยืนยันว่ากลับถึง${returnTargetLabel} 🏪`,
         shopGpsCheck.errorMessage ||
-          `กรุณาเปิด GPS จริงและนำอาหารกลับไปที่ร้านค้า (รัศมีไม่เกิน 250 เมตร) ก่อนถ่ายรูปคืนอาหารให้ร้านครับ`
+          `กรุณาเปิด GPS จริงและนำ${itemNoun}กลับไปที่${returnTargetLabel} (รัศมีไม่เกิน 250 เมตร) ก่อนถ่ายรูปคืน${itemNoun}ครับ`
       );
       return;
     }
 
     if (!returnShopPhotoUri) {
       showAlert(
-        'ต้องถ่ายรูปคืนอาหารให้ร้านค้าก่อน 📸',
-        'กรุณาถ่ายรูปขณะส่งคืนอาหารให้ร้านค้า เพื่อเป็นหลักฐานให้แพลตฟอร์มโอนคืนเงินต้นทุนค่าอาหารและจ่ายค่ารอบให้คุณครับ'
+        `ต้องถ่ายรูปคืน${itemNoun}ที่${returnTargetLabel}ก่อน 📸`,
+        `กรุณาถ่ายรูปขณะส่งคืน${itemNoun}ให้${returnTargetLabel} เพื่อเป็นหลักฐานให้แพลตฟอร์มโอนคืนเงินต้นทุนค่าสินค้าและจ่ายค่ารอบให้คุณครับ`
       );
       return;
     }
@@ -1685,18 +1744,27 @@ export default function RiderActiveJobScreen() {
         waitedSeconds: dropWaitSeconds,
       });
 
-      // 4. Server `fn_rider_complete_no_show_return` now atomically bans the customer's phone in SQL (`banned_phones`);
-      //    keep local PlatformSecurityGuard mirror sync best-effort AFTER server confirms GPS return & claim
-      try {
-        await PlatformSecurityGuard.banCustomerPhone({
-          phone: customerPhone,
-          orderNo: String(activeOrder.order_no || activeOrder.id),
-          orderId: Number(activeOrder.id) || null,
-          reason: 'ไม่รับสายครบ 3 สาย และไม่มารับสินค้าภายใน 10 นาที ณ จุดส่ง',
-        });
-      } catch (e) {
-        console.warn('Save banned customer phone warning:', e);
+      // 4. Server `fn_rider_complete_no_show_return` enforces the 3-consecutive no-show rule atomically;
+      //    only mirror the local ban record when the server confirms phone_banned === true.
+      const isPhoneBanned = claimRes.phone_banned === true;
+      const consecutiveNoShows = Number(claimRes.consecutive_no_shows || (isPhoneBanned ? 3 : 1));
+      const noShowBanThreshold = Number(claimRes.no_show_ban_threshold || 3);
+      if (isPhoneBanned) {
+        try {
+          await PlatformSecurityGuard.banCustomerPhone({
+            phone: customerPhone,
+            orderNo: String(activeOrder.order_no || activeOrder.id),
+            orderId: Number(activeOrder.id) || null,
+            reason: `ไม่รับสินค้าครบ ${consecutiveNoShows}/${noShowBanThreshold} ครั้งติดต่อกัน (โทร 3 สาย + รอ 10 นาที ณ จุดส่ง)`,
+          });
+        } catch (e) {
+          console.warn('Save banned customer phone warning:', e);
+        }
       }
+
+      const banStatusText = isPhoneBanned
+        ? `🚫 แบนเบอร์ลูกค้า (${customerPhone}) ถาวรแล้ว (ไม่รับสินค้าครบ ${consecutiveNoShows}/${noShowBanThreshold} ครั้งติดต่อกัน)`
+        : `⚠️ บันทึกและส่งแจ้งเตือนลูกค้า ครั้งที่ ${consecutiveNoShows}/${noShowBanThreshold} ติดต่อกันแล้ว (ครบ 3 ครั้งติดต่อกันจึงแบนเบอร์อัตโนมัติ • รับของสำเร็จคั่นกลางรีเซ็ตเป็น 0)`;
 
       const srvRiderFee = claimRes.rider_delivery_fee_comp;
       const srvRiderFood = claimRes.rider_food_reimbursement;
@@ -1706,21 +1774,23 @@ export default function RiderActiveJobScreen() {
       await DemoStore.updateOrderStatus(activeOrder.id, 'cancelled', {
         cancel_reason:
           srvRiderFood > 0
-            ? `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (เคลม ${claimRes.claim_code} • แบนเบอร์ ${customerPhone} • คืนทุนค่าอาหาร ฿${srvRiderFood} + ค่ารอบ ฿${srvRiderFee} รวม ฿${srvRiderTotal})`
-            : `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (เคลม ${claimRes.claim_code} • แบนเบอร์ ${customerPhone} • จ่ายค่ารอบ ฿${srvRiderFee}${srvMerchantComp > 0 ? ` • ชดเชยร้าน ฿${srvMerchantComp}` : ''})`,
+            ? `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (เคลม ${claimRes.claim_code} • ${banStatusText} • คืนทุนค่าอาหาร ฿${srvRiderFood} + ค่ารอบ ฿${srvRiderFee} รวม ฿${srvRiderTotal})`
+            : `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (เคลม ${claimRes.claim_code} • ${banStatusText} • จ่ายค่ารอบ ฿${srvRiderFee}${srvMerchantComp > 0 ? ` • ชดเชยร้าน ฿${srvMerchantComp}` : ''})`,
         returned_to_shop: true,
         return_shop_photo_url: persistedReturnPhotoUrl,
-        banned_customer_phone: customerPhone,
+        ...(isPhoneBanned ? { banned_customer_phone: customerPhone } : {}),
         rider_payout_paid: srvRiderFee,
         rider_food_cost_reimbursed: srvRiderFood,
       } as any);
       clearNoShowOrderState(activeOrder.id);
 
       showAlert(
-        '↩️ คืนอาหารให้ร้านสำเร็จ & โอนเงินเข้ากระเป๋าแล้ว!',
+        isPhoneBanned
+          ? `↩️ คืน${itemNoun}สำเร็จ & แบนเบอร์ลูกค้าแล้ว!`
+          : `↩️ คืน${itemNoun}สำเร็จ & ส่งแจ้งเตือนลูกค้าแล้ว!`,
         srvRiderFood > 0
-          ? `• เลขเคลม: ${claimRes.claim_code}\n• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• แพลตฟอร์มโอนคืนทุนค่าอาหาร ฿${srvRiderFood} + จ่ายค่ารอบ ฿${srvRiderFee} (รวม ฿${srvRiderTotal}) เข้ากระเป๋าเงินของคุณเรียบร้อย (ถอนได้พรุ่งนี้หลัง 00:00 น.)`
-          : `• เลขเคลม: ${claimRes.claim_code}\n• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ระบบจ่ายค่ารอบวิ่งงาน ฿${srvRiderFee} เข้ากระเป๋าเงินของคุณเรียบร้อย${srvMerchantComp > 0 ? `\n• และชดเชยค่าอาหาร ฿${srvMerchantComp} ให้ร้านค้าทันที` : ''}`,
+          ? `• เลขเคลม: ${claimRes.claim_code}\n• ${banStatusText}\n• แพลตฟอร์มโอนคืนทุนค่าสินค้า ฿${srvRiderFood} + จ่ายค่ารอบ ฿${srvRiderFee} (รวม ฿${srvRiderTotal}) เข้ากระเป๋าเงินของคุณเรียบร้อย (ถอนได้พรุ่งนี้หลัง 00:00 น.)`
+          : `• เลขเคลม: ${claimRes.claim_code}\n• ${banStatusText}\n• ระบบจ่ายค่ารอบวิ่งงาน ฿${srvRiderFee} เข้ากระเป๋าเงินของคุณเรียบร้อย${srvMerchantComp > 0 ? `\n• และชดเชยค่าอาหาร ฿${srvMerchantComp} ให้ร้านค้าทันที` : ''}`,
         [
           {
             text: 'ตกลง',
@@ -1759,6 +1829,16 @@ export default function RiderActiveJobScreen() {
       );
   }, [activeOrders, activeOrder?.bundle_group_id]);
   const isMultiStopBundle = activeBundleSiblings.length >= 2;
+  const bundleDropoffPhotoUrl = useMemo(() => {
+    if (!isMultiStopBundle) return null;
+    const siblingWithPhoto = activeBundleSiblings.find((s) => Boolean(s?.delivery_photo_url));
+    return siblingWithPhoto?.delivery_photo_url ? String(siblingWithPhoto.delivery_photo_url) : null;
+  }, [isMultiStopBundle, activeBundleSiblings]);
+  const effectiveDeliveryPhotoUri = deliveryPhotoUri || bundleDropoffPhotoUrl;
+  const distinctTaskCount = useMemo(
+    () => countDistinctRiderActiveTasks(activeOrders) + laundryActiveLegs.length,
+    [activeOrders, laundryActiveLegs.length]
+  );
   const unpickedBundleStops = useMemo(
     () => activeBundleSiblings.filter((o) => o.status === 'rider_assigned'),
     [activeBundleSiblings]
@@ -1811,13 +1891,153 @@ export default function RiderActiveJobScreen() {
     }
   };
 
+  const renderLaundryActiveLegsSection = () => {
+    if (laundryActiveLegs.length === 0) return null;
+    return (
+      <View style={{ marginTop: activeOrders.length > 0 ? 16 : 0, gap: 12 }}>
+        <View style={styles.queueSummaryCard}>
+          <View style={styles.queueSummaryTopRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.queueSummaryTitle}>
+                🧺 งานซัก-อบผ้าที่กำลังวิ่ง ({laundryActiveLegs.length} ขางาน)
+              </Text>
+              <Text style={styles.queueSummarySub}>
+                กดนำทางด้วย Google Maps หรือสลับไปหน้าหลักไรเดอร์เพื่อถ่ายรูปส่งมอบตะกร้าผ้า
+              </Text>
+            </View>
+          </View>
+        </View>
+        {laundryActiveLegs.map(({ order, leg }) => {
+          const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
+          return (
+            <View key={`laundry-active-${leg}-${order.id}`} style={styles.queueJobCard}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>
+                  🧺 #{order.order_no || order.id} • {leg === 'leg1' ? 'ขาที่ 1 (รับผ้าไปซัก)' : 'ขาที่ 2 (ส่งผ้าคืนลูกค้า)'}
+                </Text>
+                <Text style={{ fontSize: 15, fontWeight: '900', color: '#15803D' }}>฿{fee}</Text>
+              </View>
+              <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 4 }}>
+                🏪 จุดซัก: {order.shop_name} ({order.shop_address || '-'})
+              </Text>
+              <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 10 }}>
+                🏠 บ้านลูกค้า: {order.customer_name} ({order.pickup_address || '-'})
+              </Text>
+              {leg === 'leg2' &&
+                Number(order.extra_charge_amount || 0) > 0 &&
+                order.extra_charge_status &&
+                !['none', 'paid'].includes(order.extra_charge_status) && (
+                  <View
+                    style={{
+                      marginBottom: 10,
+                      padding: 10,
+                      borderRadius: 10,
+                      backgroundColor: '#FFFBEB',
+                      borderWidth: 1.5,
+                      borderColor: '#F59E0B',
+                      gap: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309' }}>
+                      ⚠️ ลูกค้ามียอดส่วนต่างน้ำหนักผ้าเพิ่มค้างชำระ +฿{Number(order.extra_charge_amount).toFixed(2)} — แจ้งลูกค้าสแกนจ่ายในแอปก่อนส่งมอบผ้าคืน
+                    </Text>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#FACC15',
+                        borderRadius: 8,
+                        paddingVertical: 7,
+                        alignItems: 'center',
+                      }}
+                      onPress={() => {
+                        LaundryService.remindCustomerPayment(order.id)
+                          .then(() => showQuickToast('ส่งแจ้งเตือนให้ลูกค้าสแกนจ่ายส่วนต่างแล้ว ✓', 'success', 2200))
+                          .catch((e: any) => showAlert('แจ้งเตือนไม่สำเร็จ', e?.message));
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                        🔔 แจ้งเตือนลูกค้าจ่ายส่วนต่าง (+฿{Number(order.extra_charge_amount).toFixed(2)})
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                <TouchableOpacity
+                  style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#EFF6FF' }]}
+                  onPress={() =>
+                    launchGoogleMapsGpsNavigation(
+                      { lat: order.shop_lat, lng: order.shop_lng, address: order.shop_address || order.shop_name },
+                      effectiveRiderCoords,
+                      'bike'
+                    )
+                  }
+                >
+                  <Text style={[styles.browseJobsText, { color: '#0369A1', fontSize: 12.5 }]}>🏪 นำทางจุดซัก</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#F0FDF4' }]}
+                  onPress={() =>
+                    launchGoogleMapsGpsNavigation(
+                      { lat: order.pickup_lat, lng: order.pickup_lng, address: order.pickup_address },
+                      effectiveRiderCoords,
+                      'bike'
+                    )
+                  }
+                >
+                  <Text style={[styles.browseJobsText, { color: '#15803D', fontSize: 12.5 }]}>🏠 นำทางบ้านลูกค้า</Text>
+                </TouchableOpacity>
+                {order.customer_phone ? (
+                  <TouchableOpacity
+                    style={[styles.browseJobsBtn, { backgroundColor: '#FEF9C3' }]}
+                    onPress={() => callPhoneNumber(order.customer_phone, order.customer_name || 'ลูกค้า')}
+                  >
+                    <Text style={[styles.browseJobsText, { color: '#854D0E', fontSize: 12.5 }]}>📞 โทรลูกค้า</Text>
+                  </TouchableOpacity>
+                ) : null}
+                {order.shop_phone ? (
+                  <TouchableOpacity
+                    style={[styles.browseJobsBtn, { backgroundColor: '#E0F2FE' }]}
+                    onPress={() =>
+                      void callPhoneNumber(
+                        order.shop_phone,
+                        (order as any).provider_name || order.shop_name || 'ร้านซัก-อบผ้า'
+                      )
+                    }
+                  >
+                    <Text style={[styles.browseJobsText, { color: '#0369A1', fontSize: 12.5 }]}>📞 โทรหาร้านซัก</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <TouchableOpacity
+                style={styles.queueEnterJobBtn}
+                onPress={() => router.push('/(rider)' as any)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.queueEnterJobText}>
+                  📸 เปิดหน้าถ่ายรูปรับ-ส่งตะกร้าผ้า / ยกเลิกขางาน →
+                </Text>
+              </TouchableOpacity>
+            </View>
+          );
+        })}
+      </View>
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
         <DumriHeaderLogo
           pageTitle="นำทางงานจัดส่ง"
-          pageSubtitle={activeOrders.length > 0 ? (viewMode === 'queue' ? `คิวงานทั้งหมด (${activeOrders.length} งาน)` : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} งาน`) : undefined}
+          pageSubtitle={
+            activeOrders.length > 0 || laundryActiveLegs.length > 0
+              ? viewMode === 'queue'
+                ? distinctTaskCount !== activeOrders.length + laundryActiveLegs.length
+                  ? `คิวงานทั้งหมด (${activeOrders.length} ออเดอร์ • ${distinctTaskCount}/3 งาน)`
+                  : `คิวงานทั้งหมด (${distinctTaskCount}/3 งาน)`
+                : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} ออเดอร์ (${distinctTaskCount}/3 งาน)`
+              : undefined
+          }
         />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1920,130 +2140,7 @@ export default function RiderActiveJobScreen() {
             />
           }
         >
-          <View style={styles.queueSummaryCard}>
-            <View style={styles.queueSummaryTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.queueSummaryTitle}>
-                  🧺 งานซัก-อบผ้าที่กำลังวิ่ง ({laundryActiveLegs.length} ขางาน)
-                </Text>
-                <Text style={styles.queueSummarySub}>
-                  กดนำทางด้วย Google Maps หรือสลับไปหน้าหลักไรเดอร์เพื่อถ่ายรูปส่งมอบตะกร้าผ้า
-                </Text>
-              </View>
-            </View>
-          </View>
-          {laundryActiveLegs.map(({ order, leg }) => {
-            const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
-            return (
-              <View key={`laundry-active-${leg}-${order.id}`} style={styles.queueJobCard}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>
-                    🧺 #{order.order_no || order.id} • {leg === 'leg1' ? 'ขาที่ 1 (รับผ้าไปซัก)' : 'ขาที่ 2 (ส่งผ้าคืนลูกค้า)'}
-                  </Text>
-                  <Text style={{ fontSize: 15, fontWeight: '900', color: '#15803D' }}>฿{fee}</Text>
-                </View>
-                <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 4 }}>
-                  🏪 จุดซัก: {order.shop_name} ({order.shop_address || '-'})
-                </Text>
-                <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 10 }}>
-                  🏠 บ้านลูกค้า: {order.customer_name} ({order.pickup_address || '-'})
-                </Text>
-                {leg === 'leg2' &&
-                  Number(order.extra_charge_amount || 0) > 0 &&
-                  order.extra_charge_status &&
-                  !['none', 'paid'].includes(order.extra_charge_status) && (
-                    <View
-                      style={{
-                        marginBottom: 10,
-                        padding: 10,
-                        borderRadius: 10,
-                        backgroundColor: '#FFFBEB',
-                        borderWidth: 1.5,
-                        borderColor: '#F59E0B',
-                        gap: 6,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309' }}>
-                        ⚠️ ลูกค้ามียอดส่วนต่างน้ำหนักผ้าเพิ่มค้างชำระ +฿{Number(order.extra_charge_amount).toFixed(2)} — แจ้งลูกค้าสแกนจ่ายในแอปก่อนส่งมอบผ้าคืน
-                      </Text>
-                      <TouchableOpacity
-                        style={{
-                          backgroundColor: '#FACC15',
-                          borderRadius: 8,
-                          paddingVertical: 7,
-                          alignItems: 'center',
-                        }}
-                        onPress={() => {
-                          LaundryService.remindCustomerPayment(order.id)
-                            .then(() => showQuickToast('ส่งแจ้งเตือนให้ลูกค้าสแกนจ่ายส่วนต่างแล้ว ✓', 'success', 2200))
-                            .catch((e: any) => showAlert('แจ้งเตือนไม่สำเร็จ', e?.message));
-                        }}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
-                          🔔 แจ้งเตือนลูกค้าจ่ายส่วนต่าง (+฿{Number(order.extra_charge_amount).toFixed(2)})
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-                  <TouchableOpacity
-                    style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#EFF6FF' }]}
-                    onPress={() =>
-                      launchGoogleMapsGpsNavigation(
-                        { lat: order.shop_lat, lng: order.shop_lng, address: order.shop_address || order.shop_name },
-                        effectiveRiderCoords,
-                        'bike'
-                      )
-                    }
-                  >
-                    <Text style={[styles.browseJobsText, { color: '#0369A1', fontSize: 12.5 }]}>🏪 นำทางจุดซัก</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#F0FDF4' }]}
-                    onPress={() =>
-                      launchGoogleMapsGpsNavigation(
-                        { lat: order.pickup_lat, lng: order.pickup_lng, address: order.pickup_address },
-                        effectiveRiderCoords,
-                        'bike'
-                      )
-                    }
-                  >
-                    <Text style={[styles.browseJobsText, { color: '#15803D', fontSize: 12.5 }]}>🏠 นำทางบ้านลูกค้า</Text>
-                  </TouchableOpacity>
-                  {order.customer_phone ? (
-                    <TouchableOpacity
-                      style={[styles.browseJobsBtn, { backgroundColor: '#FEF9C3' }]}
-                      onPress={() => callPhoneNumber(order.customer_phone, order.customer_name || 'ลูกค้า')}
-                    >
-                      <Text style={[styles.browseJobsText, { color: '#854D0E', fontSize: 12.5 }]}>📞 โทรลูกค้า</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {order.shop_phone ? (
-                    <TouchableOpacity
-                      style={[styles.browseJobsBtn, { backgroundColor: '#E0F2FE' }]}
-                      onPress={() =>
-                        void callPhoneNumber(
-                          order.shop_phone,
-                          (order as any).provider_name || order.shop_name || 'ร้านซัก-อบผ้า'
-                        )
-                      }
-                    >
-                      <Text style={[styles.browseJobsText, { color: '#0369A1', fontSize: 12.5 }]}>📞 โทรหาร้านซัก</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-                <TouchableOpacity
-                  style={styles.queueEnterJobBtn}
-                  onPress={() => router.push('/(rider)' as any)}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.queueEnterJobText}>
-                    📸 เปิดหน้าถ่ายรูปรับ-ส่งตะกร้าผ้า / ยกเลิกขางาน →
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
+          {renderLaundryActiveLegsSection()}
         </ScrollView>
       ) : activeOrders.length === 0 ? (
         <View style={styles.emptyContainer}>
@@ -2107,12 +2204,15 @@ export default function RiderActiveJobScreen() {
             <View style={styles.queueSummaryTopRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.queueSummaryTitle}>
-                  📋 คิวงานจัดส่งปัจจุบัน ({activeOrders.length}/3 งาน)
+                  📋 คิวงานจัดส่งปัจจุบัน ({distinctTaskCount}/3 งาน)
+                  {activeOrders.length !== distinctTaskCount - laundryActiveLegs.length
+                    ? ` • ${activeOrders.length} ออเดอร์`
+                    : ''}
                 </Text>
                 <Text style={styles.queueSummarySub}>
-                  {activeOrders.length >= 3
+                  {distinctTaskCount >= 3
                     ? '⚠️ คิวงานเต็ม 3/3 งาน (ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน แม้คุณจะอยู่ใกล้กว่า)'
-                    : 'ระบบจัดลำดับคิวให้อัตโนมัติ (รับงานได้สูงสุด 3 งานพร้อมกัน)'}
+                    : 'ระบบจัดลำดับคิวให้อัตโนมัติ (รับงานได้สูงสุด 3 งานพร้อมกัน • ชุดงานพ่วงนับ 1 งาน)'}
                 </Text>
               </View>
               <View style={styles.queuePayoutBadge}>
@@ -2244,6 +2344,7 @@ export default function RiderActiveJobScreen() {
               );
             })}
           </View>
+          {renderLaundryActiveLegsSection()}
         </ScrollView>
       ) : (
         /* ============================================================ */
@@ -2968,7 +3069,7 @@ export default function RiderActiveJobScreen() {
 
               {(activeOrder.status === 'picked_up' || activeOrder.status === 'delivering') && (
                 <View style={{ gap: 12 }}>
-                  {activeOrder.is_approaching ? (
+                  {activeOrder.is_approaching || activeOrder.approaching_at ? (
                     <View style={styles.autoGpsNoticeCardActive}>
                       <View style={styles.autoGpsNoticeHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
@@ -3019,16 +3120,16 @@ export default function RiderActiveJobScreen() {
                       <View
                         style={[
                           styles.photoStatusBadge,
-                          deliveryPhotoUri ? styles.photoStatusBadgeDone : styles.photoStatusBadgeRequired,
+                          effectiveDeliveryPhotoUri ? styles.photoStatusBadgeDone : styles.photoStatusBadgeRequired,
                         ]}
                       >
                         <Text
                           style={[
                             styles.photoStatusText,
-                            deliveryPhotoUri ? styles.photoStatusTextDone : styles.photoStatusTextRequired,
+                            effectiveDeliveryPhotoUri ? styles.photoStatusTextDone : styles.photoStatusTextRequired,
                           ]}
                         >
-                          {deliveryPhotoUri ? '✓ ถ่ายรูปแล้ว' : '* จำเป็นก่อนปิดงาน'}
+                          {effectiveDeliveryPhotoUri ? '✓ ถ่ายรูปแล้ว' : '* จำเป็นก่อนปิดงาน'}
                         </Text>
                       </View>
                     </View>
@@ -3036,9 +3137,9 @@ export default function RiderActiveJobScreen() {
                       ถ่ายรูปส่งมอบถึงมือลูกค้า หรือวางไว้ ณ จุดที่ลูกค้าแจ้งในแชท เพื่อเป็นหลักฐานปิดงาน (บังคับทุกออเดอร์)
                     </Text>
 
-                    {deliveryPhotoUri ? (
+                    {effectiveDeliveryPhotoUri ? (
                       <View style={styles.photoPreviewBox}>
-                        <Image source={{ uri: deliveryPhotoUri }} style={styles.photoThumb} resizeMode="cover" />
+                        <Image source={{ uri: effectiveDeliveryPhotoUri }} style={styles.photoThumb} resizeMode="cover" />
                         <TouchableOpacity style={styles.retakeBtn} onPress={handleTakeDeliveryPhoto}>
                           <Text style={styles.retakeBtnText}>🔄 ถ่ายรูปใหม่</Text>
                         </TouchableOpacity>
@@ -3204,7 +3305,7 @@ export default function RiderActiveJobScreen() {
                   </View>
 
                   {/* Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Min GPS Wait) */}
-                  {!isRideJob && hasMerchantParty && (
+                  {!isRideJob && (
                     <View style={styles.noShowRuleCard}>
                       <View style={styles.noShowRuleHeaderRow}>
                         <Text style={styles.noShowRuleTitle}>
@@ -3272,7 +3373,10 @@ export default function RiderActiveJobScreen() {
 
                       <Text style={styles.noShowRuleDesc}>
                         • <Text style={{ fontWeight: '800', color: '#15803D' }}>ถ้ารับสาย หรือแจ้งในแชทให้วางไว้จุดใดจุดหนึ่ง:</Text> ให้ถ่ายรูปจุดวางของด้านบน แล้วกดปิดงานรับค่ารอบได้เลยทันที{'\n'}
-                        • <Text style={{ fontWeight: '800', color: '#B91C1C' }}>ถ้าไม่รับสายและไม่แจ้งในแชท:</Text> (1) กดโทรอย่างน้อย 3 สาย + รอหน้าบ้านลูกค้าครบ 10 นาที (เช็ก GPS จริง) ➔ (2) นำอาหารกลับไปที่ร้าน (เช็ก GPS กลับถึงร้านในรัศมี 250 เมตร + ถ่ายรูปคืนอาหารให้ร้าน) ระบบเซิร์ฟเวอร์แบนเบอร์ลูกค้าอัตโนมัติทันที และแพลตฟอร์มคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบให้ไรเดอร์ครบ
+                        • <Text style={{ fontWeight: '800', color: '#B91C1C' }}>ถ้าไม่รับสายและไม่แจ้งในแชท:</Text>{' '}
+                        {isParcelJob && !hasMerchantParty
+                          ? '(1) กดโทรอย่างน้อย 3 สาย + รอหน้าจุดส่งครบ 10 นาที (เช็ก GPS จริง) ➔ (2) นำพัสดุกลับไปคืนจุดรับพัสดุต้นทาง (เช็ก GPS กลับถึงจุดรับในรัศมี 250 เมตร + ถ่ายรูปคืนพัสดุ) ระบบแจ้งเตือนลูกค้า (1/3, 2/3) และแบนเบอร์อัตโนมัติเมื่อไม่รับสินค้าครบ 3 ครั้งติดต่อกัน (รับของสำเร็จคั่นกลางรีเซ็ตเป็น 0) พร้อมจ่ายค่ารอบให้ไรเดอร์ครบ'
+                          : '(1) กดโทรอย่างน้อย 3 สาย + รอหน้าบ้านลูกค้าครบ 10 นาที (เช็ก GPS จริง) ➔ (2) นำอาหารกลับไปที่ร้านค้า (เช็ก GPS กลับถึงร้านในรัศมี 250 เมตร + ถ่ายรูปคืนอาหารให้ร้าน) ระบบแจ้งเตือนลูกค้า (1/3, 2/3) และแบนเบอร์อัตโนมัติเมื่อไม่รับสินค้าครบ 3 ครั้งติดต่อกัน (รับของสำเร็จคั่นกลางรีเซ็ตเป็น 0) พร้อมคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบให้ไรเดอร์ครบ'}
                       </Text>
 
                       {/* Anti-Fake-GPS Warning Banner */}
@@ -3314,7 +3418,7 @@ export default function RiderActiveJobScreen() {
                             📍 1. GPS หน้าบ้าน:{' '}
                             {isCustomerGpsArrived
                               ? 'ถึงจุดส่งจริง ✓'
-                              : !hasLiveGpsFix || distanceToCustomerKm === null
+                              : !effectiveHasLiveGps || distanceToCustomerKm === null
                               ? 'รอสัญญาณ GPS จริง'
                               : `ห่าง ${distanceToCustomerKm} กม.`}
                           </Text>
@@ -3372,12 +3476,12 @@ export default function RiderActiveJobScreen() {
                                 : styles.noShowCheckPillTextPending,
                             ]}
                           >
-                            🏪 4. GPS กลับถึงร้าน:{' '}
+                            🏪 4. GPS กลับถึง{isParcelJob && !hasMerchantParty ? 'จุดรับพัสดุต้นทาง' : 'ร้าน'}:{' '}
                             {isShopGpsArrived
-                              ? 'ถึงร้านจริงแล้ว ✓'
-                              : !hasLiveGpsFix || distanceToShopKm === null
+                              ? 'ถึงจุดรับจริงแล้ว ✓'
+                              : !effectiveHasLiveGps || distanceToShopKm === null
                               ? 'รอสัญญาณ GPS จริง'
-                              : `ห่างร้าน ${distanceToShopKm} กม.`}
+                              : `ห่าง ${distanceToShopKm} กม.`}
                           </Text>
                         </View>
 
@@ -3393,7 +3497,7 @@ export default function RiderActiveJobScreen() {
                               returnShopPhotoUri ? styles.noShowCheckPillTextOk : styles.noShowCheckPillTextPending,
                             ]}
                           >
-                            📸 5. รูปคืนอาหารให้ร้าน: {returnShopPhotoUri ? 'ถ่ายรูปแล้ว ✓' : 'รอถ่ายรูป'}
+                            📸 5. รูปคืน{isParcelJob && !hasMerchantParty ? 'พัสดุที่จุดรับต้นทาง' : 'อาหารให้ร้าน'}: {returnShopPhotoUri ? 'ถ่ายรูปแล้ว ✓' : 'รอถ่ายรูป'}
                           </Text>
                         </View>
                       </View>
@@ -3449,7 +3553,7 @@ export default function RiderActiveJobScreen() {
                           activeOpacity={0.85}
                         >
                           <Text style={styles.noShowCallActionBtnText}>
-                            🧭 นำทางกลับไปที่ร้านค้า
+                            🧭 นำทางกลับไปที่{isParcelJob && !hasMerchantParty ? 'จุดรับพัสดุต้นทาง' : 'ร้านค้า'}
                           </Text>
                         </TouchableOpacity>
 
@@ -3462,7 +3566,9 @@ export default function RiderActiveJobScreen() {
                           activeOpacity={0.85}
                         >
                           <Text style={styles.noShowTimerBtnText}>
-                            {returnShopPhotoUri ? '✓ ถ่ายรูปคืนอาหารแล้ว (ถ่ายใหม่)' : '📸 ถ่ายรูปคืนอาหารให้ร้าน'}
+                            {returnShopPhotoUri
+                              ? `✓ ถ่ายรูปคืน${isParcelJob && !hasMerchantParty ? 'พัสดุ' : 'อาหาร'}แล้ว (ถ่ายใหม่)`
+                              : `📸 ถ่ายรูปคืน${isParcelJob && !hasMerchantParty ? 'พัสดุที่จุดรับต้นทาง' : 'อาหารให้ร้าน'}`}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -3495,12 +3601,14 @@ export default function RiderActiveJobScreen() {
                           isShopGpsArrived &&
                           !isGpsSuspicious &&
                           !isMockLocation
-                            ? activeOrder.payment_method === 'cash' && isParcelJob
-                              ? `↩️ ยืนยันคืนพัสดุให้ผู้ส่ง (แบนลูกค้า + คืนทุน ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                            ? isParcelJob && !hasMerchantParty
+                              ? `↩️ ยืนยันคืนพัสดุที่จุดรับพัสดุต้นทาง (แจ้งเตือน/แบนเมื่อครบ 3 ครั้งติด + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                              : activeOrder.payment_method === 'cash' && isParcelJob
+                              ? `↩️ ยืนยันคืนพัสดุให้ร้าน (แจ้งเตือน/แบนเมื่อครบ 3 ครั้งติด + คืนทุน ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
                               : activeOrder.payment_method === 'cash'
-                              ? `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + ชดเชยร้านค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
-                              : `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
-                            : `🔒 ยืนยันคืนอาหารให้ร้าน (ต้องครบ: GPS จริง + โทร 3 สาย + รอ 10 นาที + GPS กลับถึงร้าน + ถ่ายรูปคืนอาหาร)`}
+                              ? `↩️ ยืนยันคืนอาหารให้ร้าน (แจ้งเตือน/แบนเมื่อครบ 3 ครั้งติด + ชดเชยร้านค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                              : `↩️ ยืนยันคืนอาหารให้ร้าน (แจ้งเตือน/แบนเมื่อครบ 3 ครั้งติด + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                            : `🔒 ยืนยันคืน${isParcelJob && !hasMerchantParty ? 'พัสดุที่จุดรับพัสดุต้นทาง' : 'อาหารให้ร้าน'} (ต้องครบ: GPS จริง + โทร 3 สาย + รอ 10 นาที + GPS กลับถึง${isParcelJob && !hasMerchantParty ? 'จุดรับพัสดุต้นทาง' : 'ร้าน'} + ถ่ายรูปคืน${isParcelJob && !hasMerchantParty ? 'พัสดุ' : 'อาหาร'})`}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -3511,12 +3619,22 @@ export default function RiderActiveJobScreen() {
                     {activeOrder.payment_method === 'cash' ? (
                       <View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <Text style={styles.riderPaymentCollectTitle}>💵 เก็บเงินสดลูกค้าหน้างาน</Text>
-                          <Text style={styles.riderPaymentCollectAmount}>฿{activeOrder.total_amount}</Text>
+                          <Text style={styles.riderPaymentCollectTitle}>
+                            {isMultiStopBundle
+                              ? `💵 เก็บเงินสดลูกค้าชุดงานพ่วง (${activeBundleSiblings.length} ร้าน)`
+                              : '💵 เก็บเงินสดลูกค้าหน้างาน'}
+                          </Text>
+                          <Text style={styles.riderPaymentCollectAmount}>
+                            ฿{isMultiStopBundle ? bundleCombinedCashTotal : activeOrder.total_amount}
+                          </Text>
                         </View>
                         {isRideJob ? (
                           <Text style={styles.riderPaymentCollectSub}>
                             • เก็บเงินสด ฿{activeOrder.total_amount} จากลูกค้าโดยตรง (ระบบหักเครดิตเฉพาะค่าระบบลูกค้า ฿{activeOrder.platform_fee ?? 2})
+                          </Text>
+                        ) : isMultiStopBundle ? (
+                          <Text style={styles.riderPaymentCollectSub}>
+                            • ชุดงานพ่วง {activeBundleSiblings.length} ร้าน รวมเก็บเงินสด ฿{bundleCombinedCashTotal} (ร้านนี้ ฿{activeOrder.total_amount}) — ไม่ต้องควักเงินสดจ่ายร้านค้า!
                           </Text>
                         ) : (
                           <Text style={styles.riderPaymentCollectSub}>
@@ -3524,17 +3642,19 @@ export default function RiderActiveJobScreen() {
                           </Text>
                         )}
                         <Text style={styles.riderPaymentCollectFee}>
-                          • เก็บเงินสดลูกค้า ฿{activeOrder.total_amount} เต็มมือ — สุทธิรับค่ารอบเต็ม 100% (฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} • ไม่มีหักค่าระบบไรเดอร์ 0฿)
+                          • เก็บเงินสดลูกค้า ฿{isMultiStopBundle ? bundleCombinedCashTotal : activeOrder.total_amount} เต็มมือ — สุทธิรับค่ารอบเต็ม 100% (฿{isMultiStopBundle ? bundleCombinedPayout : activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} • ไม่มีหักค่าระบบไรเดอร์ 0฿)
                         </Text>
                       </View>
                     ) : activeOrder.payment_status === 'paid' ? (
                       <View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                           <Text style={styles.riderPaymentCollectTitle}>👛 ลูกค้าชำระผ่านระบบแล้ว</Text>
-                          <Text style={styles.riderPaymentCollectAmount}>+฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
+                          <Text style={styles.riderPaymentCollectAmount}>
+                            +฿{isMultiStopBundle ? bundleCombinedPayout : activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)}
+                          </Text>
                         </View>
                         <Text style={styles.riderPaymentCollectSub}>
-                          • ไม่ต้องเก็บเงินจากลูกค้า ค่ารอบ ฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} จะเข้ากระเป๋าเงินรอถอนอัตโนมัติ
+                          • ไม่ต้องเก็บเงินจากลูกค้า ค่ารอบ ฿{isMultiStopBundle ? bundleCombinedPayout : activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} จะเข้ากระเป๋าเงินรอถอนอัตโนมัติ
                         </Text>
                       </View>
                     ) : (
@@ -3544,7 +3664,7 @@ export default function RiderActiveJobScreen() {
                             ⏳ รอลูกค้าชำระพร้อมเพย์ QR ในแอป
                           </Text>
                           <Text style={[styles.riderPaymentCollectAmount, { color: '#B45309' }]}>
-                            ฿{activeOrder.total_amount}
+                            ฿{isMultiStopBundle ? bundleCombinedCashTotal : activeOrder.total_amount}
                           </Text>
                         </View>
                         <Text style={[styles.riderPaymentCollectSub, { color: '#92400E' }]}>
@@ -3557,7 +3677,7 @@ export default function RiderActiveJobScreen() {
                   <TouchableOpacity
                     style={[
                       styles.mainStepBtn,
-                      { backgroundColor: isRideJob || deliveryPhotoUri ? '#FACC15' : '#E2E8F0', marginTop: 10 },
+                      { backgroundColor: isRideJob || effectiveDeliveryPhotoUri ? '#FACC15' : '#E2E8F0', marginTop: 10 },
                     ]}
                     onPress={() => handleUpdateStatus('delivered')}
                     disabled={updating}
@@ -3565,12 +3685,14 @@ export default function RiderActiveJobScreen() {
                     {updating ? (
                       <ActivityIndicator color="#000000" />
                     ) : (
-                      <Text style={[styles.mainStepText, !isRideJob && !deliveryPhotoUri && { color: '#475569' }]}>
+                      <Text style={[styles.mainStepText, !isRideJob && !effectiveDeliveryPhotoUri && { color: '#475569' }]}>
                         {isRideJob
                           ? '🏁 ส่งผู้โดยสารถึงจุดหมายแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
-                          : deliveryPhotoUri
+                          : effectiveDeliveryPhotoUri
                           ? isParcelJob
-                            ? '📦 ส่งพัสดุด่วนถึงผู้รับเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                            ? '📦 ส่งพัสดุด่วนถึงผู้รับเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (isMultiStopBundle ? bundleCombinedPayout : activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                            : isMultiStopBundle
+                            ? '✨ ส่งชุดงานพ่วง ' + activeBundleSiblings.length + ' ร้านถึงลูกค้าแล้ว (ปิดงาน รับรวม ฿' + bundleCombinedPayout + ')'
                             : '✨ ส่งสินค้าถึงลูกค้าเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
                           : '📷 ถ่ายรูปส่งงานก่อนจึงจะปิดงานได้ (บังคับทุกออเดอร์ส่งของ)'}
                       </Text>
@@ -3580,6 +3702,8 @@ export default function RiderActiveJobScreen() {
               )}
             </View>
           )}
+
+          {renderLaundryActiveLegsSection()}
 
           {/* Rule #26: Rider Cancel & Re-Queue Job with Mandatory Reason */}
           {activeOrder && activeOrder.status === 'rider_assigned' && (
@@ -3798,8 +3922,10 @@ export default function RiderActiveJobScreen() {
         onClose={() => setHelpGuideVisible(false)}
         audience="rider"
         onContactSupport={() => {
-          setHelpGuideVisible(false);
-          setReportModalVisible(true);
+          switchModalSafely(
+            () => setHelpGuideVisible(false),
+            () => setReportModalVisible(true)
+          );
         }}
       />
     </SafeAreaView>

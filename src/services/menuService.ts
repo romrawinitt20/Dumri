@@ -1021,13 +1021,15 @@ export const MenuService = {
       currentItems.push(updatedItem);
     }
 
-    // Sync to Supabase and reconcile real DB-assigned ID when inserting a new menu item
+    // Sync to Supabase first and reconcile real DB-assigned ID when inserting a new menu item.
+    // Never mutate local cache or AsyncStorage if the DB write fails.
     const syncedItem = await this.syncToSupabase(updatedItem, merchantId, !isEditing);
-    if (syncedItem) {
-      const idx = currentItems.findIndex((it) => it.id === updatedItem.id);
-      if (idx >= 0) currentItems[idx] = syncedItem;
-      updatedItem = syncedItem;
+    if (!syncedItem) {
+      throw new Error('ไม่สามารถบันทึกเมนูลงเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
     }
+    const idx = currentItems.findIndex((it) => it.id === updatedItem.id);
+    if (idx >= 0) currentItems[idx] = syncedItem;
+    updatedItem = syncedItem;
 
     await AsyncStorage.setItem(menuKey, JSON.stringify(currentItems));
     this.notify(currentItems, merchantId);
@@ -1039,19 +1041,19 @@ export const MenuService = {
     if (!isValidMerchantId(merchantId)) return;
     const menuKey = getMenuStorageKey(merchantId);
     const currentItems = [...(await this.getMenuItems(merchantId))];
+
+    const { error } = await supabase
+      .from('menu_items')
+      .delete()
+      .eq('id', itemId)
+      .eq('merchant_id', merchantId);
+    if (error) {
+      throw new Error(`ลบเมนูไม่สำเร็จ: ${error.message}`);
+    }
+
     const filtered = currentItems.filter((it) => it.id !== itemId);
     await AsyncStorage.setItem(menuKey, JSON.stringify(filtered));
     this.notify(filtered, merchantId);
-
-    try {
-      await supabase
-        .from('menu_items')
-        .delete()
-        .eq('id', itemId)
-        .eq('merchant_id', merchantId);
-    } catch (e) {
-      console.warn('Supabase delete error:', e);
-    }
   },
 
   async toggleAvailability(
@@ -1062,21 +1064,21 @@ export const MenuService = {
     if (!isValidMerchantId(merchantId)) return;
     const menuKey = getMenuStorageKey(merchantId);
     const currentItems = [...(await this.getMenuItems(merchantId))];
+
+    const { error } = await supabase
+      .from('menu_items')
+      .update({ is_available: isAvailable })
+      .eq('id', itemId)
+      .eq('merchant_id', merchantId);
+    if (error) {
+      throw new Error(`เปลี่ยนสถานะพร้อมขายไม่สำเร็จ: ${error.message}`);
+    }
+
     const updated = currentItems.map((it) =>
       it.id === itemId ? { ...it, is_available: isAvailable } : it
     );
     await AsyncStorage.setItem(menuKey, JSON.stringify(updated));
     this.notify(updated, merchantId);
-
-    try {
-      await supabase
-        .from('menu_items')
-        .update({ is_available: isAvailable })
-        .eq('id', itemId)
-        .eq('merchant_id', merchantId);
-    } catch (e) {
-      console.warn('Supabase toggle error:', e);
-    }
   },
 
   async adjustStock(
@@ -1096,6 +1098,19 @@ export const MenuService = {
     const nextAvailable =
       nextQty === 0 ? false : prevQty === 0 && nextQty > 0 ? true : target.is_available;
 
+    const { error } = await supabase
+      .from('menu_items')
+      .update({
+        track_stock: true,
+        stock_quantity: nextQty,
+        is_available: nextAvailable,
+      })
+      .eq('id', itemId)
+      .eq('merchant_id', merchantId);
+    if (error) {
+      throw new Error(`อัปเดตจำนวนสต็อกไม่สำเร็จ: ${error.message}`);
+    }
+
     const updatedItem: MenuItem = {
       ...target,
       track_stock: true,
@@ -1107,20 +1122,6 @@ export const MenuService = {
 
     await AsyncStorage.setItem(menuKey, JSON.stringify(nextList));
     this.notify(nextList, merchantId);
-
-    try {
-      await supabase
-        .from('menu_items')
-        .update({
-          track_stock: true,
-          stock_quantity: nextQty,
-          is_available: nextAvailable,
-        })
-        .eq('id', itemId)
-        .eq('merchant_id', merchantId);
-    } catch (e) {
-      console.warn('Supabase adjustStock warning:', e);
-    }
 
     return updatedItem;
   },
@@ -1138,22 +1139,22 @@ export const MenuService = {
       }))
       .sort((a, b) => (a.sort_order || 999) - (b.sort_order || 999));
 
+    const results = await Promise.all(
+      nextItems.map((it) =>
+        supabase
+          .from('menu_items')
+          .update({ sort_order: it.sort_order })
+          .eq('id', it.id)
+          .eq('merchant_id', merchantId)
+      )
+    );
+    const firstErr = results.find((r) => r?.error)?.error;
+    if (firstErr) {
+      throw new Error(`จัดลำดับเมนูไม่สำเร็จ: ${firstErr.message}`);
+    }
+
     await AsyncStorage.setItem(menuKey, JSON.stringify(nextItems));
     this.notify(nextItems, merchantId);
-
-    try {
-      await Promise.all(
-        nextItems.map((it) =>
-          supabase
-            .from('menu_items')
-            .update({ sort_order: it.sort_order })
-            .eq('id', it.id)
-            .eq('merchant_id', merchantId)
-        )
-      );
-    } catch (e) {
-      console.warn('Supabase reorderMenuItems warning:', e);
-    }
     return nextItems;
   },
 
@@ -1269,8 +1270,9 @@ export const MenuService = {
 
       const { data: upsertedItem, error: itemError } = await query;
       if (itemError || !upsertedItem) {
-        console.warn('Supabase menu_items sync error:', itemError?.message);
-        return null;
+        const msg = itemError?.message || 'ไม่พบข้อมูลเมนูที่บันทึก';
+        console.warn('Supabase menu_items sync error:', msg);
+        throw new Error(`บันทึกเมนูไม่สำเร็จ: ${msg}`);
       }
 
       const realItemId = Number(upsertedItem.id);
@@ -1352,9 +1354,10 @@ export const MenuService = {
         id: realItemId,
         merchant_id: merchantId,
       };
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Supabase syncToSupabase error:', err);
-      return null;
+      if (err instanceof Error) throw err;
+      throw new Error(`บันทึกเมนูไม่สำเร็จ: ${String(err || 'เกิดข้อผิดพลาดในการเชื่อมต่อ')}`);
     }
   },
 };

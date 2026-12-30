@@ -601,7 +601,7 @@ export default function RiderRegisterScreen() {
         phone: cleanPhone,
         email: email.trim() || undefined,
         password: isOAuthLinked ? undefined : (password || undefined),
-        nationalId: cleanNationalId,
+        nationalId: isPreservedMaskedId ? nationalId.trim() : cleanNationalId,
         licenseNo: isDual ? motoLicenseNo.trim() : licenseNo.trim(),
         vehicleType,
         vehiclePlate: isDual ? motoPlate.trim() : vehiclePlate.trim(),
@@ -1620,7 +1620,7 @@ export default function RiderRegisterScreen() {
                 • หากไรเดอร์กดยกเลิกงานต้องระบุเหตุผลทุกครั้ง และไม่มีค่าชดเชยใดๆ{'\n'}
                 • <Text style={{ color: '#B45309', fontWeight: '800' }}>เมื่อถึงจุดส่งแล้วลูกค้าไม่รับสาย:</Text> บังคับกดโทรหาลูกค้าอย่างน้อย <Text style={{ color: '#0F172A', fontWeight: '800' }}>3 สาย</Text> + รอ ณ จุดส่งครบ <Text style={{ color: '#0F172A', fontWeight: '800' }}>10 นาที</Text> (ระบบจับพิกัด GPS จริงว่าอยู่หน้าบ้านลูกค้าจริง){'\n'}
                 • ถ้ารับสาย หรือมีหลักฐานในช่องแชทให้วางไว้จุดที่ระบุ ➔ ให้ถ่ายรูปจุดวางของแล้วกดจบงานได้ทันที{'\n'}
-                • ถ้าครบ 3 สาย + รอครบ 10 นาทีแล้วยังไม่รับและไม่แจ้งในแชท ➔ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ให้นำอาหารกลับไปคืนร้านค้า เมื่อมีพิกัด GPS กลับถึงร้านและถ่ายรูปคืนอาหารให้ร้านแล้ว</Text> ระบบจะแบนเบอร์ลูกค้า และแพลตฟอร์มจะโอนคืน <Text style={{ color: '#B45309', fontWeight: '800' }}>เงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบ</Text> ให้ไรเดอร์ (ห้ามฮั้วกับลูกค้าเพื่อเบิกเงินชดเชยเท็จเด็ดขาด)
+                • ถ้าครบ 3 สาย + รอครบ 10 นาทีแล้วยังไม่รับและไม่แจ้งในแชท ➔ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ให้นำอาหารกลับไปคืนร้านค้า เมื่อมีพิกัด GPS กลับถึงร้านและถ่ายรูปคืนอาหารให้ร้านแล้ว</Text> ระบบจะบันทึกประวัติและส่งแจ้งเตือนลูกค้า (ไม่รับของครบ 3 ครั้งติดต่อกันจึงจะแบนเบอร์: ครั้งที่ 1/3 และ 2/3 แจ้งเตือน, ครั้งที่ 3/3 แบนเบอร์ • ส่งสำเร็จรีเซ็ตกลับเป็น 0) และแพลตฟอร์มจะโอนคืน <Text style={{ color: '#B45309', fontWeight: '800' }}>เงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบ</Text> ให้ไรเดอร์ (ห้ามฮั้วกับลูกค้าเพื่อเบิกเงินชดเชยเท็จเด็ดขาด)
               </Text>
             </View>
 

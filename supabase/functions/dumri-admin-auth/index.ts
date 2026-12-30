@@ -755,6 +755,277 @@ Deno.serve(async (req: Request) => {
     }
 
     // =========================================================================
+    // ACTION 1A-2: Email OTP Password Recovery for Synthetic-Auth Accounts
+    // (Prepares OTP carrier & completes role-scoped reset after real Email OTP)
+    // =========================================================================
+    if (action === "prepare_email_password_reset") {
+      const cleanEmail = String(body?.email || "").trim().toLowerCase().slice(0, 120);
+      const rawRole = String(body?.role || "customer").trim().toLowerCase();
+      const strictRole = body?.strictRole === true;
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return json({ ok: false, error: "กรุณาระบุอีเมลที่ลงทะเบียนไว้ในรูปแบบที่ถูกต้อง" }, 400);
+      }
+      if (rawRole === "admin") {
+        return json(
+          {
+            ok: false,
+            code: "ADMIN_PASSWORD_RESET_FORBIDDEN",
+            error: "บัญชีผู้ดูแลระบบต้องเปลี่ยนรหัสผ่านผ่านหน้าจัดการผู้ดูแลระบบเท่านั้น",
+          },
+          403
+        );
+      }
+      const targetRole = rawRole === "merchant" || rawRole === "rider" ? rawRole : "customer";
+      const escapedEmail = cleanEmail.replace(/([\\%_])/g, "\\$1");
+      const { data: matchingUsers, error: lookupErr } = await admin
+        .from("users")
+        .select("id, role, status, email")
+        .ilike("email", escapedEmail)
+        .neq("role", "admin")
+        .limit(10);
+      if (lookupErr) {
+        return json({ ok: false, error: "ไม่สามารถตรวจสอบบัญชีอีเมลได้ในขณะนี้" }, 500);
+      }
+      const exactRows = (matchingUsers || []).filter(
+        (u: any) => String(u?.email || "").trim().toLowerCase() === cleanEmail
+      );
+      const targetUser = exactRows.find((u: any) => String(u?.role || "") === targetRole);
+      if (!targetUser) {
+        if (exactRows.length > 0 && strictRole) {
+          return json(
+            {
+              ok: false,
+              code: "ROLE_MISMATCH",
+              error: "อีเมลนี้ลงทะเบียนไว้ในแอปอื่นของ DUMRI กรุณาตั้งรหัสผ่านใหม่ในแอปนั้น",
+            },
+            403
+          );
+        }
+        return json(
+          {
+            ok: false,
+            error: "ไม่พบบัญชีที่ลงทะเบียนด้วยอีเมลนี้ในแอปนี้ กรุณาตรวจสอบอีเมลอีกครั้ง",
+          },
+          404
+        );
+      }
+      if (targetUser.status === "banned" || targetUser.status === "suspended") {
+        return json(
+          {
+            ok: false,
+            error: "บัญชีนี้ถูกระงับสิทธิ์การใช้งาน ไม่สามารถรีเซ็ตรหัสผ่านได้",
+          },
+          403
+        );
+      }
+
+      const { data: prepRate } = await admin.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: Number(targetUser.id),
+        p_context: "email_password_reset_prepare",
+        p_max_10m: 5,
+        p_max_1h: 12,
+      });
+      if (prepRate && prepRate.allowed === false) {
+        return json({ ok: false, error: "ขอรหัส OTP ถี่เกินกำหนด กรุณารอสักครู่แล้วลองใหม่" }, 429);
+      }
+
+      const { error: carrierErr } = await admin.auth.admin.createUser({
+        email: cleanEmail,
+        email_confirm: true,
+        user_metadata: { dumri_email_otp_carrier: true },
+      });
+      if (carrierErr && !/already|exists|registered/i.test(carrierErr.message || "")) {
+        return json(
+          { ok: false, error: carrierErr.message || "ไม่สามารถเตรียมการส่งรหัส OTP ทางอีเมลได้" },
+          500
+        );
+      }
+
+      return json({
+        ok: true,
+        user_id: Number(targetUser.id),
+        role: String(targetUser.role),
+      });
+    }
+
+    if (action === "complete_email_password_reset") {
+      const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+      const bearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const token = String(body?.accessToken || bearerToken || "").trim();
+      const cleanEmail = String(body?.email || "").trim().toLowerCase().slice(0, 120);
+      const rawRole = String(body?.role || "customer").trim().toLowerCase();
+      const newPassword = String(body?.new_password || "").trim();
+
+      if (!token || token === anonKey) {
+        return json({ ok: false, error: "กรุณายืนยันรหัส OTP ทางอีเมลก่อนตั้งรหัสผ่านใหม่" }, 401);
+      }
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return json({ ok: false, error: "รูปแบบอีเมลไม่ถูกต้อง" }, 400);
+      }
+      if (rawRole === "admin") {
+        return json(
+          {
+            ok: false,
+            code: "ADMIN_PASSWORD_RESET_FORBIDDEN",
+            error: "บัญชีผู้ดูแลระบบต้องเปลี่ยนรหัสผ่านผ่านหน้าจัดการผู้ดูแลระบบเท่านั้น",
+          },
+          403
+        );
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return json({ ok: false, error: "รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร" }, 400);
+      }
+
+      const { data: authData, error: authErr } = await admin.auth.getUser(token);
+      if (authErr || !authData?.user) {
+        return json({ ok: false, error: "เซสชันยืนยันตัวตนหมดอายุ กรุณาขอรหัส OTP ใหม่อีกครั้ง" }, 401);
+      }
+      const verifiedEmail = String(authData.user.email || "").trim().toLowerCase();
+      if (verifiedEmail !== cleanEmail) {
+        return json({ ok: false, error: "อีเมลที่ยืนยัน OTP ไม่ตรงกับอีเมลที่ต้องการรีเซ็ตรหัสผ่าน" }, 403);
+      }
+
+      const claims = decodeVerifiedJwtPayload(token);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const MAX_STEPUP_AGE_SEC = 15 * 60;
+      const amrList = Array.isArray(claims?.amr) ? claims.amr : [];
+      const hasRecentOtpOrRecoveryAmr = amrList.some((entry: any) => {
+        const method = String(entry?.method ?? entry ?? "").toLowerCase();
+        const ts = Number(entry?.timestamp || claims?.iat || 0);
+        return (
+          ["otp", "recovery", "magiclink"].includes(method) &&
+          ts > 0 &&
+          nowSec - ts <= MAX_STEPUP_AGE_SEC
+        );
+      });
+      if (!hasRecentOtpOrRecoveryAmr) {
+        return json(
+          {
+            ok: false,
+            code: "AMR_VERIFICATION_REQUIRED",
+            error: "เพื่อความปลอดภัย กรุณายืนยันรหัส OTP ล่าสุดภายใน 15 นาทีก่อนตั้งรหัสผ่านใหม่",
+          },
+          403
+        );
+      }
+
+      const targetRole = rawRole === "merchant" || rawRole === "rider" ? rawRole : "customer";
+      const escapedEmail = cleanEmail.replace(/([\\%_])/g, "\\$1");
+      const { data: matchingUsers } = await admin
+        .from("users")
+        .select("id, auth_uid, role, status, phone, email, email_verified_at, full_name")
+        .ilike("email", escapedEmail)
+        .eq("role", targetRole)
+        .neq("role", "admin")
+        .limit(5);
+      const dbUser = (matchingUsers || []).find(
+        (u: any) => String(u?.email || "").trim().toLowerCase() === cleanEmail
+      );
+      if (!dbUser) {
+        return json({ ok: false, error: "ไม่พบบัญชีที่ลงทะเบียนด้วยอีเมลนี้ในแอปนี้" }, 404);
+      }
+      if (dbUser.status === "banned" || dbUser.status === "suspended") {
+        return json({ ok: false, error: "บัญชีนี้ถูกระงับสิทธิ์การใช้งาน ไม่สามารถเปลี่ยนรหัสผ่านได้" }, 403);
+      }
+
+      const { data: pwRate } = await admin.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: Number(dbUser.id),
+        p_context: "user_password_change",
+        p_max_10m: 6,
+        p_max_1h: 15,
+      });
+      if (pwRate && pwRate.allowed === false) {
+        return json({ ok: false, error: "ทำรายการเปลี่ยนรหัสผ่านถี่เกินกำหนด กรุณารอสักครู่" }, 429);
+      }
+
+      const { error: setHashErr } = await admin.rpc("fn_service_set_user_password", {
+        p_user_id: dbUser.id,
+        p_password: newPassword,
+      });
+      if (setHashErr) {
+        return json({ ok: false, error: setHashErr.message || "ไม่สามารถบันทึกรหัสผ่านใหม่ได้" }, 400);
+      }
+
+      const nowIso = new Date().toISOString();
+      if (!dbUser.email_verified_at) {
+        await admin
+          .from("users")
+          .update({ email_verified_at: nowIso, updated_at: nowIso })
+          .eq("id", dbUser.id);
+      }
+
+      let targetAuthUid = dbUser.auth_uid ? String(dbUser.auth_uid) : "";
+      if (targetAuthUid) {
+        const { data: existingAuth, error: getAuthErr } = await admin.auth.admin.getUserById(targetAuthUid);
+        if (getAuthErr || !existingAuth?.user) {
+          targetAuthUid = "";
+        }
+      }
+      if (!targetAuthUid) {
+        let syntheticEmail = buildRoleScopedAuthEmail(
+          String(dbUser.role),
+          Number(dbUser.id),
+          dbUser.email,
+          String(dbUser.phone || "")
+        );
+        let { data: createdAuth, error: createAuthErr } = await admin.auth.admin.createUser({
+          email: syntheticEmail,
+          password: newPassword,
+          email_confirm: true,
+          user_metadata: {
+            full_name: dbUser.full_name || "Dumri User",
+            role: dbUser.role,
+            phone: dbUser.phone || "",
+          },
+          app_metadata: { dumri_user_id: dbUser.id, dumri_role: dbUser.role },
+        });
+        if (createAuthErr && /already|exists|registered/i.test(createAuthErr.message || "")) {
+          syntheticEmail = `u${dbUser.id}.${dbUser.role}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
+          const retry = await admin.auth.admin.createUser({
+            email: syntheticEmail,
+            password: newPassword,
+            email_confirm: true,
+            user_metadata: {
+              full_name: dbUser.full_name || "Dumri User",
+              role: dbUser.role,
+              phone: dbUser.phone || "",
+            },
+            app_metadata: { dumri_user_id: dbUser.id, dumri_role: dbUser.role },
+          });
+          createdAuth = retry.data;
+          createAuthErr = retry.error;
+        }
+        if (createAuthErr || !createdAuth?.user?.id) {
+          return json(
+            { ok: false, error: createAuthErr?.message || "ไม่สามารถซิงก์บัญชี Auth เพื่อบันทึกรหัสผ่านใหม่ได้" },
+            500
+          );
+        }
+        targetAuthUid = createdAuth.user.id;
+        await admin
+          .from("users")
+          .update({ auth_uid: targetAuthUid, updated_at: nowIso })
+          .eq("id", dbUser.id);
+      } else {
+        const { error: updAuthErr } = await admin.auth.admin.updateUserById(targetAuthUid, {
+          password: newPassword,
+        });
+        if (updAuthErr) {
+          return json({ ok: false, error: `อัปเดตรหัสผ่านระบบยืนยันตัวตนไม่สำเร็จ: ${updAuthErr.message}` }, 400);
+        }
+      }
+
+      await admin.auth.admin.signOut(token, "global").catch(() => {});
+
+      return json({
+        ok: true,
+        user_id: Number(dbUser.id),
+        role: String(dbUser.role),
+        message: "ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที",
+      });
+    }
+
+    // =========================================================================
     // ACTION 1B: Sync & Isolate Google / Facebook / SMS OAuth Sessions Across Apps
     // =========================================================================
     if (action === "sync_oauth_user") {
@@ -1283,7 +1554,7 @@ Deno.serve(async (req: Request) => {
           if (safeNewRole === "customer" && hasVerifiedPhone) {
             const { data: bannedRow } = await admin
               .from("banned_phones")
-              .select("id")
+              .select("normalized_phone")
               .eq("normalized_phone", normalizedLocalPhone)
               .eq("is_banned", true)
               .maybeSingle();
@@ -1390,7 +1661,7 @@ Deno.serve(async (req: Request) => {
       if (safeNewRole === "customer" && hasVerifiedPhone) {
         const { data: bannedRow } = await admin
           .from("banned_phones")
-          .select("id")
+          .select("normalized_phone")
           .eq("normalized_phone", normalizedLocalPhone)
           .eq("is_banned", true)
           .maybeSingle();

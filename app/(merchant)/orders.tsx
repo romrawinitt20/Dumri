@@ -12,6 +12,7 @@ import {
   RefreshControl,
   Modal,
   TextInput,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -28,6 +29,7 @@ import { switchModalSafely } from '../../src/utils/modalTransition';
 import { MerchantReceiptModal } from '../../src/components/MerchantReceiptModal';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
+import { MerchantProfileService } from '../../src/services/merchantProfileService';
 import { MerchantStaffService } from '../../src/services/merchantStaffService';
 import {
   DEFAULT_PRINTER_CONFIG,
@@ -53,6 +55,7 @@ import {
   MERCHANT_SHADOW,
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 import type { OrderStatus } from '../../src/types/database.types';
 import {
   calculateOrderPrepTargetMinutes,
@@ -133,9 +136,13 @@ interface MerchantOrdersSnapshot {
   statusPillText: string;
   todayHours: MerchantDaySchedule | null;
   prepTimeMin: number;
+  shopName?: string;
 }
 
 const merchantOrdersSnapshotCache = new Map<number, MerchantOrdersSnapshot>();
+registerScreenCacheClearer('merchant:orders', () => {
+  merchantOrdersSnapshotCache.clear();
+});
 
 export default function MerchantOrdersScreen() {
   const router = useRouter();
@@ -143,8 +150,16 @@ export default function MerchantOrdersScreen() {
   const { can } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(16);
   const merchantId = Number(profile?.id || 0);
-  const shopDisplayName = profile?.full_name || 'ร้านค้า DUMRI';
   const initialSnap = merchantId ? merchantOrdersSnapshotCache.get(merchantId) : undefined;
+  const [shopName, setShopName] = useState<string>(() =>
+    initialSnap?.shopName ||
+    (merchantId
+      ? MerchantStaffService.getCachedShopNameSync(merchantId) ||
+        MerchantProfileService.getCachedMerchantProfileSync(merchantId)?.profile?.shop_name ||
+        ''
+      : '')
+  );
+  const shopDisplayName = shopName || profile?.full_name || 'ร้านค้า DUMRI';
   const mountedMerchantRef = useRef<number>(merchantId);
   mountedMerchantRef.current = merchantId;
   const lastHydratedMerchantRef = useRef<number>(merchantId);
@@ -153,6 +168,8 @@ export default function MerchantOrdersScreen() {
   const [orders, setOrders] = useState<any[]>(initialSnap?.orders ?? []);
   const [loading, setLoading] = useState(!initialSnap);
   const [refreshing, setRefreshing] = useState(false);
+  const [isLaundryShop, setIsLaundryShop] = useState(false);
+  const [businessTypeLoaded, setBusinessTypeLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<OrderTab>('preparing');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -208,6 +225,21 @@ export default function MerchantOrdersScreen() {
     [merchantId]
   );
 
+  const canManageOrders = can('can_manage_orders');
+
+  const denyManageOrders = () => {
+    showAlert(
+      'ไม่มีสิทธิ์จัดการคำสั่งซื้อ',
+      'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้รับงาน อัปเดตสถานะ หรือปิดคำสั่งซื้อ กรุณาแจ้งหัวหน้าหรือเจ้าของร้าน'
+    );
+  };
+
+  useEffect(() => {
+    if (businessTypeLoaded && isLaundryShop) {
+      router.replace('/(merchant)/laundry' as any);
+    }
+  }, [businessTypeLoaded, isLaundryShop, router]);
+
   const loadOrders = useCallback(async () => {
     if (!merchantId) {
       setOrders([]);
@@ -223,7 +255,7 @@ export default function MerchantOrdersScreen() {
         supabase
           .from('merchant_profiles')
           .select(
-            'is_open, manual_override_state, manual_override_window_key, prep_time_min, auto_accept_orders'
+            'shop_name, business_type, is_open, manual_override_state, manual_override_window_key, prep_time_min, auto_accept_orders'
           )
           .eq('user_id', merchantId)
           .maybeSingle(),
@@ -253,6 +285,23 @@ export default function MerchantOrdersScreen() {
       if (mountedMerchantRef.current !== merchantId || seq !== loadSeqRef.current) return;
 
       const mp = mpRes?.data || null;
+      const resolvedShopName =
+        String((mp as any)?.shop_name || '').trim() ||
+        MerchantStaffService.getCachedShopNameSync(merchantId) ||
+        MerchantProfileService.getCachedMerchantProfileSync(merchantId)?.profile?.shop_name ||
+        shopDisplayName;
+      if ((mp as any)?.shop_name) {
+        setShopName(resolvedShopName);
+        MerchantStaffService.setCachedShopNameSync(merchantId, resolvedShopName);
+      }
+      const resolvedIsLaundry = (mp as any)?.business_type === 'laundry';
+      setIsLaundryShop(resolvedIsLaundry);
+      setBusinessTypeLoaded(true);
+      if (resolvedIsLaundry) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       const autoAcceptOn = Boolean((mp as any)?.auto_accept_orders);
       const serverOverride = mp
         ? {
@@ -312,6 +361,12 @@ export default function MerchantOrdersScreen() {
                 if (!autoErr) {
                   cand.status = 'preparing';
                   cand.accepted_at = new Date().toISOString();
+                  MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+                    merchantId,
+                    { ...cand, shop_name: cand.shop_name || resolvedShopName },
+                    'on_accept',
+                    resolvedShopName
+                  ).catch(() => {});
                 }
               } catch {}
             }
@@ -390,6 +445,7 @@ export default function MerchantOrdersScreen() {
         statusPillText: evalStatus.statusLabel,
         todayHours: nextTodayHours,
         prepTimeMin: nextPrepTimeMin,
+        shopName: resolvedShopName,
       });
 
       if (!primaryQueryFailed && fetched.length > 0) {
@@ -430,6 +486,7 @@ export default function MerchantOrdersScreen() {
                 statusPillText: evalStatus.statusLabel,
                 todayHours: nextTodayHours,
                 prepTimeMin: nextPrepTimeMin,
+                shopName: resolvedShopName,
               });
             } catch {}
           })();
@@ -455,7 +512,22 @@ export default function MerchantOrdersScreen() {
         setStatusPillText(snap.statusPillText);
         setTodayHours(snap.todayHours);
         setPrepTimeMin(snap.prepTimeMin);
+        if (snap.shopName) setShopName(snap.shopName);
         setLoading(false);
+      } else {
+        setOrders([]);
+        setIsOpen(null);
+        setStatusPillText('กำลังตรวจเวลาทำการ...');
+        setTodayHours(null);
+        setPrepTimeMin(DEFAULT_MERCHANT_PREP_MIN);
+        setShopName(
+          merchantId
+            ? MerchantStaffService.getCachedShopNameSync(merchantId) ||
+                MerchantProfileService.getCachedMerchantProfileSync(merchantId)?.profile?.shop_name ||
+                ''
+            : ''
+        );
+        setLoading(Boolean(merchantId));
       }
       setPrinterStatus(
         merchantId ? MerchantPrinterPosService.getCachedPrinterStatusSync(merchantId) : null
@@ -476,8 +548,10 @@ export default function MerchantOrdersScreen() {
     };
   }, [loadOrders, refreshPrinterLiveStatus, merchantId]);
 
-  const hasActivePrepTimer = orders.some((o) =>
-    ['merchant_accepted', 'preparing'].includes(o.status)
+  const hasActivePrepTimer = orders.some(
+    (o) =>
+      ['merchant_accepted', 'preparing'].includes(o.status) ||
+      (o.status === 'rider_assigned' && !o.ready_at)
   );
 
   const hasPendingScheduledOrders = orders.some(
@@ -607,9 +681,24 @@ export default function MerchantOrdersScreen() {
   const handleUpdateStatus = async (
     orderId: number,
     newStatus: OrderStatus,
-    reason?: string
+    reason?: string,
+    orderFallback?: any
   ) => {
     if (!merchantId) return;
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
+    if (
+      (newStatus === 'merchant_rejected' || newStatus === 'cancelled') &&
+      !can('can_cancel_orders')
+    ) {
+      showAlert(
+        'ไม่มีสิทธิ์ยกเลิกคำสั่งซื้อ',
+        'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้ยกเลิกหรือปฏิเสธออเดอร์ กรุณาแจ้งหัวหน้าหรือเจ้าของร้าน'
+      );
+      return;
+    }
     if (processingOrderRef.current.has(orderId)) return;
     processingOrderRef.current.add(orderId);
     try {
@@ -624,7 +713,7 @@ export default function MerchantOrdersScreen() {
         throw new Error(rpcErr.message || 'ไม่สามารถอัปเดตสถานะออเดอร์บนเซิร์ฟเวอร์ได้');
       }
 
-      const targetOrder = orders.find((o) => Number(o.id) === Number(orderId));
+      const targetOrder = orders.find((o) => Number(o.id) === Number(orderId)) || orderFallback;
       await DemoStore.updateOrderStatus(orderId, newStatus, reason ? { cancel_reason: reason } : undefined);
       await loadOrders();
 
@@ -633,7 +722,7 @@ export default function MerchantOrdersScreen() {
           try {
             await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
               merchantId,
-              targetOrder,
+              { ...targetOrder, shop_name: targetOrder.shop_name || shopDisplayName },
               'on_accept',
               shopDisplayName
             );
@@ -665,6 +754,10 @@ export default function MerchantOrdersScreen() {
   };
 
   const openRejectModal = (orderId: number) => {
+    if (!canManageOrders) {
+      denyManageOrders();
+      return;
+    }
     if (!can('can_cancel_orders')) {
       showAlert(
         'ไม่มีสิทธิ์ยกเลิกคำสั่งซื้อ',
@@ -688,12 +781,32 @@ export default function MerchantOrdersScreen() {
     setDetailOrderId(null);
   };
 
-  const handleCopyOrderNo = (text: string) => {
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text).catch(() => {});
+  const handleCopyOrderNo = async (text: string) => {
+    let copied = false;
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {}
     }
-    setCopiedOrderNo(true);
-    setTimeout(() => setCopiedOrderNo(false), 1800);
+    if (!copied) {
+      try {
+        await Share.share({
+          message: text,
+          title: 'คัดลอกรหัสออเดอร์',
+        });
+        copied = true;
+      } catch {}
+    }
+    if (copied) {
+      setCopiedOrderNo(true);
+      showQuickToast(
+        Platform.OS === 'web' ? `คัดลอกรหัส ${text} แล้ว` : `แชร์/คัดลอกรหัส ${text} แล้ว`,
+        'success',
+        1800
+      );
+      setTimeout(() => setCopiedOrderNo(false), 1800);
+    }
   };
 
   const computeNetPayout = (o: any) => {
@@ -786,7 +899,11 @@ export default function MerchantOrdersScreen() {
       };
     }
 
-    if (status === 'merchant_accepted' || status === 'preparing') {
+    if (
+      status === 'merchant_accepted' ||
+      status === 'preparing' ||
+      (status === 'rider_assigned' && !orderObj.ready_at)
+    ) {
       const cd = evaluateOrderPrepCountdown(orderObj.accepted_at, targetMin, nowTick);
       if (cd.state === 'waiting') {
         return {
@@ -833,6 +950,17 @@ export default function MerchantOrdersScreen() {
   const hoursLabel = todayHours?.is_open
     ? `เปิด ${todayHours.open_time} - ${todayHours.close_time}`
     : 'ปิดประจำวัน';
+
+  if (businessTypeLoaded && isLaundryShop) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 }}>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+          <Text style={styles.emptySub}>กำลังเปิดหน้าร้านซัก-อบผ้า...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -1031,7 +1159,7 @@ export default function MerchantOrdersScreen() {
 
                   <Text style={styles.orderTimeSub}>
                     {order.delivery_mode === 'pickup' ? 'รับเองที่ร้าน' : 'จัดส่ง'} •{' '}
-                    {formatDateLabel(order.created_at)}
+                    {formatDateLabel(order.placed_at || order.created_at)}
                   </Text>
 
                   <Text style={styles.orderCustomerLine} numberOfLines={1}>
@@ -1086,7 +1214,9 @@ export default function MerchantOrdersScreen() {
                     const prepBadge = getOrderPrepDisplay(order);
                     if (!prepBadge) return null;
                     const showRing =
-                      order.status === 'merchant_accepted' || order.status === 'preparing';
+                      order.status === 'merchant_accepted' ||
+                      order.status === 'preparing' ||
+                      (order.status === 'rider_assigned' && !order.ready_at);
                     const targetMin = calculateOrderPrepTargetMinutes(
                       countOrderTotalItems(order),
                       clampMerchantPrepMinutes(prepTimeMin)
@@ -1161,7 +1291,10 @@ export default function MerchantOrdersScreen() {
 
                     {isNew && !isScheduledNotYetDue && (
                       <TouchableOpacity
-                        style={styles.quickAcceptBtn}
+                        style={[
+                          styles.quickAcceptBtn,
+                          !canManageOrders && { opacity: 0.45 },
+                        ]}
                         onPress={() => handleUpdateStatus(order.id, 'preparing')}
                         disabled={processingId === order.id}
                       >
@@ -1173,7 +1306,10 @@ export default function MerchantOrdersScreen() {
 
                     {isPreparing && (
                       <TouchableOpacity
-                        style={styles.quickReadyBtn}
+                        style={[
+                          styles.quickReadyBtn,
+                          !canManageOrders && { opacity: 0.45 },
+                        ]}
                         onPress={() => handleUpdateStatus(order.id, 'ready_for_pickup')}
                         disabled={processingId === order.id}
                       >
@@ -1183,7 +1319,10 @@ export default function MerchantOrdersScreen() {
 
                     {isSelfPickupReady && (
                       <TouchableOpacity
-                        style={styles.quickPickupHandoverBtn}
+                        style={[
+                          styles.quickPickupHandoverBtn,
+                          !canManageOrders && { opacity: 0.45 },
+                        ]}
                         onPress={() => handleUpdateStatus(item.id, 'delivered')}
                         disabled={processingId === item.id}
                       >
@@ -1224,7 +1363,10 @@ export default function MerchantOrdersScreen() {
               <TouchableOpacity
                 style={styles.detailPrintBtn}
                 onPress={() => {
-                  const targetOrder = detailOrder;
+                  const targetOrder = {
+                    ...detailOrder,
+                    shop_name: detailOrder.shop_name || shopDisplayName,
+                  };
                   switchModalSafely(
                     () => setDetailOrderId(null),
                     () => setReceiptModalOrder(targetOrder)
@@ -1261,7 +1403,7 @@ export default function MerchantOrdersScreen() {
                 </View>
                 <Text style={styles.detailTimestamp}>
                   {detailOrder.delivery_mode === 'pickup' ? 'ลูกค้ารับเองที่ร้าน' : 'จัดส่ง'} •{' '}
-                  {formatDateLabel(detailOrder.created_at)}
+                  {formatDateLabel(detailOrder.placed_at || detailOrder.created_at)}
                 </Text>
 
                 {Boolean(detailOrder.is_scheduled && detailOrder.scheduled_for) && (
@@ -1454,7 +1596,7 @@ export default function MerchantOrdersScreen() {
                 </View>
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryLabel}>
-                    หัก GP ({detailOrder.gp_percent ?? 5}%) + ค่าระบบ (฿
+                    หัก GP ({detailOrder.gp_percent ?? 3}%) + ค่าระบบ (฿
                     {detailOrder.merchant_platform_fee ?? 2})
                   </Text>
                   <Text style={styles.summaryDeduction}>
@@ -1500,7 +1642,9 @@ export default function MerchantOrdersScreen() {
                 </View>
                 <View style={styles.infoMetaRow}>
                   <Text style={styles.infoMetaLabel}>เวลาที่ทำรายการ</Text>
-                  <Text style={styles.infoMetaValue}>{formatDateLabel(detailOrder.created_at)}</Text>
+                  <Text style={styles.infoMetaValue}>
+                    {formatDateLabel(detailOrder.placed_at || detailOrder.created_at)}
+                  </Text>
                 </View>
                 <View style={styles.infoMetaRow}>
                   <Text style={styles.infoMetaLabel}>วิธีชำระเงิน</Text>
@@ -1512,10 +1656,19 @@ export default function MerchantOrdersScreen() {
                   <Text style={styles.infoMetaLabel}>เวลาเตรียมอาหารที่แนะนำ</Text>
                   <Text style={styles.infoMetaValue}>{prepTimeMin} นาที</Text>
                 </View>
-                {detailOrder.completed_at ? (
+                {detailOrder.delivered_at ||
+                detailOrder.completed_at ||
+                detailOrder.status === 'delivered' ? (
                   <View style={styles.infoMetaRow}>
                     <Text style={styles.infoMetaLabel}>เวลาที่เสร็จสิ้น</Text>
-                    <Text style={styles.infoMetaValue}>{formatDateLabel(detailOrder.completed_at)}</Text>
+                    <Text style={styles.infoMetaValue}>
+                      {formatDateLabel(
+                        detailOrder.delivered_at ||
+                          detailOrder.completed_at ||
+                          detailOrder.placed_at ||
+                          detailOrder.created_at
+                      )}
+                    </Text>
                   </View>
                 ) : null}
 
@@ -1595,8 +1748,15 @@ export default function MerchantOrdersScreen() {
               <View style={[styles.detailStickyBar, { paddingBottom: sheetBottomPad }]}>
                 {detailOrder.status === 'placed' && (
                   <TouchableOpacity
-                    style={styles.stickyCancelBtn}
+                    style={[
+                      styles.stickyCancelBtn,
+                      (!canManageOrders || !can('can_cancel_orders')) && { opacity: 0.45 },
+                    ]}
                     onPress={() => {
+                      if (!canManageOrders) {
+                        denyManageOrders();
+                        return;
+                      }
                       const targetId = detailOrder.id;
                       switchModalSafely(
                         () => setDetailOrderId(null),
@@ -1620,6 +1780,7 @@ export default function MerchantOrdersScreen() {
                       style={[
                         styles.stickyPrimaryBtn,
                         isDetailScheduledNotYetDue && styles.stickyPrimaryBtnDisabled,
+                        !canManageOrders && !isDetailScheduledNotYetDue && { opacity: 0.45 },
                       ]}
                       onPress={() => {
                         if (isDetailScheduledNotYetDue) return;
@@ -1652,7 +1813,10 @@ export default function MerchantOrdersScreen() {
                 ) ||
                   (detailOrder.status === 'rider_assigned' && !detailOrder.ready_at)) && (
                   <TouchableOpacity
-                    style={styles.stickyPrimaryBtn}
+                    style={[
+                      styles.stickyPrimaryBtn,
+                      !canManageOrders && { opacity: 0.45 },
+                    ]}
                     onPress={() => handleUpdateStatus(detailOrder.id, 'ready_for_pickup')}
                     disabled={processingId === detailOrder.id}
                   >
@@ -1663,7 +1827,10 @@ export default function MerchantOrdersScreen() {
                 {detailOrder.status === 'ready_for_pickup' &&
                   detailOrder.delivery_mode === 'pickup' && (
                     <TouchableOpacity
-                      style={styles.stickyPrimaryBtn}
+                      style={[
+                        styles.stickyPrimaryBtn,
+                        !canManageOrders && { opacity: 0.45 },
+                      ]}
                       onPress={() => handleUpdateStatus(detailOrder.id, 'delivered')}
                       disabled={processingId === detailOrder.id}
                     >
@@ -1737,8 +1904,15 @@ export default function MerchantOrdersScreen() {
             </Text>
             <View style={styles.incomingBtnRow}>
               <TouchableOpacity
-                style={styles.stickyCancelBtn}
+                style={[
+                  styles.stickyCancelBtn,
+                  (!canManageOrders || !can('can_cancel_orders')) && { opacity: 0.45 },
+                ]}
                 onPress={() => {
+                  if (!canManageOrders) {
+                    denyManageOrders();
+                    return;
+                  }
                   const id = incomingOrder?.id;
                   if (!id) {
                     setIncomingOrder(null);
@@ -1753,12 +1927,22 @@ export default function MerchantOrdersScreen() {
                 <Text style={styles.stickyCancelText}>ปฏิเสธ</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.stickyPrimaryBtn, processingId === incomingOrder?.id && { opacity: 0.6 }]}
+                style={[
+                  styles.stickyPrimaryBtn,
+                  (processingId === incomingOrder?.id || !canManageOrders) && {
+                    opacity: !canManageOrders ? 0.45 : 0.6,
+                  },
+                ]}
                 disabled={processingId === incomingOrder?.id}
                 onPress={async () => {
+                  if (!canManageOrders) {
+                    denyManageOrders();
+                    return;
+                  }
                   const id = incomingOrder?.id;
+                  const fallbackOrder = incomingOrder;
                   setIncomingOrder(null);
-                  if (id) await handleUpdateStatus(id, 'preparing');
+                  if (id) await handleUpdateStatus(id, 'preparing', undefined, fallbackOrder);
                 }}
               >
                 <Text style={styles.stickyPrimaryText}>รับออเดอร์เลย</Text>
@@ -1847,7 +2031,11 @@ export default function MerchantOrdersScreen() {
       <MerchantReceiptModal
         visible={!!receiptModalOrder}
         onClose={() => setReceiptModalOrder(null)}
-        order={receiptModalOrder}
+        order={
+          receiptModalOrder
+            ? { ...receiptModalOrder, shop_name: receiptModalOrder.shop_name || shopDisplayName }
+            : null
+        }
         merchantId={merchantId}
         shopName={shopDisplayName}
         onOpenPrinterSettings={() =>

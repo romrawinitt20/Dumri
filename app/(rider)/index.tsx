@@ -22,7 +22,11 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
-import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import {
+  DemoStore,
+  countDistinctRiderActiveTasks,
+  type DemoOrder,
+} from '../../src/services/demoStore';
 import { FleetService, DispatchMessage } from '../../src/services/fleetService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
@@ -62,6 +66,7 @@ import {
   formatScheduledTimeThai,
   isScheduledOrderReadyForRiderDispatch,
 } from '../../src/utils/scheduledOrder';
+import { registerScreenCacheClearer } from '../../src/utils/screenCacheRegistry';
 import type { AppRole, RiderProfile } from '../../src/types/database.types';
 
 type AvailableJob = {
@@ -105,6 +110,9 @@ type RiderJobBoardSnapshot = {
 };
 
 const riderJobBoardCache = new Map<number, RiderJobBoardSnapshot>();
+registerScreenCacheClearer('riderJobBoardCache', () => {
+  riderJobBoardCache.clear();
+});
 
 export default function RiderHomeScreen() {
   const router = useRouter();
@@ -116,6 +124,12 @@ export default function RiderHomeScreen() {
 
   // Initialize from synchronous localStorage on web if available, otherwise start as false (offline)
   // to guarantee it NEVER forcibly opens jobs upon page reload or refresh
+  const [isOnlineHydrated, setIsOnlineHydrated] = useState<boolean>(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem('dumri_rider_is_online') !== null;
+    }
+    return false;
+  });
   const [isOnline, setIsOnline] = useState<boolean>(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
       const stored = window.localStorage.getItem('dumri_rider_is_online');
@@ -217,6 +231,28 @@ export default function RiderHomeScreen() {
         skipInitialFocusRef.current = riderId;
         return;
       }
+      // Re-sync online status toggled in Profile tab (or elsewhere) immediately on focus
+      AsyncStorage.getItem('dumri_rider_is_online')
+        .then((stored) => {
+          if (stored !== null) {
+            const nextOnline = stored === 'true';
+            const changed = nextOnline !== isOnlineRef.current;
+            isOnlineRef.current = nextOnline;
+            setIsOnline(nextOnline);
+            setIsOnlineHydrated(true);
+            if (changed) {
+              void OrderVoiceAlertService.setRiderOnline(nextOnline);
+              if (nextOnline) {
+                loadAvailableJobsRef.current();
+              } else {
+                setJobs([]);
+                setLaundryOpenJobs([]);
+                setIncomingJobAlert(null);
+              }
+            }
+          }
+        })
+        .catch(() => {});
       DemoStore.getRiderReviewSummary(riderId)
         .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
         .catch(() => {});
@@ -233,6 +269,20 @@ export default function RiderHomeScreen() {
                 ? 'car'
                 : 'motorcycle';
             setActiveVehicle(mode);
+            AsyncStorage.getItem('dumri_rider_is_online')
+              .then((stored) => {
+                if (stored === null && typeof res.profile.is_online === 'boolean') {
+                  const nextOnline = res.profile.is_online;
+                  isOnlineRef.current = nextOnline;
+                  setIsOnline(nextOnline);
+                  setIsOnlineHydrated(true);
+                  void OrderVoiceAlertService.setRiderOnline(nextOnline);
+                  if (nextOnline) {
+                    loadAvailableJobsRef.current();
+                  }
+                }
+              })
+              .catch(() => {});
           }
         })
         .catch(() => {});
@@ -358,11 +408,16 @@ export default function RiderHomeScreen() {
 
   useEffect(() => {
     // Read sovereign persistent online status from AsyncStorage on mount
-    AsyncStorage.getItem('dumri_rider_is_online').then((val) => {
-      if (val !== null) {
-        setIsOnline(val === 'true');
-      }
-    });
+    AsyncStorage.getItem('dumri_rider_is_online')
+      .then((val) => {
+        if (val !== null) {
+          const nextOnline = val === 'true';
+          isOnlineRef.current = nextOnline;
+          setIsOnline(nextOnline);
+          setIsOnlineHydrated(true);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -565,9 +620,9 @@ export default function RiderHomeScreen() {
     return () => clearInterval(timer);
   }, [isOnline]);
 
-  // Real-time listener for 2-leg laundry jobs (only when online in motorcycle mode)
+  // Real-time listener for 2-leg laundry jobs (motorcycle sees all; car sees overweight > 20 kg)
   useEffect(() => {
-    if (!riderId || !isOnline || activeVehicleMode !== 'motorcycle') return;
+    if (!riderId || !isOnline) return;
     const unsubLaundry = LaundryService.subscribeLaundryOrders(
       () => {
         void loadAvailableJobs();
@@ -645,6 +700,7 @@ export default function RiderHomeScreen() {
       // 3. Apply state and notify local audio service (never perform redundant DB UPDATE on mount!)
       isOnlineRef.current = currentOnlineState;
       setIsOnline(currentOnlineState);
+      setIsOnlineHydrated(true);
       void OrderVoiceAlertService.setRiderOnline(currentOnlineState);
 
       DemoStore.getRiderReviewSummary(riderId)
@@ -686,6 +742,7 @@ export default function RiderHomeScreen() {
     } catch (err: any) {
       console.warn('Rider status error:', err.message);
     } finally {
+      setIsOnlineHydrated(true);
       setLoading(false);
       setRefreshing(false);
     }
@@ -715,7 +772,7 @@ export default function RiderHomeScreen() {
           return await supabase
             .from('orders')
             .select(
-              'id, status, delivery_mode, rider_id, bundle_group_id, bundle_shop_count, shop_name, order_no, service_type, payment_method, subtotal, platform_fee, total_amount, distance_km, rider_payout, placed_at, pickup_address, drop_address'
+              'id, status, delivery_mode, rider_id, bundle_group_id, bundle_shop_count, order_no, service_type, payment_method, subtotal, platform_fee, total_amount, distance_km, rider_payout, placed_at, pickup_address, drop_address'
             )
             .eq('rider_id', riderId)
             .in('status', ['rider_assigned', 'picked_up', 'delivering']);
@@ -728,14 +785,24 @@ export default function RiderHomeScreen() {
         () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
       );
 
-      // Fetch open 2-leg laundry jobs in parallel (HIDDEN when activeVehicleMode === 'car')
-      const openLegsPromise =
-        currentlyOnline && effectiveMode === 'motorcycle'
-          ? LaundryService.listOpenRiderLegJobs().catch((laundryErr) => {
+      // Fetch open 2-leg laundry jobs in parallel (motorcycle sees all; car sees overweight > 20 kg)
+      const laundryCarWeightThresholdKg = 20;
+      const openLegsPromise = currentlyOnline
+        ? LaundryService.listOpenRiderLegJobs()
+            .then((legs) =>
+              effectiveMode === 'car'
+                ? legs.filter((item) => {
+                    const ord = item.order as any;
+                    const weightKg = Number(ord?.actual_weight_kg || ord?.estimated_weight_kg || 0);
+                    return Boolean(ord?.requires_car_rider) || weightKg > laundryCarWeightThresholdKg;
+                  })
+                : legs
+            )
+            .catch((laundryErr) => {
               console.warn('Laundry leg jobs load note:', laundryErr);
               return [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>;
             })
-          : Promise.resolve([] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>);
+        : Promise.resolve([] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>);
 
       const [rpcRes, activeOrdersRes, liveLaundryLegs, openLegs] = await Promise.all([
         rpcPromise,
@@ -754,6 +821,28 @@ export default function RiderHomeScreen() {
         !activeOrdersRes.error && Array.isArray(activeOrdersRes.data)
           ? activeOrdersRes.data
           : [];
+
+      // Enrich shop_name via fn_get_orders_participant_meta (orders table has no shop_name column)
+      const activeMetaMap = new Map<number, any>();
+      if (liveDbActiveOrders.length > 0) {
+        try {
+          const liveIds = liveDbActiveOrders
+            .map((o: any) => Number(o.id))
+            .filter((id: number) => Number.isFinite(id) && id > 0);
+          if (liveIds.length > 0) {
+            const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
+              p_order_ids: liveIds,
+            });
+            if (Array.isArray(metaRows)) {
+              metaRows.forEach((mr: any) => {
+                if (mr && mr.order_id != null) {
+                  activeMetaMap.set(Number(mr.order_id), mr);
+                }
+              });
+            }
+          }
+        } catch {}
+      }
 
       // Error-only offline fallback: never fetch global 100-row DemoStore.getOrders() on the normal online path!
       let fallbackOrders: DemoOrder[] = [];
@@ -777,12 +866,22 @@ export default function RiderHomeScreen() {
       }
       liveDbActiveOrders
         .filter((o) => o.delivery_mode !== 'pickup')
-        .forEach((o) =>
+        .forEach((o) => {
+          const meta = activeMetaMap.get(Number(o.id));
+          const svc = String(o.service_type || o.order_type || 'food').toLowerCase();
+          const fallbackShopTitle =
+            svc === 'ride'
+              ? 'บริการเรียกรถ Dumri Ride'
+              : svc === 'parcel' || svc === 'express'
+                ? 'ส่งพัสดุด่วน Dumri Express'
+                : o.pickup_address || 'ร้านค้า DUMRI';
           activeMergedById.set(Number(o.id), {
             ...(activeMergedById.get(Number(o.id)) || {}),
             ...o,
-          })
-        );
+            shop_name: meta?.shop_name || o.pickup_address || fallbackShopTitle,
+            delivery_address: o.delivery_address || o.drop_address || 'จุดส่งลูกค้า',
+          });
+        });
 
       const riderActiveOrders = Array.from(activeMergedById.values());
       const bundleGroupCounts = new Map<string, number>();
@@ -1088,23 +1187,29 @@ export default function RiderHomeScreen() {
       setIncomingJobAlert(null);
       dismissedJobIds.current.add(orderId);
 
-      // Re-verify live active queue count (strict max 3 concurrent jobs including active laundry legs)
+      // Re-verify live active queue count (strict max 3 distinct tasks including active laundry legs; 4–5 shop bundle = 1 task)
+      DemoStore.invalidateRiderActiveOrdersCache(riderId);
       const [latestOrders, liveLaundryLegs] = await Promise.all([
-        DemoStore.getOrders(),
+        DemoStore.getOrders({ forceRefresh: true }),
         LaundryService.listRiderActiveLegs(riderId).catch(
           () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
         ),
       ]);
       setLaundryActiveLegs(liveLaundryLegs);
+      const targetOrderObj = latestOrders.find((o) => o.id === orderId);
+      const targetBundleId = targetOrderObj?.bundle_group_id
+        ? String(targetOrderObj.bundle_group_id)
+        : null;
       const otherActiveJobs = latestOrders.filter(
         (o) =>
           o.id !== orderId &&
+          (!targetBundleId || String(o.bundle_group_id || '') !== targetBundleId) &&
           o.delivery_mode !== 'pickup' &&
           ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
           o.rider_id === riderId
       );
 
-      if (otherActiveJobs.length + liveLaundryLegs.length >= 3) {
+      if (countDistinctRiderActiveTasks(otherActiveJobs) + liveLaundryLegs.length >= 3) {
         showAlert(
           'ไม่สามารถรับงานได้ (จำกัดสูงสุด 3 งาน)',
           'คุณมีงานที่ยังไม่ปิดงานครบ 3 งานแล้ว (รวมงานส่งอาหาร/พัสดุ/ซักอบ) ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน กรุณาจัดส่งและปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานใหม่'
@@ -1113,7 +1218,6 @@ export default function RiderHomeScreen() {
       }
 
       // Option 1 Hybrid Credit Guard: Verify Credit + Negative Float - Active Cash Reserved (and 24h lock)
-      const targetOrderObj = latestOrders.find((o) => o.id === orderId);
       const requiredCredit = targetOrderObj
         ? RiderCreditWalletService.calculateRequiredCashCredit({
             paymentMethod: targetOrderObj.payment_method,
@@ -1171,7 +1275,8 @@ export default function RiderHomeScreen() {
         throw new Error(rpcErr.message || 'ไม่สามารถรับงานนี้ได้ (อาจมีไรเดอร์ท่านอื่นรับไปแล้ว)');
       }
 
-      // Persist assignment atomically (prevents double-accept race conditions, cancelled jobs, and >3 jobs)
+      // Persist assignment atomically (invalidate cache & force-refresh post-RPC so 4–5 shop bundles never fail)
+      DemoStore.invalidateRiderActiveOrdersCache(riderId);
       await DemoStore.acceptOrderAtomically(orderId, riderId);
 
       // Navigate directly into THAT accepted order's Grab-style navigation screen
@@ -2101,7 +2206,13 @@ export default function RiderHomeScreen() {
             isJobMatchingVehicleMode(j, activeVehicleMode)
           );
           const displayedLaundryJobs =
-            activeVehicleMode === 'car' ? [] : laundryOpenJobs;
+            activeVehicleMode === 'car'
+              ? laundryOpenJobs.filter((item) => {
+                  const ord = item.order as any;
+                  const weightKg = Number(ord?.actual_weight_kg || ord?.estimated_weight_kg || 0);
+                  return Boolean(ord?.requires_car_rider) || weightKg > 20;
+                })
+              : laundryOpenJobs;
 
           return (
             <>
@@ -2114,7 +2225,12 @@ export default function RiderHomeScreen() {
                 </TouchableOpacity>
               </View>
 
-              {!isOnline ? (
+              {!isOnlineHydrated ? (
+                <View style={styles.centerContainer}>
+                  <ActivityIndicator size="large" color="#FACC15" />
+                  <Text style={styles.loadingText}>กำลังตรวจสอบสถานะรับงาน...</Text>
+                </View>
+              ) : !isOnline ? (
                 <View style={styles.offlineBox}>
                   <Text style={styles.offlineIcon}>💤</Text>
                   <Text style={styles.offlineTitle}>คุณกำลังอยู่ในสถานะออฟไลน์</Text>
@@ -2142,7 +2258,7 @@ export default function RiderHomeScreen() {
                   </Text>
                   <Text style={styles.emptySubtitle}>
                     {activeVehicleMode === 'car'
-                      ? 'ระบบแสดงเฉพาะงานเรียกรถยนต์และพัสดุขนาดใหญ่ (>20 กก.) สลับเป็นโหมดมอเตอร์ไซค์เพื่อรับงานส่งอาหารและซักผ้าได้ทันที'
+                      ? 'ระบบแสดงเฉพาะงานเรียกรถยนต์ พัสดุขนาดใหญ่ (>20 กก.) และงานซัก-อบผ้าน้ำหนักเกิน 20 กก. สลับเป็นโหมดมอเตอร์ไซค์เพื่อรับงานส่งอาหารและซักผ้าทั่วไปได้ทันที'
                       : 'ระบบจะแสดงงานทันทีที่มีออเดอร์จากร้านค้าในพื้นที่ของคุณ'}
                   </Text>
                 </View>

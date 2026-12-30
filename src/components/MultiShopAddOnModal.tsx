@@ -129,32 +129,19 @@ export function MultiShopAddOnModal({
     setLoading(true);
     (async () => {
       try {
-        const { data, error } = await supabase.rpc('fn_list_open_merchants_public');
-        if (!error && Array.isArray(data) && data.length > 0) {
-          if (active) setRawMerchants(data);
-          return;
-        }
-      } catch {}
-
-      try {
-        const { data } = await supabase
-          .from('merchant_profiles')
-          .select(
-            'user_id, shop_name, category, address_text, rating_avg, rating_count, cover_url, lat, lng, is_open, is_verified, manual_override_state'
-          )
-          .eq('is_verified', true)
-          .limit(120);
-        if (active && Array.isArray(data)) {
-          setRawMerchants(data);
+        const { data, error } = await supabase.rpc('fn_list_public_merchants', {
+          p_limit: 120,
+          p_only_open: true,
+        });
+        if (active) {
+          setRawMerchants(!error && Array.isArray(data) ? data : []);
         }
       } catch {
         if (active) setRawMerchants([]);
       } finally {
         if (active) setLoading(false);
       }
-    })().finally(() => {
-      if (active) setLoading(false);
-    });
+    })();
     return () => {
       active = false;
     };
