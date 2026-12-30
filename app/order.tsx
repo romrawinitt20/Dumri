@@ -15,6 +15,7 @@ import {
   Modal,
   TextInput,
   Linking,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -45,10 +46,13 @@ import { WhiteRefreshIcon } from '../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../src/components/TabIcon';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
+import { UnifiedOrderStatusHero } from '../src/components/UnifiedOrderStatusHero';
+import { switchModalSafely } from '../src/utils/modalTransition';
 import {
   AnimatedHeartLikeButton,
   AnimatedStarRatingRow,
   CountdownRingBadge,
+  RollingCurrencyText,
 } from '../src/components/DumriNumberMotions';
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
@@ -183,6 +187,8 @@ export default function OrderTrackingScreen() {
   const [refundReasonInput, setRefundReasonInput] = useState('');
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [isFavoriteShop, setIsFavoriteShop] = useState(false);
+  const [showOrderSummaryModal, setShowOrderSummaryModal] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
 
   const isSubmittingSlipRef = useRef(false);
   const isCancellingRef = useRef(false);
@@ -1006,6 +1012,25 @@ export default function OrderTrackingScreen() {
     }
     setShowCancelModal(true);
   };
+  const handleOpenBundleSingleCancelModal = (targetId: number) => {
+    setBundleCancelScope('single');
+    setBundleCancelTargetId(targetId);
+    setShowCancelModal(true);
+  };
+  const handleShareOrderStatus = async () => {
+    try {
+      const cleanNo = String(orderNo || '').replace(/^DMR-/, '') || String(orderId);
+      const shopTitle = o.shop_name || order.shop_name || 'DUMRI';
+      await Share.share({
+        message: tr(
+          `ติดตามออเดอร์ DUMRI #${cleanNo} (${shopTitle})\nสถานะ: ${badge.text}\nยอดสุทธิ: ฿${summaryTotalAmount}`,
+          `Track DUMRI Order #${cleanNo} (${shopTitle})\nStatus: ${badge.text}\nTotal: ฿${summaryTotalAmount}`
+        ),
+      });
+    } catch {
+      // user cancelled share sheet
+    }
+  };
   const isPaymentPending =
     orderStatus !== 'cancelled' &&
     orderStatus !== 'merchant_rejected' &&
@@ -1128,34 +1153,59 @@ export default function OrderTrackingScreen() {
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
+      {/* Header — Minimalist Unified Obsidian × Carbon Gold */}
       <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
-              router.replace('/(customer)');
-            }
-          }}
-          style={styles.backButton}
-        >
-          <Text style={styles.backText}>{tr('← กลับ', '← Back')}</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>
-          {tr(`ออเดอร์ #${String(orderNo || '').replace(/^DMR-/, '')}`, `Order #${String(orderNo || '').replace(/^DMR-/, '')}`)}
-        </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={styles.headerLeftGroup}>
+          <TouchableOpacity
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(customer)');
+              }
+            }}
+            style={styles.backButton}
+            accessibilityLabel={tr('ย้อนกลับ', 'Back')}
+          >
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+              <Path d="M15 18l-6-6 6-6" stroke="#0A0A0A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {tr(`#${String(orderNo || '').replace(/^DMR-/, '')}`, `#${String(orderNo || '').replace(/^DMR-/, '')}`)}
+          </Text>
+        </View>
+        <View style={styles.headerRightGroup}>
+          <TouchableOpacity
+            onPress={() => setShowHelpModal(true)}
+            style={styles.headerHelpBtn}
+            activeOpacity={0.75}
+            accessibilityLabel={tr('ขอความช่วยเหลือ', 'Help')}
+          >
+            <Text style={styles.headerHelpBtnText} numberOfLines={1}>
+              {tr('ขอความช่วยเหลือ', 'Help')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => void handleShareOrderStatus()}
+            style={styles.refreshBtn}
+            activeOpacity={0.75}
+            accessibilityLabel={tr('แชร์สถานะออเดอร์', 'Share order status')}
+          >
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+              <Path d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4" stroke="#0A0A0A" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          </TouchableOpacity>
           <ScreenGuideHelpButton app="customer" topic="customer_order_tracking" compact />
           <TouchableOpacity
             onPress={() => router.push('/(customer)')}
             style={styles.refreshBtn}
             accessibilityLabel={tr('กลับหน้าหลัก', 'Home')}
           >
-            <WhiteHomeIcon size={16} color="#1E293B" />
+            <WhiteHomeIcon size={15} color="#0A0A0A" />
           </TouchableOpacity>
           <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn} accessibilityLabel={tr('รีเฟรช', 'Refresh')}>
-            <WhiteRefreshIcon size={16} color="#1E293B" />
+            <WhiteRefreshIcon size={15} color="#0A0A0A" />
           </TouchableOpacity>
         </View>
       </View>
@@ -1171,45 +1221,41 @@ export default function OrderTrackingScreen() {
               setRefreshing(true);
               loadOrder();
             }}
-            tintColor="#FACC15"
+            tintColor="#F5B800"
           />
         }
       >
-                {/* Status Card */}
-        <View style={[styles.statusCard, { borderColor: badge.color }]}>
-          <View style={styles.statusHeaderRow}>
-            <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
-              <Text style={{ fontSize: 16, marginRight: 6 }}>{badge.icon}</Text>
-              <Text style={[styles.statusBadgeText, { color: badge.color }]}>
-                {badge.text}
-              </Text>
-            </View>
-            <Text style={styles.statusTime}>
-              {formatOrderTime(rawPlacedAt)}
-            </Text>
-          </View>
+        {/* CARD 1: Unified Live Status, ETA & 4-Step DUMRI Brand Progress Card */}
+        <View style={[styles.statusCard, orderStatus === 'cancelled' || orderStatus === 'merchant_rejected' ? { borderTopColor: '#DC2626' } : orderStatus === 'delivered' ? { borderTopColor: '#15803D' } : null]}>
+          <UnifiedOrderStatusHero
+            orderStatus={orderStatus}
+            serviceType={meta.serviceType}
+            isSelfPickup={isSelfPickupOrder}
+            isBundle={isBundleOrder}
+            bundleCount={bundleOrders.length}
+            isScheduled={Boolean(o.is_scheduled || order.is_scheduled)}
+            scheduledLabel={
+              (o.scheduled_for || order.scheduled_for)
+                ? formatScheduledTimeThai(o.scheduled_for || order.scheduled_for, new Date(), language === 'en' ? 'en' : 'th')
+                : null
+            }
+            placedAt={rawPlacedAt}
+            acceptedAt={o.accepted_at || order.accepted_at}
+            prepTargetMin={calculateOrderPrepTargetMinutes(
+              countOrderTotalItems({ items: orderItems }),
+              merchantPrepTimeMin
+            )}
+            distanceKm={distanceKm}
+            proximityEtaMin={mapProximityState.etaMin}
+            timeLabel={formatOrderTime(rawPlacedAt)}
+            tr={tr}
+          />
 
           {o.cancel_reason && (
             <View style={styles.cancelBox}>
               <Text style={styles.cancelLabel}>{tr('เหตุผลที่ยกเลิก:', 'Cancellation Reason:')}</Text>
               <Text style={styles.cancelVal}>{o.cancel_reason}</Text>
             </View>
-          )}
-
-          {/* Delivery estimate note */}
-          {orderStatus !== 'delivered' && orderStatus !== 'cancelled' && orderStatus !== 'merchant_rejected' && (
-            <Text style={styles.statusSub}>
-              {isSelfPickupOrder
-                ? tr(
-                    '🛍️ ออเดอร์รับเองที่ร้าน • เมื่ออาหารเสร็จระบบจะแจ้งเตือนให้คุณไปรับที่หน้าร้านทันที',
-                    '🛍️ Self Pick-up order • You will be notified as soon as your food is ready at the store'
-                  )
-                : meta.serviceType === 'parcel'
-                ? tr('📦 พัสดุกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '📦 Your parcel is being prepared for safe delivery')
-                : meta.serviceType === 'car' || meta.serviceType === 'bike'
-                ? tr(`${meta.driverLabel}กำลังเดินทางนำส่งคุณอย่างปลอดภัย`, `${meta.driverLabel} is on the way safely`)
-                : tr('🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '🍲 Your food is being prepared for safe delivery')}
-            </Text>
           )}
 
           {/* Self-Pickup 4-Step Progress Stepper (ยืนยันร้าน -> กำลังเตรียม -> พร้อมรับที่ร้าน -> รับอาหารแล้ว) */}
@@ -1843,239 +1889,9 @@ export default function OrderTrackingScreen() {
           </View>
         )}
 
-        {/* Multi-Shop Bundle Stops Card (when ordering 2..5 shops in one trip) */}
-        {isBundleOrder && (
-          <View style={[styles.card, { borderColor: '#F59E0B', borderWidth: 1.5 }]}>
-            <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardTitle}>
-                {tr(
-                  `🛍️ ชุดสั่งพ่วง ${bundleOrders.length} ร้านค้า (${o.bundle_group_id || order.bundle_group_id || ''})`,
-                  `🛍️ Multi-Shop Bundle (${bundleOrders.length} Stores)`
-                )}
-              </Text>
-              <Text style={{ fontSize: 12.5, color: '#B45309', ...makeFontStyle('800') }}>
-                {tr(`รวม ฿${bundlePayableTotal}`, `Total ฿${bundlePayableTotal}`)}
-              </Text>
-            </View>
-
-            {bundleOrders.map((bo: any, bIdx: number) => {
-              const boBadge = getStatusBadge((bo.status || 'placed') as OrderStatus, false);
-              const boRejected = ['cancelled', 'merchant_rejected'].includes(String(bo.status || ''));
-              const boItems = Array.isArray(bo.items) ? bo.items : [];
-              return (
-                <View
-                  key={`bundle-stop-${bo.id || bIdx}`}
-                  style={{
-                    marginTop: 10,
-                    padding: 10,
-                    borderRadius: 12,
-                    backgroundColor: boRejected ? '#FEF2F2' : '#F8FAFC',
-                    borderWidth: 1,
-                    borderColor: boRejected ? '#FECACA' : '#E2E8F0',
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <Text
-                      style={{ flex: 1, fontSize: 13.5, color: '#0F172A', ...makeFontStyle('800') }}
-                      numberOfLines={1}
-                    >
-                      {tr(`จุดรับ ${bo.bundle_sequence || bIdx + 1}: `, `Stop ${bo.bundle_sequence || bIdx + 1}: `)}
-                      {bo.shop_name || 'ร้านค้า'}
-                    </Text>
-                    <View
-                      style={{
-                        backgroundColor: boBadge.bg,
-                        paddingHorizontal: 8,
-                        paddingVertical: 3,
-                        borderRadius: 999,
-                      }}
-                    >
-                      <Text style={{ fontSize: 11, color: boBadge.color, ...makeFontStyle('800') }}>
-                        {boBadge.icon} {boBadge.text}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {boItems.map((bit: any, iIdx: number) => (
-                    <Text
-                      key={`bi-${bo.id}-${iIdx}`}
-                      style={{ fontSize: 12, color: '#334155', marginTop: 3 }}
-                      numberOfLines={1}
-                    >
-                      • {bit.quantity}x {bit.item_name} (฿{bit.line_total})
-                    </Text>
-                  ))}
-
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginTop: 6,
-                      paddingTop: 6,
-                      borderTopWidth: 1,
-                      borderTopColor: '#E2E8F0',
-                    }}
-                  >
-                    <Text style={{ fontSize: 11.5, color: '#475569', ...makeFontStyle('700') }}>
-                      {boRejected
-                        ? tr('ตัดยอด/คืนเงินเฉพาะร้านนี้อัตโนมัติ (ไม่กระทบร้านอื่น)', 'Auto-removed/refunded without affecting other stores')
-                        : Number(bo.bundle_sequence || bIdx + 1) === 1
-                        ? tr(`อาหาร ฿${bo.subtotal} • ค่าส่งหลัก ฿${bo.delivery_fee} • ค่าระบบ ฿${bo.platform_fee}`, `Food ฿${bo.subtotal} • Base fee ฿${bo.delivery_fee}`)
-                        : tr(`อาหาร ฿${bo.subtotal} • ค่าแวะ +฿${bo.delivery_fee}`, `Food ฿${bo.subtotal} • Hop +฿${bo.delivery_fee}`)}
-                    </Text>
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 }}>
-                      {['placed', 'pending_payment'].includes(String(bo.status || '')) &&
-                      !bo.rider_id &&
-                      !o.rider_id ? (
-                        <TouchableOpacity
-                          onPress={() => {
-                            setBundleCancelScope('single');
-                            setBundleCancelTargetId(Number(bo.id));
-                            setShowCancelModal(true);
-                          }}
-                          style={{
-                            backgroundColor: '#FEF2F2',
-                            borderWidth: 1,
-                            borderColor: '#FCA5A5',
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 999,
-                          }}
-                        >
-                          <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
-                            {tr('✕ ยกเลิกร้านนี้', '✕ Cancel Store')}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {bo.pickup_photo_url ? (
-                        <TouchableOpacity
-                          onPress={() => setProofPreviewUrl(String(bo.pickup_photo_url))}
-                          style={{
-                            backgroundColor: '#DCFCE7',
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 999,
-                          }}
-                        >
-                          <Text style={{ fontSize: 11, color: '#166534', ...makeFontStyle('800') }}>
-                            📸 รูปรับของ
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {bo.shop_phone ? (
-                        <TouchableOpacity
-                          onPress={() => void callPhoneNumber(bo.shop_phone, bo.shop_name || 'ร้านค้า')}
-                          style={{
-                            backgroundColor: '#FEF9C3',
-                            borderWidth: 1,
-                            borderColor: '#FDE047',
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 999,
-                          }}
-                        >
-                          <Text style={{ fontSize: 11, color: '#0F172A', ...makeFontStyle('700') }}>
-                            {tr('📞 โทรร้าน', '📞 Call Store')}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {bo.id && (
-                        <TouchableOpacity
-                          onPress={() => router.push(`/chat?orderId=${bo.id}&target=merchant` as any)}
-                          style={{
-                            backgroundColor: '#FFFFFF',
-                            borderWidth: 1,
-                            borderColor: '#CBD5E1',
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 999,
-                          }}
-                        >
-                          <Text style={{ fontSize: 11, color: '#0F172A', ...makeFontStyle('700') }}>
-                            💬 แชทร้าน
-                          </Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        )}
-
-        {/* Shop / Pickup Info Card (Grab-style with favorite heart toggle) */}
-        <View style={styles.card}>
-          <View style={styles.grabEntityTopRow}>
-            <View style={styles.grabShopAvatar}>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                <Path d="M4 9l1.5-5h13L20 9v2a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0V9z" fill="#0B192C" />
-                <Path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7" stroke="#0B192C" strokeWidth={1.8} />
-              </Svg>
-            </View>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={styles.shopNameText} numberOfLines={2}>
-                {o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}
-              </Text>
-              <Text style={styles.shopAddrText} numberOfLines={2}>
-                {o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}
-              </Text>
-            </View>
-            {hasMerchantParty && (
-              <View style={styles.grabCircleBtnRow}>
-                <TouchableOpacity
-                  style={styles.grabCircleBtn}
-                  onPress={() => {
-                    const orderId = primaryMerchantChatOrderId;
-                    router.push(`/chat?orderId=${orderId}&target=merchant` as any);
-                  }}
-                  activeOpacity={0.8}
-                  accessibilityLabel={tr('แชทร้านค้า', 'Chat with store')}
-                >
-                  <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
-                    <Path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4.5 3.5A.5.5 0 0 1 3.7 20V6H4z" stroke="#0F172A" strokeWidth={1.9} strokeLinejoin="round" />
-                  </Svg>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.grabCircleBtn}
-                  onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
-                  activeOpacity={0.8}
-                  accessibilityLabel={tr('โทรร้านค้า', 'Call store')}
-                >
-                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-                    <Path d="M6.6 10.8a15.05 15.05 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.02l-2.22 2.2z" stroke="#0F172A" strokeWidth={1.8} strokeLinejoin="round" />
-                  </Svg>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
-          {hasMerchantParty && Number(o.merchant_id || order.merchant_id) > 0 && (
-            <View style={styles.grabFavoriteBox}>
-              <Text style={styles.grabFavoriteText}>
-                {tr(
-                  'บันทึกร้านนี้เป็นรายการโปรดได้นะ สั่งครั้งหน้าจะได้หาง่าย',
-                  'Save this store to Favorites for quick ordering next time'
-                )}
-              </Text>
-              <AnimatedHeartLikeButton
-                active={isFavoriteShop}
-                size={19}
-                activeColor="#DC2626"
-                inactiveColor="#0F172A"
-                containerStyle={[styles.grabFavHeartBtn, isFavoriteShop && styles.grabFavHeartBtnActive]}
-                onPress={() => void handleToggleFavoriteShop(Number(o.merchant_id || order.merchant_id))}
-                accessibilityLabel={isFavoriteShop ? tr('ลบออกจากร้านโปรด', 'Remove favorite') : tr('เพิ่มเป็นร้านโปรด', 'Save favorite')}
-              />
-            </View>
-          )}
-        </View>
-
-        {/* Rider Info Card (Grab-style with circular Chat/Call icon buttons) */}
+        {/* CARD 2: Unified Rider Card (Hidden on Self-Pickup orders — placed above Store & Summary) */}
         {!isSelfPickupOrder && (
-        <View style={styles.card}>
+        <View style={styles.unifiedCard}>
           <View style={styles.grabEntityTopRow}>
             <View style={styles.grabRiderAvatar}>
               {riderAvatarUrl ? (
@@ -2085,20 +1901,20 @@ export default function OrderTrackingScreen() {
                   resizeMode="cover"
                 />
               ) : (
-                <Text style={{ fontSize: 19, fontWeight: '800', color: '#0F172A' }}>
+                <Text style={{ fontSize: 19, fontWeight: '800', color: '#0A0A0A' }}>
                   {riderName
                     ? String(riderName).trim().slice(0, 1).toUpperCase()
                     : 'D'}
                 </Text>
               )}
             </View>
-            <View style={{ flex: 1, marginRight: 8 }}>
+            <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
               <Text style={styles.riderNameText} numberOfLines={1}>
                 {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
                 {(riderName || o.rider_name || order.rider_name) ? (
-                  <Text style={{ color: '#0F172A', ...makeFontStyle('700', 'thai') }}>
+                  <Text style={{ color: '#0A0A0A', ...makeFontStyle('700', 'thai') }}>
                     {` · ${riderRatingCount > 0 ? riderRatingAvg.toFixed(2) : '5.00'} `}
-                    <Text style={{ color: '#EAB308' }}>★</Text>
+                    <Text style={{ color: '#F5B800' }}>★</Text>
                   </Text>
                 ) : null}
               </Text>
@@ -2130,7 +1946,7 @@ export default function OrderTrackingScreen() {
                 accessibilityLabel={tr('แชทกับไรเดอร์', 'Chat with rider')}
               >
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                  <Path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4.5 3.5A.5.5 0 0 1 3.7 20V6H4z" stroke="#0F172A" strokeWidth={1.9} strokeLinejoin="round" />
+                  <Path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4.5 3.5A.5.5 0 0 1 3.7 20V6H4z" stroke="#0A0A0A" strokeWidth={1.9} strokeLinejoin="round" />
                 </Svg>
               </TouchableOpacity>
               {(() => {
@@ -2155,7 +1971,7 @@ export default function OrderTrackingScreen() {
                     accessibilityLabel={tr('โทรหาไรเดอร์', 'Call rider')}
                   >
                     <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
-                      <Path d="M6.6 10.8a15.05 15.05 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.02l-2.22 2.2z" stroke="#0F172A" strokeWidth={1.8} strokeLinejoin="round" />
+                      <Path d="M6.6 10.8a15.05 15.05 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.02l-2.22 2.2z" stroke="#0A0A0A" strokeWidth={1.8} strokeLinejoin="round" />
                     </Svg>
                   </TouchableOpacity>
                 );
@@ -2165,270 +1981,296 @@ export default function OrderTrackingScreen() {
         </View>
         )}
 
-        {/* Destination Card (Hidden on Self-Pickup orders since customer picks up at store) */}
-        {!isSelfPickupOrder && (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>
-            {meta.serviceType === 'car' || meta.serviceType === 'bike'
-              ? tr('จุดหมายปลายทางของคุณ', 'Your Destination')
-              : meta.serviceType === 'parcel'
-              ? tr('ที่อยู่จัดส่งพัสดุ', 'Parcel Delivery Address')
-              : tr('ที่อยู่จัดส่งของคุณ', 'Delivery Address')}
-          </Text>
-          <Text style={styles.dropAddrText}>{dropAddress}</Text>
-          {dropDetail ? (
-            <View style={styles.grabDropNoteBox}>
-              <Text style={styles.grabDropNoteText}>{dropDetail}</Text>
+        {/* CARD 3: Unified Store, Bundle Stops, Favorite, Destination, Payment, DUMRI Coin & Style 1 Light Financial Summary */}
+        <View style={[styles.unifiedCard, styles.unifiedSummaryAccentTop]}>
+          {/* Store Header Row */}
+          <View style={styles.grabEntityTopRow}>
+            <View style={styles.grabShopAvatar}>
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                <Path d="M4 9l1.5-5h13L20 9v2a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0V9z" fill="#F5B800" />
+                <Path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7" stroke="#F5B800" strokeWidth={1.8} />
+              </Svg>
             </View>
-          ) : null}
-          {contactPhone ? (
-            <Text style={styles.dropPhoneText}>{tr('เบอร์โทรติดต่อ: ', 'Contact Phone: ')}{contactPhone}</Text>
-          ) : null}
-          {(deliveryPhotoUrl || /ฝากวาง|วางไว้|แขวนไว้|ส่งรูปแชท|ใต้ตึก|ล็อบบี้/.test(`${dropDetail || ''} ${o.note || order.note || ''}`)) ? (
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-              {deliveryPhotoUrl ? (
+            <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+              <Text style={styles.shopNameText} numberOfLines={2}>
+                {o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}
+              </Text>
+              <Text style={styles.shopAddrText} numberOfLines={2}>
+                {o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}
+              </Text>
+            </View>
+            {hasMerchantParty && (
+              <View style={styles.grabCircleBtnRow}>
                 <TouchableOpacity
-                  style={styles.grabQuickProofBtn}
-                  onPress={() => setProofPreviewUrl(deliveryPhotoUrl)}
+                  style={styles.grabCircleBtn}
+                  onPress={() => {
+                    const orderId = primaryMerchantChatOrderId;
+                    router.push(`/chat?orderId=${orderId}&target=merchant` as any);
+                  }}
                   activeOpacity={0.8}
+                  accessibilityLabel={tr('แชทร้านค้า', 'Chat with store')}
                 >
-                  <Text style={styles.grabQuickProofBtnText}>{tr('ดูรูปจุดวางของ', 'View Drop-off Photo')}</Text>
+                  <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
+                    <Path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4.5 3.5A.5.5 0 0 1 3.7 20V6H4z" stroke="#0A0A0A" strokeWidth={1.9} strokeLinejoin="round" />
+                  </Svg>
                 </TouchableOpacity>
-              ) : null}
-              <TouchableOpacity
-                style={[styles.grabQuickProofBtn, { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' }]}
-                onPress={() => {
-                  const orderId = canonicalRiderChatOrderId;
-                  router.push(`/chat?orderId=${orderId}&target=rider` as any);
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.grabQuickProofBtnText, { color: '#0F172A' }]}>
-                  {tr('เปิดดูรูปในแชทไรเดอร์', 'Open Rider Chat Photo')}
+                <TouchableOpacity
+                  style={styles.grabCircleBtn}
+                  onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
+                  activeOpacity={0.8}
+                  accessibilityLabel={tr('โทรร้านค้า', 'Call store')}
+                >
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+                    <Path d="M6.6 10.8a15.05 15.05 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.02l-2.22 2.2z" stroke="#0A0A0A" strokeWidth={1.8} strokeLinejoin="round" />
+                  </Svg>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+
+          {/* Multi-Shop Bundle Stops Breakdown (when ordering 2..5 shops in one trip) */}
+          {isBundleOrder && (
+            <View style={styles.unifiedBundleWrap}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={[styles.cardTitle, { color: '#9A6B00' }]}>
+                  {tr(
+                    `🛍️ ชุดสั่งพ่วง ${bundleOrders.length} ร้านค้า`,
+                    `🛍️ Multi-Shop Bundle (${bundleOrders.length} Stores)`
+                  )}
                 </Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-        </View>
-        )}
-
-        {/* Items Card */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>
-            {meta.shopEmoji}{' '}
-            {meta.serviceType === 'parcel'
-              ? tr('รายละเอียดพัสดุ', 'Parcel Details')
-              : meta.serviceType === 'car' || meta.serviceType === 'bike'
-              ? tr('รายละเอียดการเดินทาง', 'Trip Details')
-              : tr('รายการอาหาร', 'Order Items')}
-          </Text>
-
-          {isBundleOrder
-            ? summaryBundleOrders.map((bo: any, bIdx: number) => {
-                const boItems =
-                  Array.isArray(bo?.items) && bo.items.length > 0
-                    ? bo.items
-                    : Number(bo?.id) === Number(orderId)
-                    ? orderItems
-                    : [];
+                <Text style={{ fontSize: 12, color: '#9A6B00', ...makeFontStyle('800') }}>
+                  {tr(`รวม ฿${bundlePayableTotal}`, `Total ฿${bundlePayableTotal}`)}
+                </Text>
+              </View>
+              {bundleOrders.map((bo: any, bIdx: number) => {
+                const boBadge = getStatusBadge((bo.status || 'placed') as OrderStatus, false);
+                const boRejected = ['cancelled', 'merchant_rejected'].includes(String(bo.status || ''));
+                const boItems = Array.isArray(bo.items) ? bo.items : [];
                 return (
-                  <View key={`summary-shop-${bo?.id || bIdx}`} style={{ marginBottom: 8 }}>
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        color: '#B45309',
-                        marginBottom: 4,
-                        ...makeFontStyle('800'),
-                      }}
-                      numberOfLines={1}
-                    >
-                      🏪 {tr(`จุดรับ ${bo?.bundle_sequence || bIdx + 1}`, `Stop ${bo?.bundle_sequence || bIdx + 1}`)}:{' '}
-                      {bo?.shop_name || tr('ร้านค้า', 'Store')}
-                    </Text>
-                    {boItems.map((it: any, idx: number) => {
-                      const lineTotal =
-                        Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
-                      return (
-                        <View key={`${bo?.id || bIdx}-${idx}`} style={styles.orderItemRow}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.orderItemName}>
-                              {it.quantity}x {it.item_name || it.name}
-                            </Text>
-                            {Array.isArray(it.options) && it.options.length > 0 && (
-                              <Text style={styles.orderItemOptions}>
-                                {it.options
-                                  .map((opt: any) =>
-                                    translateFoodOptionText(
-                                      typeof opt === 'string' ? opt : opt.name || String(opt),
-                                      language
-                                    )
-                                  )
-                                  .join(', ')}
-                              </Text>
-                            )}
-                            {it.note && <Text style={styles.orderItemNote}>"{it.note}"</Text>}
-                          </View>
-                          <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                );
-              })
-            : orderItems.map((it: any, idx: number) => {
-                const lineTotal = Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
-                return (
-                  <View key={idx} style={styles.orderItemRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.orderItemName}>
-                        {it.quantity}x {it.item_name || it.name}
+                  <View
+                    key={`bundle-stop-${bo.id || bIdx}`}
+                    style={{
+                      marginTop: 8,
+                      padding: 10,
+                      borderRadius: 12,
+                      backgroundColor: boRejected ? '#FEF2F2' : '#F6F5F0',
+                      borderWidth: 1,
+                      borderColor: boRejected ? '#FECACA' : '#E5E2D9',
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <Text
+                        style={{ flex: 1, fontSize: 13, color: '#0A0A0A', ...makeFontStyle('800') }}
+                        numberOfLines={1}
+                      >
+                        {tr(`จุดรับ ${bo.bundle_sequence || bIdx + 1}: `, `Stop ${bo.bundle_sequence || bIdx + 1}: `)}
+                        {bo.shop_name || 'ร้านค้า'}
                       </Text>
-                      {Array.isArray(it.options) && it.options.length > 0 && (
-                        <Text style={styles.orderItemOptions}>
-                          {it.options
-                            .map((opt: any) =>
-                              translateFoodOptionText(
-                                typeof opt === 'string' ? opt : opt.name || String(opt),
-                                language
-                              )
-                            )
-                            .join(', ')}
+                      <View
+                        style={{
+                          backgroundColor: boBadge.bg,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 999,
+                        }}
+                      >
+                        <Text style={{ fontSize: 10.5, color: boBadge.color, ...makeFontStyle('800') }}>
+                          {boBadge.icon} {boBadge.text}
                         </Text>
-                      )}
-                      {it.note && (
-                        <Text style={styles.orderItemNote}>"{it.note}"</Text>
-                      )}
+                      </View>
                     </View>
-                    <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
+                    {boItems.slice(0, 2).map((bit: any, iIdx: number) => (
+                      <Text
+                        key={`bi-${bo.id}-${iIdx}`}
+                        style={{ fontSize: 12, color: '#52524C', marginTop: 2 }}
+                        numberOfLines={1}
+                      >
+                        • {bit.quantity}x {bit.item_name} (฿{bit.line_total})
+                      </Text>
+                    ))}
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginTop: 6,
+                        paddingTop: 6,
+                        borderTopWidth: 1,
+                        borderTopColor: '#E5E2D9',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, color: '#52524C', ...makeFontStyle('700') }}>
+                        {boRejected
+                          ? tr('ตัดยอด/คืนเงินเฉพาะร้านนี้', 'Auto-refunded stop')
+                          : Number(bo.bundle_sequence || bIdx + 1) === 1
+                          ? tr(`อาหาร ฿${bo.subtotal} • ส่ง ฿${bo.delivery_fee} • ระบบ ฿${bo.platform_fee}`, `Food ฿${bo.subtotal} • Fee ฿${bo.delivery_fee}`)
+                          : tr(`อาหาร ฿${bo.subtotal} • แวะ +฿${bo.delivery_fee}`, `Food ฿${bo.subtotal} • Hop +฿${bo.delivery_fee}`)}
+                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        {['placed', 'pending_payment'].includes(String(bo.status || '')) &&
+                        !bo.rider_id &&
+                        !o.rider_id ? (
+                          <TouchableOpacity
+                            onPress={() => handleOpenBundleSingleCancelModal(Number(bo.id))}
+                            style={{
+                              backgroundColor: '#FEF2F2',
+                              borderWidth: 1,
+                              borderColor: '#FCA5A5',
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, color: '#DC2626', ...makeFontStyle('800') }}>
+                              {tr('✕ ยกเลิกร้านนี้', '✕ Cancel Stop')}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        {bo.pickup_photo_url ? (
+                          <TouchableOpacity
+                            onPress={() => setProofPreviewUrl(String(bo.pickup_photo_url))}
+                            style={{
+                              backgroundColor: '#DCFCE7',
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, color: '#15803D', ...makeFontStyle('800') }}>
+                              📸 รูปรับของ
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        {bo.shop_phone ? (
+                          <TouchableOpacity
+                            onPress={() => void callPhoneNumber(bo.shop_phone, bo.shop_name || 'ร้านค้า')}
+                            style={{
+                              backgroundColor: '#FFF8E1',
+                              borderWidth: 1,
+                              borderColor: '#F5B800',
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, color: '#0A0A0A', ...makeFontStyle('700') }}>
+                              {tr('📞 โทร', '📞 Call')}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        {bo.id && (
+                          <TouchableOpacity
+                            onPress={() => router.push(`/chat?orderId=${bo.id}&target=merchant` as any)}
+                            style={{
+                              backgroundColor: '#FFFFFF',
+                              borderWidth: 1,
+                              borderColor: '#E5E2D9',
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, color: '#0A0A0A', ...makeFontStyle('700') }}>
+                              💬 แชท
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
                   </View>
                 );
               })}
+            </View>
+          )}
+
+          {/* Favorite Store Warm Banner */}
+          {hasMerchantParty && Number(o.merchant_id || order.merchant_id) > 0 && (
+            <View style={styles.grabFavoriteBox}>
+              <Text style={styles.grabFavoriteText}>
+                {tr(
+                  'บันทึกร้านนี้เป็นรายการโปรดได้นะ สั่งครั้งหน้าจะได้หาง่าย',
+                  'Save this store to Favorites for quick ordering next time'
+                )}
+              </Text>
+              <AnimatedHeartLikeButton
+                active={isFavoriteShop}
+                size={19}
+                activeColor="#DC2626"
+                inactiveColor="#0A0A0A"
+                containerStyle={[styles.grabFavHeartBtn, isFavoriteShop && styles.grabFavHeartBtnActive]}
+                onPress={() => void handleToggleFavoriteShop(Number(o.merchant_id || order.merchant_id))}
+                accessibilityLabel={isFavoriteShop ? tr('ลบออกจากร้านโปรด', 'Remove favorite') : tr('เพิ่มเป็นร้านโปรด', 'Save favorite')}
+              />
+            </View>
+          )}
+
+          {/* Compact Destination & Drop-Off Note (Hidden on Self-Pickup) */}
+          {!isSelfPickupOrder && (
+            <View style={styles.unifiedDestinationWrap}>
+              <View style={styles.unifiedDestinationRow}>
+                <View style={styles.unifiedPinDot} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.unifiedDestLabel}>
+                    {meta.serviceType === 'car' || meta.serviceType === 'bike'
+                      ? tr('จุดหมายปลายทางของคุณ', 'Your Destination')
+                      : meta.serviceType === 'parcel'
+                      ? tr('ที่อยู่จัดส่งพัสดุ', 'Parcel Delivery Address')
+                      : tr('ที่อยู่จัดส่งของคุณ', 'Delivery Address')}
+                  </Text>
+                  <Text style={styles.dropAddrText} numberOfLines={2}>{dropAddress}</Text>
+                </View>
+              </View>
+              {dropDetail ? (
+                <View style={styles.grabDropNoteBox}>
+                  <Text style={styles.grabDropNoteText}>{dropDetail}</Text>
+                </View>
+              ) : null}
+              {contactPhone ? (
+                <Text style={styles.dropPhoneText}>{tr('เบอร์โทรติดต่อ: ', 'Contact Phone: ')}{contactPhone}</Text>
+              ) : null}
+              {(deliveryPhotoUrl || /ฝากวาง|วางไว้|แขวนไว้|ส่งรูปแชท|ใต้ตึก|ล็อบบี้/.test(`${dropDetail || ''} ${o.note || order.note || ''}`)) ? (
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                  {deliveryPhotoUrl ? (
+                    <TouchableOpacity
+                      style={styles.grabQuickProofBtn}
+                      onPress={() => setProofPreviewUrl(deliveryPhotoUrl)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.grabQuickProofBtnText}>{tr('ดูรูปจุดวางของ', 'View Drop-off Photo')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity
+                    style={[styles.grabQuickProofBtn, { backgroundColor: '#F6F5F0', borderColor: '#E5E2D9' }]}
+                    onPress={() => {
+                      const orderId = canonicalRiderChatOrderId;
+                      router.push(`/chat?orderId=${orderId}&target=rider` as any);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.grabQuickProofBtnText, { color: '#0A0A0A' }]}>
+                      {tr('เปิดดูรูปในแชทไรเดอร์', 'Open Rider Chat Photo')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
+          )}
 
           <View style={styles.divider} />
 
-          {/* Pricing calculations */}
-          <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>
-              {isBundleOrder
-                ? tr(`ค่าอาหารรวม (${summaryBundleOrders.length} ร้าน)`, `Subtotal (${summaryBundleOrders.length} stores)`)
-                : tr('ค่าอาหาร', 'Subtotal')}
-            </Text>
-            <Text style={styles.priceVal}>
-              {summaryMerchantDiscount > 0
-                ? Number((summarySubtotal + summaryMerchantDiscount).toFixed(2))
-                : summarySubtotal}{' '}
-              ฿
-            </Text>
-          </View>
-          {summaryMerchantDiscount > 0 && (
-            <View style={styles.priceRow}>
-              <Text style={[styles.priceLabel, { color: '#16A34A', flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                {merchantPromoTitle
-                  ? tr(`🔥 ส่วนลดโปรโมชั่นร้านค้า (${merchantPromoTitle})`, `🔥 Store Promo (${merchantPromoTitle})`)
-                  : tr('🔥 ส่วนลดโปรโมชั่นร้านค้า', '🔥 Store Promotion Discount')}
-              </Text>
-              <Text style={[styles.priceVal, { color: '#16A34A' }]}>-{summaryMerchantDiscount} ฿</Text>
-            </View>
-          )}
-          {merchantFreeGift ? (
-            <View style={styles.priceRow}>
-              <Text style={[styles.priceLabel, { color: '#15803D', flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                {tr(`🎁 แถมฟรีจากร้าน: ${merchantFreeGift}`, `🎁 Free gift: ${merchantFreeGift}`)}
-              </Text>
-              <Text style={[styles.priceVal, { color: '#15803D' }]}>{tr('ฟรี', 'Free')}</Text>
-            </View>
-          ) : null}
-          {vatEnabled && vatMode === 'exclusive' && vatAmount > 0 && (
-            <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>
-                {tr(`ภาษีมูลค่าเพิ่ม (VAT ${vatRate}%)`, `VAT (${vatRate}%)`)}
-              </Text>
-              <Text style={styles.priceVal}>{Number(vatAmount.toFixed(2))} ฿</Text>
-            </View>
-          )}
-          <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>
-              {isSelfPickupOrder
-                ? tr('ค่ารับเองที่ร้าน (Self Pick-up)', 'Self Pick-up Fee')
-                : isBundleOrder
-                ? tr(`ค่าจัดส่งรวม (${summaryBundleOrders.length} ร้าน)`, `Total Delivery Fee (${summaryBundleOrders.length} stores)`)
-                : tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}
-            </Text>
-            <Text style={styles.priceVal}>
-              {isSelfPickupOrder && summaryDeliveryFee === 0 ? tr('ฟรี (0 ฿)', 'Free (0 ฿)') : `${summaryDeliveryFee} ฿`}
-            </Text>
-          </View>
-          <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>{tr('ค่าระบบ', 'Platform Fee')}</Text>
-            <Text style={styles.priceVal}>{summaryPlatformFee} ฿</Text>
-          </View>
-          {summaryCoinDiscount > 0 ? (
-            <View style={styles.priceRow}>
-              <Text style={[styles.priceLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                {tr(
-                  `🪙 ส่วนลดเหรียญดำริ (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} เหรียญ` : 'DUMRI Coin'})`,
-                  `🪙 DUMRI Coin Discount (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} coins` : 'Coin'})`
-                )}
-              </Text>
-              <Text style={[styles.priceVal, { color: '#B45309' }]}>-{summaryCoinDiscount} ฿</Text>
-            </View>
-          ) : canRedeemCoinsOnOrder ? (
-            <View
-              style={[
-                styles.priceRow,
-                {
-                  alignItems: 'center',
-                  backgroundColor: '#FFFBEB',
-                  borderWidth: 1,
-                  borderColor: '#FCD34D',
-                  borderRadius: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 8,
-                  marginVertical: 4,
-                  gap: 8,
-                },
-              ]}
-            >
-              <Text
-                style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 16, ...makeFontStyle('700') }}
-              >
-                {tr(
-                  `🪙 มีเหรียญดำริ ${orderCoinBalance} เหรียญ (ลดค่าอาหาร/ค่าส่ง -฿${orderCoinPreview})`,
-                  `🪙 ${orderCoinBalance} DUMRI Coin(s) (save -฿${orderCoinPreview})`
-                )}
-              </Text>
-              <TouchableOpacity
-                onPress={() => void handleRedeemCoinsOnOrder()}
-                disabled={redeemingOrderCoins}
-                activeOpacity={0.85}
-                style={{
-                  backgroundColor: '#FACC15',
-                  borderRadius: 8,
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  flexShrink: 0,
-                }}
-              >
-                <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('800') }}>
-                  {redeemingOrderCoins ? '...' : tr('ใช้เหรียญ', 'Apply')}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-          <View style={styles.divider} />
-          <View style={styles.priceTotalRow}>
-            <Text style={styles.priceTotalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
-            <Text style={styles.priceTotalVal}>฿{summaryTotalAmount}</Text>
-          </View>
-          <View style={styles.paymentMethodRow}>
+          {/* Style 1 Light Financial Summary: Payment Method, DUMRI Coin & Net Total */}
+          <View style={styles.unifiedPaymentRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
-              <Text style={styles.paymentMethodText}>
-                {tr('วิธีชำระเงิน:', 'Payment:')}
-              </Text>
               {paymentMethod === 'cash' ? (
-                <Text style={styles.paymentMethodText}>{tr('💵 เงินสด', '💵 Cash')}</Text>
+                <Text style={styles.paymentMethodText}>
+                  {meta.serviceType === 'car' || meta.serviceType === 'bike'
+                    ? tr('💵 เงินสด', '💵 Cash')
+                    : tr('💵 เงินสด (≤ ฿500)', '💵 Cash (≤ ฿500)')}
+                </Text>
               ) : (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <BankLogo bankId="PROMPTPAY" size={18} style={{ borderRadius: 9 }} />
                   <Text style={styles.paymentMethodText}>{tr('พร้อมเพย์ QR', 'PromptPay QR')}</Text>
                 </View>
@@ -2443,6 +2285,112 @@ export default function OrderTrackingScreen() {
               {paymentStatus === 'paid' ? tr('ชำระแล้ว', 'Paid') : tr('ยังไม่ชำระ', 'Unpaid')}
             </Text>
           </View>
+
+          {summaryCoinDiscount > 0 ? (
+            <View style={[styles.priceRow, { marginTop: 8, marginBottom: 4 }]}>
+              <Text style={[styles.priceLabel, { color: '#9A6B00', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {tr(
+                  `🪙 ส่วนลดเหรียญดำริ (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} เหรียญ` : 'DUMRI Coin'})`,
+                  `🪙 DUMRI Coin Discount (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} coins` : 'Coin'})`
+                )}
+              </Text>
+              <Text style={[styles.priceVal, { color: '#9A6B00' }]}>-฿{summaryCoinDiscount}</Text>
+            </View>
+          ) : canRedeemCoinsOnOrder ? (
+            <View style={styles.unifiedCoinApplyBar}>
+              <Text
+                style={{ flex: 1, fontSize: 12, color: '#9A6B00', lineHeight: 16, ...makeFontStyle('700') }}
+              >
+                {tr(
+                  `🪙 มีเหรียญดำริ ${orderCoinBalance} เหรียญ (ลดค่าอาหาร/ค่าส่ง -฿${orderCoinPreview})`,
+                  `🪙 ${orderCoinBalance} DUMRI Coin(s) (save -฿${orderCoinPreview})`
+                )}
+              </Text>
+              <TouchableOpacity
+                onPress={() => void handleRedeemCoinsOnOrder()}
+                disabled={redeemingOrderCoins}
+                activeOpacity={0.85}
+                style={styles.unifiedCoinApplyBtn}
+              >
+                <Text style={{ fontSize: 11.5, color: '#0A0A0A', ...makeFontStyle('800') }}>
+                  {redeemingOrderCoins ? '...' : tr('ใช้เหรียญ', 'Apply')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <View style={styles.priceTotalRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
+              <Text style={styles.priceTotalLabel}>{tr('รวมทั้งหมด', 'Total')}</Text>
+              {(summaryCoinDiscount > 0 || summaryMerchantDiscount > 0) && (
+                <View style={styles.unifiedSavingsPill}>
+                  <Text style={styles.unifiedSavingsPillText}>
+                    {tr(
+                      `ประหยัด ฿${Number((summaryCoinDiscount + summaryMerchantDiscount).toFixed(2))}`,
+                      `Saved ฿${Number((summaryCoinDiscount + summaryMerchantDiscount).toFixed(2))}`
+                    )}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              {(summaryCoinDiscount > 0 || summaryMerchantDiscount > 0) && (
+                <Text style={styles.unifiedStrikethroughTotal}>
+                  ฿{Number((summaryTotalAmount + summaryCoinDiscount + summaryMerchantDiscount).toFixed(2))}
+                </Text>
+              )}
+              <RollingCurrencyText
+                amount={summaryTotalAmount}
+                prefix="฿"
+                textStyle={styles.priceTotalVal}
+              />
+            </View>
+          </View>
+
+          {/* Compact Item Preview (max 2 items) */}
+          {!isBundleOrder && orderItems.length > 0 && (
+            <View style={styles.unifiedItemPreviewList}>
+              {orderItems.slice(0, 2).map((it: any, idx: number) => (
+                <View key={`prev-${idx}`} style={styles.unifiedItemPreviewRow}>
+                  <Text style={styles.unifiedItemPreviewText} numberOfLines={1}>
+                    {it.quantity}x {it.item_name || it.name}
+                  </Text>
+                  <Text style={styles.unifiedItemPreviewPrice}>
+                    {Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1)} ฿
+                  </Text>
+                </View>
+              ))}
+              {orderItems.length > 2 && (
+                <Text style={styles.unifiedMoreItemsHint}>
+                  {tr(`+ อีก ${orderItems.length - 2} รายการ`, `+ ${orderItems.length - 2} more item(s)`)}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* Clickable "ดูสรุปคำสั่งซื้อ ›" Row */}
+          <TouchableOpacity
+            style={styles.unifiedSummaryTriggerRow}
+            activeOpacity={0.75}
+            onPress={() => setShowOrderSummaryModal(true)}
+            accessibilityLabel={tr('ดูสรุปคำสั่งซื้อ', 'View Order Summary')}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+                <Path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-2 2-2-2-2 2-2-2-3 2V4a1 1 0 0 1 1-1z" stroke="#0A0A0A" strokeWidth={1.8} strokeLinejoin="round" />
+                <Path d="M9 8h6M9 12h6M9 16h3" stroke="#9A6B00" strokeWidth={1.8} strokeLinecap="round" />
+              </Svg>
+              <Text style={styles.unifiedSummaryTriggerText}>
+                {tr(
+                  `ดูสรุปคำสั่งซื้อ (${isBundleOrder ? `${summaryBundleOrders.length} ร้าน` : `${countOrderTotalItems({ items: orderItems })} รายการ`})`,
+                  `View Order Summary (${isBundleOrder ? `${summaryBundleOrders.length} stores` : `${countOrderTotalItems({ items: orderItems })} items`})`
+                )}
+              </Text>
+            </View>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+              <Path d="M9 6l6 6-6 6" stroke="#0A0A0A" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+          </TouchableOpacity>
         </View>
 
         {/* Customer Cancel Button (if permitted by DB rules) */}
@@ -2896,6 +2844,345 @@ export default function OrderTrackingScreen() {
         </View>
       </Modal>
 
+      {/* Order Summary Receipt Modal (Full Itemized Details & Transparent Breakdown) */}
+      <Modal
+        visible={showOrderSummaryModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowOrderSummaryModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { maxHeight: '88%', borderTopWidth: 3, borderTopColor: '#F5B800' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={styles.modalTitle}>
+                {tr(
+                  `สรุปคำสั่งซื้อ #${String(orderNo || '').replace(/^DMR-/, '')}`,
+                  `Order Summary #${String(orderNo || '').replace(/^DMR-/, '')}`
+                )}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowOrderSummaryModal(false)}
+                style={styles.summaryCloseBtn}
+                accessibilityLabel={tr('ปิดหน้าสรุป', 'Close summary')}
+              >
+                <Text style={{ color: '#0A0A0A', fontSize: 15, ...makeFontStyle('800') }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={[styles.cardTitle, { marginBottom: 6 }]}>
+                {meta.shopEmoji}{' '}
+                {meta.serviceType === 'parcel'
+                  ? tr('รายละเอียดพัสดุ', 'Parcel Details')
+                  : meta.serviceType === 'car' || meta.serviceType === 'bike'
+                  ? tr('รายละเอียดการเดินทาง', 'Trip Details')
+                  : tr('รายการอาหารทั้งหมด', 'All Order Items')}
+              </Text>
+
+              {isBundleOrder
+                ? summaryBundleOrders.map((bo: any, bIdx: number) => {
+                    const boItems =
+                      Array.isArray(bo?.items) && bo.items.length > 0
+                        ? bo.items
+                        : Number(bo?.id) === Number(orderId)
+                        ? orderItems
+                        : [];
+                    return (
+                      <View key={`modal-summary-shop-${bo?.id || bIdx}`} style={{ marginBottom: 10 }}>
+                        <Text
+                          style={{ fontSize: 12.5, color: '#9A6B00', marginBottom: 4, ...makeFontStyle('800') }}
+                          numberOfLines={1}
+                        >
+                          {tr(`จุดรับ ${bo?.bundle_sequence || bIdx + 1}`, `Stop ${bo?.bundle_sequence || bIdx + 1}`)}:{' '}
+                          {bo?.shop_name || tr('ร้านค้า', 'Store')}
+                        </Text>
+                        {boItems.map((it: any, idx: number) => {
+                          const lineTotal =
+                            Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
+                          return (
+                            <View key={`ms-${bo?.id || bIdx}-${idx}`} style={styles.orderItemRow}>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <Text style={styles.orderItemName}>
+                                  {it.quantity}x {it.item_name || it.name}
+                                </Text>
+                                {Array.isArray(it.options) && it.options.length > 0 && (
+                                  <Text style={styles.orderItemOptions}>
+                                    {it.options
+                                      .map((opt: any) =>
+                                        translateFoodOptionText(
+                                          typeof opt === 'string' ? opt : opt.name || String(opt),
+                                          language
+                                        )
+                                      )
+                                      .join(', ')}
+                                  </Text>
+                                )}
+                                {it.note && <Text style={styles.orderItemNote}>"{it.note}"</Text>}
+                              </View>
+                              <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    );
+                  })
+                : orderItems.map((it: any, idx: number) => {
+                    const lineTotal = Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
+                    return (
+                      <View key={`ms-${idx}`} style={styles.orderItemRow}>
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.orderItemName}>
+                            {it.quantity}x {it.item_name || it.name}
+                          </Text>
+                          {Array.isArray(it.options) && it.options.length > 0 && (
+                            <Text style={styles.orderItemOptions}>
+                              {it.options
+                                .map((opt: any) =>
+                                  translateFoodOptionText(
+                                    typeof opt === 'string' ? opt : opt.name || String(opt),
+                                    language
+                                  )
+                                )
+                                .join(', ')}
+                            </Text>
+                          )}
+                          {it.note && <Text style={styles.orderItemNote}>"{it.note}"</Text>}
+                        </View>
+                        <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
+                      </View>
+                    );
+                  })}
+
+              <View style={styles.divider} />
+
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>
+                  {isBundleOrder
+                    ? tr(`ค่าอาหารรวม (${summaryBundleOrders.length} ร้าน)`, `Subtotal (${summaryBundleOrders.length} stores)`)
+                    : tr('ค่าอาหาร', 'Subtotal')}
+                </Text>
+                <Text style={styles.priceVal}>
+                  {summaryMerchantDiscount > 0
+                    ? Number((summarySubtotal + summaryMerchantDiscount).toFixed(2))
+                    : summarySubtotal}{' '}
+                  ฿
+                </Text>
+              </View>
+              {summaryMerchantDiscount > 0 && (
+                <View style={styles.priceRow}>
+                  <Text style={[styles.priceLabel, { color: '#15803D', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                    {merchantPromoTitle
+                      ? tr(`ส่วนลดร้านค้า (${merchantPromoTitle})`, `Store Promo (${merchantPromoTitle})`)
+                      : tr('ส่วนลดโปรโมชั่นร้านค้า', 'Store Promotion Discount')}
+                  </Text>
+                  <Text style={[styles.priceVal, { color: '#15803D' }]}>-{summaryMerchantDiscount} ฿</Text>
+                </View>
+              )}
+              {merchantFreeGift ? (
+                <View style={styles.priceRow}>
+                  <Text style={[styles.priceLabel, { color: '#15803D', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                    {tr(`แถมฟรีจากร้าน: ${merchantFreeGift}`, `Free gift: ${merchantFreeGift}`)}
+                  </Text>
+                  <Text style={[styles.priceVal, { color: '#15803D' }]}>{tr('ฟรี', 'Free')}</Text>
+                </View>
+              ) : null}
+              {vatEnabled && vatMode === 'exclusive' && vatAmount > 0 && (
+                <View style={styles.priceRow}>
+                  <Text style={styles.priceLabel}>
+                    {tr(`ภาษีมูลค่าเพิ่ม (VAT ${vatRate}%)`, `VAT (${vatRate}%)`)}
+                  </Text>
+                  <Text style={styles.priceVal}>{Number(vatAmount.toFixed(2))} ฿</Text>
+                </View>
+              )}
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>
+                  {isSelfPickupOrder
+                    ? tr('ค่ารับเองที่ร้าน (Self Pick-up)', 'Self Pick-up Fee')
+                    : isBundleOrder
+                    ? tr(`ค่าจัดส่งรวม (${summaryBundleOrders.length} ร้าน)`, `Total Delivery Fee (${summaryBundleOrders.length} stores)`)
+                    : tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}
+                </Text>
+                <Text style={styles.priceVal}>
+                  {isSelfPickupOrder && summaryDeliveryFee === 0 ? tr('ฟรี (0 ฿)', 'Free (0 ฿)') : `${summaryDeliveryFee} ฿`}
+                </Text>
+              </View>
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>{tr('ค่าระบบ', 'Platform Fee')}</Text>
+                <Text style={styles.priceVal}>{summaryPlatformFee} ฿</Text>
+              </View>
+              {summaryCoinDiscount > 0 && (
+                <View style={styles.priceRow}>
+                  <Text style={[styles.priceLabel, { color: '#9A6B00', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                    {tr(
+                      `ส่วนลดเหรียญดำริ (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} เหรียญ` : 'DUMRI Coin'})`,
+                      `DUMRI Coin Discount (${summaryCoinRedeemed > 0 ? `${summaryCoinRedeemed} coins` : 'Coin'})`
+                    )}
+                  </Text>
+                  <Text style={[styles.priceVal, { color: '#9A6B00' }]}>-{summaryCoinDiscount} ฿</Text>
+                </View>
+              )}
+
+              <View style={styles.priceTotalRow}>
+                <Text style={styles.priceTotalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
+                <Text style={styles.priceTotalVal}>฿{summaryTotalAmount}</Text>
+              </View>
+
+              <View style={styles.paymentMethodRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
+                  <Text style={styles.paymentMethodText}>{tr('วิธีชำระเงิน:', 'Payment:')}</Text>
+                  {paymentMethod === 'cash' ? (
+                    <Text style={styles.paymentMethodText}>{tr('💵 เงินสด', '💵 Cash')}</Text>
+                  ) : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <BankLogo bankId="PROMPTPAY" size={18} style={{ borderRadius: 9 }} />
+                      <Text style={styles.paymentMethodText}>{tr('พร้อมเพย์ QR', 'PromptPay QR')}</Text>
+                    </View>
+                  )}
+                </View>
+                <Text
+                  style={[
+                    styles.paymentStatusBadge,
+                    paymentStatus === 'paid' ? styles.paidBadge : styles.unpaidBadge,
+                  ]}
+                >
+                  {paymentStatus === 'paid' ? tr('ชำระแล้ว', 'Paid') : tr('ยังไม่ชำระ', 'Unpaid')}
+                </Text>
+              </View>
+
+              {!isSelfPickupOrder && (
+                <View style={styles.summaryAddressBox}>
+                  <Text style={[styles.cardTitle, { marginBottom: 4 }]}>
+                    {tr('ที่อยู่และหมายเหตุจัดส่ง', 'Delivery Address & Note')}
+                  </Text>
+                  <Text style={styles.dropAddrText}>{dropAddress}</Text>
+                  {dropDetail ? (
+                    <Text style={[styles.grabDropNoteText, { marginTop: 4 }]}>{dropDetail}</Text>
+                  ) : null}
+                  {contactPhone ? (
+                    <Text style={styles.dropPhoneText}>{tr('โทร: ', 'Tel: ')}{contactPhone}</Text>
+                  ) : null}
+                  {deliveryPhotoUrl ? (
+                    <TouchableOpacity
+                      style={[styles.grabQuickProofBtn, { marginTop: 10 }]}
+                      onPress={() =>
+                        switchModalSafely(
+                          () => setShowOrderSummaryModal(false),
+                          () => setProofPreviewUrl(deliveryPhotoUrl)
+                        )
+                      }
+                    >
+                      <Text style={styles.grabQuickProofBtnText}>
+                        {tr('ดูรูปหลักฐานการส่งมอบ', 'View Delivery Proof Photo')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              )}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[styles.confirmReviewBtn, { flex: 0, width: '100%', marginTop: 14, backgroundColor: '#0A0A0A' }]}
+              onPress={() => setShowOrderSummaryModal(false)}
+            >
+              <Text style={[styles.confirmReviewBtnText, { color: '#F5B800' }]}>
+                {tr('ปิดสรุปคำสั่งซื้อ', 'Close Summary')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Help & Rule #26 Modal */}
+      <Modal
+        visible={showHelpModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowHelpModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { borderTopWidth: 3, borderTopColor: '#F5B800' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Text style={styles.modalTitle}>
+                {tr(
+                  `ขอความช่วยเหลือ • #${String(orderNo || '').replace(/^DMR-/, '')}`,
+                  `Help • Order #${String(orderNo || '').replace(/^DMR-/, '')}`
+                )}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowHelpModal(false)}
+                style={styles.summaryCloseBtn}
+              >
+                <Text style={{ color: '#0A0A0A', fontSize: 15, ...makeFontStyle('800') }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.helpRuleBox}>
+              <Text style={styles.helpRuleTitle}>
+                {tr('นโยบายคุ้มครองผู้ใช้งาน DUMRI (กฎข้อ 26)', 'DUMRI Order Protection (Rule #26)')}
+              </Text>
+              <Text style={styles.helpRuleItem}>
+                {tr(
+                  '• ยกเลิกได้ฟรีก่อนร้านกดรับออเดอร์ หากชำระพร้อมเพย์แล้วระบบส่งคำขอคืนเงินให้แอดมินอัตโนมัติ',
+                  '• Free cancellation before store accepts. Paid PromptPay orders trigger an automatic refund request.'
+                )}
+              </Text>
+              <Text style={styles.helpRuleItem}>
+                {tr(
+                  '• ฝากวางของได้เมื่อแจ้งยืนยันในแชท ไรเดอร์จะถ่ายรูปหลักฐานส่งในแชทก่อนปิดงาน',
+                  '• Unattended drop-off is allowed when confirmed in chat, with photo proof sent before completion.'
+                )}
+              </Text>
+              <Text style={styles.helpRuleItem}>
+                {tr(
+                  '• หากติดต่อไม่ได้ ไรเดอร์จะโทรครบ 3 สายและรอ 10 นาทีก่อนนำคืนร้าน (ไม่รับของติดต่อกันครบ 3 ครั้งจะระงับเบอร์)',
+                  '• If unreachable, rider calls 3 times and waits 10 min before returning to store (3 consecutive no-shows result in a phone ban).'
+                )}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.helpActionPrimary}
+              onPress={() => {
+                setShowHelpModal(false);
+                void callPhoneNumber('0637249191', tr('ศูนย์บริการ DUMRI', 'DUMRI Support'));
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.helpActionPrimaryText}>
+                {tr('📞 โทรฝ่ายบริการ DUMRI (063-724-9191)', '📞 Call DUMRI Support (063-724-9191)')}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.helpActionSecondary}
+              onPress={() => {
+                setShowHelpModal(false);
+                router.push(`/(customer)/support?orderId=${orderId}&openTicket=1` as any);
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.helpActionSecondaryText}>
+                {tr('💬 แจ้งปัญหา / ติดต่อแอดมินในแอป', '💬 Open Support Ticket in App')}
+              </Text>
+            </TouchableOpacity>
+
+            {canCancel && (
+              <TouchableOpacity
+                style={styles.helpActionDanger}
+                onPress={() =>
+                  switchModalSafely(() => setShowHelpModal(false), handleOpenMainCancelModal)
+                }
+                activeOpacity={0.85}
+              >
+                <Text style={styles.helpActionDangerText}>
+                  {tr('✕ ยกเลิกคำสั่งซื้อนี้ (ก่อนร้านรับ)', '✕ Cancel Order (Before Store Accepts)')}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -2913,38 +3200,70 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 14,
+    paddingHorizontal: 12,
+    paddingTop: Platform.OS === 'android' ? 36 : 8,
+    paddingBottom: 11,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#E5E2D9',
     backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 2,
+    gap: 6,
+  },
+  headerLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  headerRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
   },
   backButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F6F5F0',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backText: {
-    color: '#1E293B',
+    color: '#0A0A0A',
     fontSize: 13.5,
     ...makeFontStyle('700', 'thai'),
   },
   headerTitle: {
-    color: '#0F172A',
-    fontSize: 17,
+    color: '#0A0A0A',
+    fontSize: 14.5,
+    flexShrink: 1,
+    ...makeFontStyle('800', 'thai'),
+  },
+  headerHelpBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFF8E1',
+    borderWidth: 1,
+    borderColor: '#F5B800',
+  },
+  headerHelpBtnText: {
+    color: '#0A0A0A',
+    fontSize: 11.5,
     ...makeFontStyle('800', 'thai'),
   },
   refreshBtn: {
-    padding: 8,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F6F5F0',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   refreshBtnText: {
     fontSize: 16,
@@ -2990,11 +3309,13 @@ const styles = StyleSheet.create({
   /* Status Card */
   statusCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    borderRadius: 20,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    borderTopWidth: 3,
+    borderTopColor: '#F5B800',
+    marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -3052,11 +3373,11 @@ const styles = StyleSheet.create({
   /* Real-Time Rider Tracking Map */
   riderMapContainer: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    borderRadius: 20,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: '#FACC15',
-    marginBottom: 14,
+    borderColor: '#F5B800',
+    marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.06,
@@ -3065,17 +3386,17 @@ const styles = StyleSheet.create({
   },
   riderMapHeader: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#E5E2D9',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FFFBEB',
+    backgroundColor: '#FFF8E1',
   },
   riderMapTitle: {
-    fontSize: 14,
-    color: '#0F172A',
+    fontSize: 13.5,
+    color: '#0A0A0A',
     ...makeFontStyle('800', 'thai'),
   },
   liveTrackingPulse: {
@@ -3100,9 +3421,9 @@ const styles = StyleSheet.create({
     ...makeFontStyle('800', 'inter'),
   },
   riderMapSub: {
-    fontSize: 12,
-    color: '#B45309',
-    ...makeFontStyle('600', 'thai'),
+    fontSize: 11.5,
+    color: '#9A6B00',
+    ...makeFontStyle('700', 'thai'),
   },
   mapFrame: {
     height: 330,
@@ -3210,12 +3531,14 @@ const styles = StyleSheet.create({
 
   /* Payment Section */
   paymentSection: {
-    backgroundColor: '#FFFBEB',
-    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: '#FCD34D',
-    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    borderTopWidth: 3,
+    borderTopColor: '#F5B800',
+    marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -3229,17 +3552,19 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   paymentHeaderTitle: {
-    color: '#B45309',
+    color: '#0A0A0A',
     fontSize: 15.5,
     ...makeFontStyle('800', 'thai'),
   },
   unpaidTag: {
-    backgroundColor: '#FEF3C7',
-    color: '#B45309',
+    backgroundColor: '#FFF8E1',
+    color: '#9A6B00',
     fontSize: 11.5,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#F5B800',
     ...makeFontStyle('800', 'thai'),
   },
   qrPlaceholder: {
@@ -3427,11 +3752,12 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#FEF9C3',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
+    backgroundColor: '#0A0A0A',
+    borderWidth: 1.5,
+    borderColor: '#F5B800',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   grabRiderAvatar: {
     width: 52,
@@ -3439,14 +3765,15 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FEF9C3',
+    borderColor: '#F5B800',
+    backgroundColor: '#FFF8E1',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   grabRiderVehicleText: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: '#52524C',
     marginTop: 2,
     ...makeFontStyle('500', 'thai'),
   },
@@ -3459,20 +3786,15 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F6F5F0',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5E2D9',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 1,
   },
   grabFavoriteBox: {
     marginTop: 12,
-    backgroundColor: '#F0FDFA',
+    backgroundColor: '#FFF8E1',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 11,
@@ -3481,13 +3803,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
     borderWidth: 1,
-    borderColor: '#CCFBF1',
+    borderColor: '#F5B800',
   },
   grabFavoriteText: {
     flex: 1,
     fontSize: 12.5,
     lineHeight: 18,
-    color: '#0F172A',
+    color: '#0A0A0A',
     ...makeFontStyle('600', 'thai'),
   },
   grabFavHeartBtn: {
@@ -3496,7 +3818,7 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E5E2D9',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3506,24 +3828,24 @@ const styles = StyleSheet.create({
   },
   grabDropNoteBox: {
     marginTop: 6,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F6F5F0',
     borderRadius: 10,
     borderLeftWidth: 3,
-    borderLeftColor: '#FACC15',
+    borderLeftColor: '#F5B800',
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   grabDropNoteText: {
-    color: '#334155',
+    color: '#0A0A0A',
     fontSize: 12.5,
     lineHeight: 18,
     ...makeFontStyle('600', 'thai'),
   },
   grabQuickProofBtn: {
     flex: 1,
-    backgroundColor: '#FEF9C3',
+    backgroundColor: '#FFF8E1',
     borderWidth: 1,
-    borderColor: '#FACC15',
+    borderColor: '#F5B800',
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 10,
@@ -3531,7 +3853,225 @@ const styles = StyleSheet.create({
   },
   grabQuickProofBtnText: {
     fontSize: 11.5,
-    color: '#854D0E',
+    color: '#9A6B00',
+    ...makeFontStyle('800', 'thai'),
+  },
+  unifiedCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  unifiedSummaryAccentTop: {
+    borderTopWidth: 3,
+    borderTopColor: '#F5B800',
+  },
+  unifiedBundleWrap: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E2D9',
+  },
+  unifiedDestinationWrap: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E2D9',
+  },
+  unifiedDestinationRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  unifiedPinDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#F5B800',
+    borderWidth: 2,
+    borderColor: '#0A0A0A',
+    marginTop: 5,
+    flexShrink: 0,
+  },
+  unifiedDestLabel: {
+    fontSize: 11.5,
+    color: '#52524C',
+    marginBottom: 2,
+    ...makeFontStyle('700', 'thai'),
+  },
+  unifiedPaymentRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  unifiedCoinApplyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFF8E1',
+    borderWidth: 1,
+    borderColor: '#F5B800',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 10,
+    gap: 8,
+  },
+  unifiedCoinApplyBtn: {
+    backgroundColor: '#F5B800',
+    borderRadius: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    flexShrink: 0,
+  },
+  unifiedSavingsPill: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  unifiedSavingsPillText: {
+    color: '#15803D',
+    fontSize: 10.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  unifiedStrikethroughTotal: {
+    color: '#52524C',
+    fontSize: 12,
+    textDecorationLine: 'line-through',
+    ...makeFontStyle('600', 'thai'),
+  },
+  unifiedItemPreviewList: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F6F5F0',
+    gap: 4,
+  },
+  unifiedItemPreviewRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  unifiedItemPreviewText: {
+    flex: 1,
+    color: '#52524C',
+    fontSize: 12.5,
+    ...makeFontStyle('600', 'thai'),
+  },
+  unifiedItemPreviewPrice: {
+    color: '#0A0A0A',
+    fontSize: 12.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  unifiedMoreItemsHint: {
+    color: '#9A6B00',
+    fontSize: 11.5,
+    marginTop: 2,
+    ...makeFontStyle('700', 'thai'),
+  },
+  unifiedSummaryTriggerRow: {
+    marginTop: 12,
+    paddingTop: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    borderRadius: 12,
+    backgroundColor: '#F6F5F0',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  unifiedSummaryTriggerText: {
+    color: '#0A0A0A',
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  summaryCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F6F5F0',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryAddressBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#F6F5F0',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+  },
+  helpRuleBox: {
+    backgroundColor: '#FFF8E1',
+    borderWidth: 1,
+    borderColor: '#F5B800',
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+    marginBottom: 14,
+  },
+  helpRuleTitle: {
+    color: '#0A0A0A',
+    fontSize: 13,
+    ...makeFontStyle('800', 'thai'),
+  },
+  helpRuleItem: {
+    color: '#52524C',
+    fontSize: 12,
+    lineHeight: 18,
+    ...makeFontStyle('500', 'thai'),
+  },
+  helpActionPrimary: {
+    backgroundColor: '#0A0A0A',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  helpActionPrimaryText: {
+    color: '#F5B800',
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  helpActionSecondary: {
+    backgroundColor: '#F6F5F0',
+    borderWidth: 1,
+    borderColor: '#E5E2D9',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  helpActionSecondaryText: {
+    color: '#0A0A0A',
+    fontSize: 13.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  helpActionDanger: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  helpActionDangerText: {
+    color: '#DC2626',
+    fontSize: 13,
     ...makeFontStyle('800', 'thai'),
   },
   orderItemRow: {
@@ -3566,7 +4106,7 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#E5E2D9',
     marginVertical: 12,
   },
   priceRow: {
@@ -3575,12 +4115,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   priceLabel: {
-    color: '#64748B',
+    color: '#52524C',
     fontSize: 13.5,
     ...makeFontStyle('500', 'thai'),
   },
   priceVal: {
-    color: '#0F172A',
+    color: '#0A0A0A',
     fontSize: 14,
     ...makeFontStyle('700', 'thai'),
   },
@@ -3589,18 +4129,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginVertical: 6,
-    paddingTop: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: '#E5E2D9',
   },
   priceTotalLabel: {
-    color: '#0F172A',
+    color: '#0A0A0A',
     fontSize: 16,
     ...makeFontStyle('800', 'thai'),
   },
   priceTotalVal: {
-    color: '#D97706',
-    fontSize: 20,
+    color: '#0A0A0A',
+    fontSize: 21,
     ...makeFontStyle('900', 'thai'),
   },
   paymentMethodRow: {
