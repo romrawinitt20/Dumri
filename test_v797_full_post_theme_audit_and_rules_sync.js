@@ -156,6 +156,10 @@ assert.ok(!/fresh mart/i.test(read('src/i18n/customerTranslations.ts')), 'custom
 const vGuide = read('src/constants/appVisualUserGuide.ts');
 assert.ok(vGuide.includes('ค่าบริการคนซัก ซัก-อบ 25฿ / ซัก-อบ-พับ 35฿'), 'appVisualUserGuide must accurately describe 25/35฿ washer service fee');
 assert.ok(read('app/(customer)/support.tsx').includes('All 12 Screens'), 'support.tsx must show All 12 Screens');
+assert.ok(read('app/delete-account.tsx').includes('dumri.co.ltd@gmail.com'), 'delete-account.tsx must use dumri.co.ltd@gmail.com');
+for (const rel of ['legal-web/terms/index.html', 'legal-web/privacy/index.html', 'legal-web/delete-account/index.html']) {
+  assert.ok(read(rel).includes('dumri.co.ltd@gmail.com') && !read(rel).includes('romrawin.itt20@gmail.com'), `${rel} must use dumri.co.ltd@gmail.com`);
+}
 console.log('PASS [6/8]: Terms, legal web, contracts & visual guides 100% consistent');
 
 // [7/8] Original app icons untouched

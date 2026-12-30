@@ -128,7 +128,7 @@ export default function PublicDeleteAccountScreen() {
               • <Text style={styles.bold}>ข้อมูลที่กฎหมายกำหนดให้คงไว้:</Text> บันทึกตัวเลขใบเสร็จ/ภาษีตามกฎหมายบัญชีไทย (5–7 ปี แบบไม่ระบุตัวตน) และประวัติแบนป้องกันการทุจริต
             </Text>
             <Text style={styles.policyItem}>
-              • <Text style={styles.bold}>ติดต่อเจ้าหน้าที่คุ้มครองข้อมูล (DPO):</Text> โทร 063-724-9191 | อีเมล dpo@dumri.app
+              • <Text style={styles.bold}>ติดต่อเจ้าหน้าที่คุ้มครองข้อมูล (DPO):</Text> โทร 063-724-9191 | อีเมล dumri.co.ltd@gmail.com
             </Text>
           </View>
 
