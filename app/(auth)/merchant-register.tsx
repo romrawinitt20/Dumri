@@ -17,7 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
@@ -87,6 +87,8 @@ const BANK_OPTIONS: BankOption[] = [
 
 export default function MerchantRegisterScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string | string[] }>();
+  const rawMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const {
     profile,
     session,
@@ -319,6 +321,7 @@ export default function MerchantRegisterScreen() {
 
   const [loading, setLoading] = useState(false);
   const [revisionReason, setRevisionReason] = useState<string | null>(null);
+  const isEditMode = rawMode === 'edit' || Boolean(revisionReason);
   const prefilledMerchantRef = useRef(false);
 
   // Prefill existing merchant application data + admin revision reason when returning from pending-approval.tsx
@@ -720,7 +723,7 @@ export default function MerchantRegisterScreen() {
         'กรุณายอมรับสัญญา',
         businessType === 'laundry'
           ? 'กรุณากดยอมรับเงื่อนไขและข้อตกลงบริการรับซัก-อบผ้า DUMRI ก่อนส่งใบสมัคร'
-          : 'กรุณากดยอมรับเงื่อนไขสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%) ก่อนส่งใบสมัคร'
+          : 'กรุณากดยอมรับเงื่อนไขสัญญาค่าบริการ GP แบบขั้นบันได (3% / 7% / 10%) ก่อนส่งใบสมัคร'
       );
       return;
     }
@@ -784,7 +787,7 @@ export default function MerchantRegisterScreen() {
       await refreshProfile();
 
       showAlert(
-        'ส่งใบสมัครเปิดร้านค้าสำเร็จ!',
+        isEditMode ? 'ส่งเอกสารแก้ไขเพื่อตรวจสอบใหม่สำเร็จ!' : 'ส่งใบสมัครเปิดร้านค้าสำเร็จ!',
         `ระบบได้รับข้อมูลการสมัครของร้าน "${shopName.trim()}" เรียบร้อยแล้ว ขณะนี้ส่งเรื่องไปยังเจ้าหน้าที่ Admin เพื่อตรวจสอบและอนุมัติเปิดร้านตามมาตรฐานความปลอดภัยครับ`,
         [
           {
@@ -815,6 +818,8 @@ export default function MerchantRegisterScreen() {
           onPress={() => {
             if (router.canGoBack()) {
               router.back();
+            } else if (isEditMode || isOAuthLinked) {
+              router.replace('/pending-approval');
             } else {
               router.replace('/(auth)/login');
             }
@@ -824,13 +829,20 @@ export default function MerchantRegisterScreen() {
           <Text style={styles.backBtnText}>← ย้อนกลับ</Text>
         </TouchableOpacity>
 
-        <DumriHeaderLogo pageTitle="สมัครเป็นพาร์ทเนอร์ร้านค้า" pageSubtitle="Dumri Merchant Partner" />
+        <DumriHeaderLogo
+          pageTitle={isEditMode ? 'แก้ไขเอกสารใบสมัครร้านค้า' : 'สมัครเป็นพาร์ทเนอร์ร้านค้า'}
+          pageSubtitle={isEditMode ? 'แก้ไขและส่งตรวจสอบใหม่' : 'Dumri Merchant Partner'}
+        />
 
         <TouchableOpacity
-          onPress={() => router.replace('/(auth)/login')}
+          onPress={() =>
+            router.replace(isEditMode || isOAuthLinked ? '/pending-approval' : '/(auth)/login')
+          }
           activeOpacity={0.8}
         >
-          <Text style={styles.loginLinkText}>เข้าสู่ระบบ</Text>
+          <Text style={styles.loginLinkText}>
+            {isEditMode || isOAuthLinked ? 'สถานะคำขอ' : 'เข้าสู่ระบบ'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -846,24 +858,37 @@ export default function MerchantRegisterScreen() {
         >
           {/* Hero Banner */}
           <View style={styles.heroBanner}>
-            <View style={styles.heroTag}>
-              <Text style={styles.heroTagText}>
-                {businessType === 'laundry'
-                  ? 'สมัครเปิดร้านซัก-อบผ้าใหม่'
-                  : businessType === 'food'
-                    ? 'สมัครเปิดร้านค้าใหม่'
-                    : 'เลือกประเภทพาร์ทเนอร์ DUMRI'}
+            <View
+              style={[
+                styles.heroTag,
+                isEditMode && { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' },
+              ]}
+            >
+              <Text style={[styles.heroTagText, isEditMode && { color: '#92400E' }]}>
+                {isEditMode
+                  ? 'แก้ไขเอกสาร / ส่งตรวจสอบใหม่'
+                  : businessType === 'laundry'
+                    ? 'สมัครเปิดร้านซัก-อบผ้าใหม่'
+                    : businessType === 'food'
+                      ? 'สมัครเปิดร้านค้าใหม่'
+                      : 'เลือกประเภทพาร์ทเนอร์ DUMRI'}
               </Text>
             </View>
             <Text style={styles.heroTitle}>
-              {businessType === 'laundry'
-                ? 'ร่วมเป็นพาร์ทเนอร์ร้านซัก-อบผ้า'
-                : businessType === 'food'
-                  ? 'ร่วมเป็นร้านค้าพาร์ทเนอร์'
-                  : 'เลือกประเภทการสมัครร้านค้าหรือร้านซักผ้า'}
+              {isEditMode
+                ? businessType === 'laundry'
+                  ? 'แก้ไขข้อมูลใบสมัครร้านซัก-อบผ้า'
+                  : 'แก้ไขข้อมูลใบสมัครร้านค้า'
+                : businessType === 'laundry'
+                  ? 'ร่วมเป็นพาร์ทเนอร์ร้านซัก-อบผ้า'
+                  : businessType === 'food'
+                    ? 'ร่วมเป็นร้านค้าพาร์ทเนอร์'
+                    : 'เลือกประเภทการสมัครร้านค้าหรือร้านซักผ้า'}
             </Text>
             <Text style={styles.heroSub}>
-              {businessType === 'laundry' ? (
+              {isEditMode ? (
+                'ระบบดึงข้อมูลเดิมของคุณขึ้นมาให้แล้ว แก้ไขเฉพาะข้อมูลหรือเอกสารที่ต้องการแล้วกดส่งตรวจสอบใหม่อีกครั้งได้เลยครับ'
+              ) : businessType === 'laundry' ? (
                 <>
                   เปิดรับงานซัก-อบผ้ากับ <Text style={{ color: '#B45309', fontWeight: '800' }}>DUMRI Laundry</Text> ค่าตู้ & ซองน้ำยา GP 0% คิดค่าระบบยุติธรรม 2฿/ออเดอร์ พร้อมระบบจัดการถังซัก-อบแยกเฉพาะ
                 </>
@@ -874,6 +899,30 @@ export default function MerchantRegisterScreen() {
               )}
             </Text>
           </View>
+
+          {revisionReason ? (
+            <View
+              style={{
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1.5,
+                borderColor: '#F59E0B',
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 14,
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#B45309' }}>
+                📝 รายการที่แอดมินขอให้แก้ไขเอกสาร
+              </Text>
+              <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
+                {revisionReason}
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
+                ระบบดึงข้อมูลเดิมของคุณมาให้แล้ว แก้ไขเฉพาะส่วนที่ต้องการแล้วกดส่งตรวจสอบอีกครั้งได้เลยครับ
+              </Text>
+            </View>
+          ) : null}
 
           {/* Mandatory Upfront Type Selection Card (Must choose Food Store vs Laundry Shop BEFORE filling form) */}
           <View style={[styles.formCard, { marginBottom: 14 }]}>
@@ -959,30 +1008,6 @@ export default function MerchantRegisterScreen() {
                 <Text style={styles.sectionSub}>ผูกบัญชี Google หรือกรอกข้อมูลเจ้าของร้านด้านล่าง</Text>
               </View>
             </View>
-
-            {revisionReason ? (
-              <View
-                style={{
-                  backgroundColor: '#FFFBEB',
-                  borderWidth: 1.5,
-                  borderColor: '#F59E0B',
-                  borderRadius: 12,
-                  padding: 12,
-                  marginBottom: 14,
-                  gap: 4,
-                }}
-              >
-                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#B45309' }}>
-                  📝 รายการที่แอดมินขอให้แก้ไขเอกสาร
-                </Text>
-                <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
-                  {revisionReason}
-                </Text>
-                <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
-                  ระบบดึงข้อมูลเดิมของคุณมาให้แล้ว แก้ไขเฉพาะส่วนที่ต้องการแล้วกดส่งตรวจสอบอีกครั้งได้เลยครับ
-                </Text>
-              </View>
-            ) : null}
 
             {isOAuthLinked ? (
               <View style={styles.oauthLinkedCard}>
@@ -2188,8 +2213,8 @@ export default function MerchantRegisterScreen() {
                         <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                       </View>
                       <View style={styles.tierColRate}>
-                        <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 5.0%</Text>
-                        <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 95%</Text>
+                        <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 3.0%</Text>
+                        <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 97%</Text>
                       </View>
                     </View>
 
@@ -2229,7 +2254,7 @@ export default function MerchantRegisterScreen() {
                   {/* Contract Rules Summary */}
                   <View style={styles.rulesList}>
                     <Text style={styles.ruleItem}>
-                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>1. การคิดค่า GP & การรีเซ็ตรอบเดือน:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักจากค่าจัดส่งของไรเดอร์ เริ่มต้นเดือนใหม่ทุกวันที่ 1 เวลา 00:00 น. จะรีเซ็ตเริ่มนับที่ Tier 1 (5%) เสมอ (อัตราค่าบริการระบบและ GP อาจปรับเปลี่ยนได้ตามประกาศของแพลตฟอร์ม)
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>1. การคิดค่า GP & การรีเซ็ตรอบเดือน:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักจากค่าจัดส่งของไรเดอร์ เริ่มต้นเดือนใหม่ทุกวันที่ 1 เวลา 00:00 น. จะรีเซ็ตเริ่มนับที่ Tier 1 (3%) เสมอ (อัตราค่าบริการระบบและ GP อาจปรับเปลี่ยนได้ตามประกาศของแพลตฟอร์ม)
                     </Text>
                     <Text style={styles.ruleItem}>
                       • <Text style={{ color: '#B45309', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ยอดชำระผ่านพร้อมเพย์ QR จะเข้าสู่ระบบแพลตฟอร์มก่อนและสะสมในกระเป๋าเงินร้านค้า โดยร้านค้าสามารถแจ้งถอนเงินได้ตลอดเวลาใน <Text style={{ color: '#0F172A', fontWeight: '800' }}>ยอดก่อนสรุปรายวัน (ยอดขายของวันนี้จะสามารถถอนได้ในวันพรุ่งนี้)</Text> ส่วนออเดอร์เงินสด (เปิดเฉพาะลูกค้าที่มีประวัติรับของดีและยอดรวมไม่เกิน 500 บาท) ไรเดอร์จะสำรองจ่ายเงินสดให้ร้านค้า ณ ตอนรับอาหาร
@@ -2308,7 +2333,7 @@ export default function MerchantRegisterScreen() {
                     </>
                   ) : (
                     <>
-                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร กฎการเคลมและแนวทางแก้ไขข้อผิดพลาด และสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
+                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร กฎการเคลมและแนวทางแก้ไขข้อผิดพลาด และสัญญาค่าบริการ GP แบบขั้นบันได (3% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
                     </>
                   )}
                 </Text>
@@ -2326,18 +2351,30 @@ export default function MerchantRegisterScreen() {
                 <ActivityIndicator color={agreedGpTier ? '#000000' : '#FFFFFF'} size="small" />
               ) : (
                 <Text style={[styles.submitBtnText, !agreedGpTier && styles.submitBtnTextDisabled]}>
-                  {businessType === 'laundry'
-                    ? 'ยืนยันการสมัครเปิดร้านซัก-อบผ้า'
-                    : 'ยืนยันการสมัครเปิดร้านค้า'}
+                  {isEditMode
+                    ? 'บันทึกการแก้ไขและส่งตรวจสอบใหม่'
+                    : businessType === 'laundry'
+                      ? 'ยืนยันการสมัครเปิดร้านซัก-อบผ้า'
+                      : 'ยืนยันการสมัครเปิดร้านค้า'}
                 </Text>
               )}
             </TouchableOpacity>
 
-            {/* Bottom Link back to login */}
+            {/* Bottom Link back to status or login */}
             <View style={styles.bottomLinkRow}>
-              <Text style={styles.bottomLinkSub}>มีบัญชีร้านค้าอยู่แล้ว?</Text>
-              <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
-                <Text style={styles.bottomLinkAction}>เข้าสู่ระบบที่นี่ →</Text>
+              <Text style={styles.bottomLinkSub}>
+                {isEditMode || isOAuthLinked ? 'ต้องการกลับไปดูสถานะคำขอ?' : 'มีบัญชีร้านค้าอยู่แล้ว?'}
+              </Text>
+              <TouchableOpacity
+                onPress={() =>
+                  router.replace(
+                    isEditMode || isOAuthLinked ? '/pending-approval' : '/(auth)/login'
+                  )
+                }
+              >
+                <Text style={styles.bottomLinkAction}>
+                  {isEditMode || isOAuthLinked ? 'กลับหน้าสถานะอนุมัติ →' : 'เข้าสู่ระบบที่นี่ →'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

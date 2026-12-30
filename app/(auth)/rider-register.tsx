@@ -13,7 +13,7 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
@@ -106,6 +106,8 @@ export function matchZoneFromGps(lat: number, lng: number, addressHint?: string)
 
 export default function RiderRegisterScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string | string[] }>();
+  const rawMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const {
     profile,
     session,
@@ -236,6 +238,7 @@ export default function RiderRegisterScreen() {
   // UI State
   const [submitting, setSubmitting] = useState(false);
   const [revisionReason, setRevisionReason] = useState<string | null>(null);
+  const isEditMode = rawMode === 'edit' || Boolean(revisionReason);
   const prefilledRiderRef = useRef(false);
 
   // Prefill existing rider application data + admin revision reason when returning from pending-approval.tsx
@@ -639,7 +642,9 @@ export default function RiderRegisterScreen() {
         await refreshProfile();
       }
 
-      const successTitle = 'ส่งใบสมัครไรเดอร์เรียบร้อย';
+      const successTitle = isEditMode
+        ? 'ส่งเอกสารแก้ไขไรเดอร์เรียบร้อย'
+        : 'ส่งใบสมัครไรเดอร์เรียบร้อย';
       const displayLicense = isDual ? motoLicenseNo.trim() : licenseNo.trim();
       const displayGps = gpsLat && gpsLng ? `${gpsLat}, ${gpsLng}` : 'ยังไม่ได้จับพิกัด';
       const successMsg = `ระบบส่งข้อมูลและแจ้งเตือนไปยังทีมผู้ดูแลระบบ (Admin) เพื่อตรวจสอบและอนุมัติแล้ว\n\nผู้สมัคร: ${result.userProfile.full_name}\nใบขับขี่: ${displayLicense} (แนบรูปเรียบร้อย)\nสิทธิ์การวิ่งงาน: ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)\nพิกัด GPS จุดเริ่มต้น: ${displayGps}\n\nเมื่อแอดมินอนุมัติแล้ว คุณสามารถเข้าสู่ระบบและเริ่มเปิดรับงานได้ทันทีครับ`;
@@ -675,6 +680,8 @@ export default function RiderRegisterScreen() {
           onPress={() => {
             if (router.canGoBack()) {
               router.back();
+            } else if (isEditMode || isOAuthLinked) {
+              router.replace('/pending-approval');
             } else {
               router.replace('/(auth)/login');
             }
@@ -684,13 +691,20 @@ export default function RiderRegisterScreen() {
           <Text style={styles.backBtnText}>← ย้อนกลับ</Text>
         </TouchableOpacity>
 
-        <DumriHeaderLogo pageTitle="สมัครเป็นพาร์ทเนอร์ไรเดอร์" pageSubtitle="Dumri Rider Partner" />
+        <DumriHeaderLogo
+          pageTitle={isEditMode ? 'แก้ไขเอกสารใบสมัครไรเดอร์' : 'สมัครเป็นพาร์ทเนอร์ไรเดอร์'}
+          pageSubtitle={isEditMode ? 'แก้ไขและส่งตรวจสอบใหม่' : 'Dumri Rider Partner'}
+        />
 
         <TouchableOpacity
-          onPress={() => router.replace('/(auth)/login')}
+          onPress={() =>
+            router.replace(isEditMode || isOAuthLinked ? '/pending-approval' : '/(auth)/login')
+          }
           activeOpacity={0.8}
         >
-          <Text style={styles.loginLinkText}>เข้าสู่ระบบ</Text>
+          <Text style={styles.loginLinkText}>
+            {isEditMode || isOAuthLinked ? 'สถานะคำขอ' : 'เข้าสู่ระบบ'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -705,14 +719,53 @@ export default function RiderRegisterScreen() {
         >
           {/* Hero Banner */}
           <View style={styles.heroBanner}>
-            <View style={styles.heroTag}>
-              <Text style={styles.heroTagText}>สมัครเป็นไรเดอร์ใหม่</Text>
+            <View
+              style={[
+                styles.heroTag,
+                isEditMode && { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' },
+              ]}
+            >
+              <Text style={[styles.heroTagText, isEditMode && { color: '#92400E' }]}>
+                {isEditMode ? 'แก้ไขเอกสาร / ส่งตรวจสอบใหม่' : 'สมัครเป็นไรเดอร์ใหม่'}
+              </Text>
             </View>
-            <Text style={styles.heroTitle}>ร่วมเป็นไรเดอร์ส่งอาหารพาร์ทเนอร์</Text>
+            <Text style={styles.heroTitle}>
+              {isEditMode ? 'แก้ไขข้อมูลใบสมัครไรเดอร์' : 'ร่วมเป็นไรเดอร์ส่งอาหารพาร์ทเนอร์'}
+            </Text>
             <Text style={styles.heroSub}>
-              เปิดรับงานวิ่งส่งออเดอร์กับ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> รับค่าส่งเต็มจำนวนตามระยะทางจริง ไม่หักเปอร์เซ็นต์ GP ยอดสุทธิโอนตามยอดถอนจริง
+              {isEditMode ? (
+                'ระบบดึงข้อมูลเดิมของคุณขึ้นมาให้แล้ว แก้ไขเฉพาะข้อมูลหรือเอกสารที่ต้องการแล้วกดส่งตรวจสอบใหม่อีกครั้งได้เลยครับ'
+              ) : (
+                <>
+                  เปิดรับงานวิ่งส่งออเดอร์กับ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> รับค่าส่งเต็มจำนวนตามระยะทางจริง ไม่หักเปอร์เซ็นต์ GP ยอดสุทธิโอนตามยอดถอนจริง
+                </>
+              )}
             </Text>
           </View>
+
+          {revisionReason ? (
+            <View
+              style={{
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1.5,
+                borderColor: '#F59E0B',
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 14,
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#B45309' }}>
+                📝 รายการที่แอดมินขอให้แก้ไขเอกสาร
+              </Text>
+              <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
+                {revisionReason}
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
+                ระบบดึงข้อมูลเดิมของคุณมาให้แล้ว แก้ไขเฉพาะส่วนที่ต้องการแล้วกดส่งตรวจสอบอีกครั้งได้เลยครับ
+              </Text>
+            </View>
+          ) : null}
 
           {/* Form Container */}
           <View style={styles.formCard}>
@@ -728,30 +781,6 @@ export default function RiderRegisterScreen() {
                 <Text style={styles.sectionSub}>ผูกบัญชี Google หรือกรอกข้อมูลผู้สมัครด้านล่าง</Text>
               </View>
             </View>
-
-            {revisionReason ? (
-              <View
-                style={{
-                  backgroundColor: '#FFFBEB',
-                  borderWidth: 1.5,
-                  borderColor: '#F59E0B',
-                  borderRadius: 12,
-                  padding: 12,
-                  marginBottom: 14,
-                  gap: 4,
-                }}
-              >
-                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#B45309' }}>
-                  📝 รายการที่แอดมินขอให้แก้ไขเอกสาร
-                </Text>
-                <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
-                  {revisionReason}
-                </Text>
-                <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
-                  ระบบดึงข้อมูลเดิมของคุณมาให้แล้ว แก้ไขเฉพาะส่วนที่ต้องการแล้วกดส่งตรวจสอบอีกครั้งได้เลยครับ
-                </Text>
-              </View>
-            ) : null}
 
             {isOAuthLinked ? (
               <View style={styles.oauthLinkedCard}>
@@ -1717,12 +1746,16 @@ export default function RiderRegisterScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <ActivityIndicator size="small" color={agreedTerms ? '#000000' : '#FFFFFF'} />
                 <Text style={[styles.submitBtnText, !agreedTerms && styles.submitBtnTextDisabled]}>
-                  {' '}กำลังส่งใบสมัครและแจ้งเตือนแอดมิน...
+                  {isEditMode
+                    ? ' กำลังบันทึกการแก้ไขและส่งตรวจสอบใหม่...'
+                    : ' กำลังส่งใบสมัครและแจ้งเตือนแอดมิน...'}
                 </Text>
               </View>
             ) : (
               <Text style={[styles.submitBtnText, !agreedTerms && styles.submitBtnTextDisabled]}>
-                ส่งใบสมัครเป็นไรเดอร์พาร์ทเนอร์ Dumri Delivery →
+                {isEditMode
+                  ? 'บันทึกการแก้ไขและส่งตรวจสอบใหม่ →'
+                  : 'ส่งใบสมัครเป็นไรเดอร์พาร์ทเนอร์ Dumri Delivery →'}
               </Text>
             )}
           </TouchableOpacity>
@@ -1731,11 +1764,21 @@ export default function RiderRegisterScreen() {
             ข้อมูลใบขับขี่และพิกัด GPS จะถูกส่งตรงไปยังศูนย์พิจารณาอนุมัติของแอดมินเพื่อตรวจสอบความถูกต้อง
           </Text>
 
-          {/* Bottom Link back to login */}
+          {/* Bottom Link back to status or login */}
           <View style={styles.bottomLinkRow}>
-            <Text style={styles.bottomLinkSub}>มีบัญชีไรเดอร์อยู่แล้ว?</Text>
-            <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
-              <Text style={styles.bottomLinkAction}>เข้าสู่ระบบที่นี่ →</Text>
+            <Text style={styles.bottomLinkSub}>
+              {isEditMode || isOAuthLinked ? 'ต้องการกลับไปดูสถานะคำขอ?' : 'มีบัญชีไรเดอร์อยู่แล้ว?'}
+            </Text>
+            <TouchableOpacity
+              onPress={() =>
+                router.replace(
+                  isEditMode || isOAuthLinked ? '/pending-approval' : '/(auth)/login'
+                )
+              }
+            >
+              <Text style={styles.bottomLinkAction}>
+                {isEditMode || isOAuthLinked ? 'กลับหน้าสถานะอนุมัติ →' : 'เข้าสู่ระบบที่นี่ →'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
