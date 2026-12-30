@@ -211,6 +211,11 @@ export default function OrderTrackingScreen() {
     coinOrderStatus
   );
 
+  const restoredCoinsWatch = Math.max(
+    0,
+    Number(order?.bundle_coins_restored ?? order?.order?.bundle_coins_restored ?? 0)
+  );
+
   useEffect(() => {
     let alive = true;
     if (!profile?.id) {
@@ -239,7 +244,7 @@ export default function OrderTrackingScreen() {
     return () => {
       alive = false;
     };
-  }, [profile?.id, Boolean(order), isTerminalOrderForCoins]);
+  }, [profile?.id, Boolean(order), isTerminalOrderForCoins, restoredCoinsWatch]);
 
   useEffect(() => {
     if (!mapProximityState.showLiveMap) {
@@ -1038,6 +1043,11 @@ export default function OrderTrackingScreen() {
     (paymentMethod === 'promptpay' || paymentMethod === 'transfer');
   const hasPendingPayment = Boolean(o.has_pending_payment || order.has_pending_payment);
   const refundStatus = String(o.refund_status || order.refund_status || '');
+  const singleRefundAmount = Number(o.refund_amount ?? order.refund_amount ?? 0);
+  const restoredCoinsCount = Math.max(
+    0,
+    Number(o.bundle_coins_restored ?? order.bundle_coins_restored ?? 0)
+  );
   const bundleCancelledPaidStops = isBundleOrder
     ? bundleOrders.filter(
         (bo: any) =>
@@ -1056,9 +1066,18 @@ export default function OrderTrackingScreen() {
     bundleCancelledPaidStops.length > 0
       ? Number(
           bundleCancelledPaidStops
-            .reduce((sum: number, bo: any) => sum + Number(bo?.total_amount || 0), 0)
+            .reduce(
+              (sum: number, bo: any) =>
+                sum +
+                (Number(bo?.refund_amount) > 0
+                  ? Number(bo.refund_amount)
+                  : Number(bo?.total_amount || 0)),
+              0
+            )
             .toFixed(2)
         )
+      : singleRefundAmount > 0
+      ? Number(singleRefundAmount.toFixed(2))
       : summaryTotalAmount;
   const pickupPhotoUrl = String(o.pickup_photo_url || order.pickup_photo_url || '');
   const deliveryPhotoUrl = String(o.delivery_photo_url || order.delivery_photo_url || '');
@@ -1278,6 +1297,27 @@ export default function OrderTrackingScreen() {
             <View style={styles.cancelBox}>
               <Text style={styles.cancelLabel}>{tr('เหตุผลที่ยกเลิก:', 'Cancellation Reason:')}</Text>
               <Text style={styles.cancelVal}>{o.cancel_reason}</Text>
+            </View>
+          )}
+
+          {!isRefundEligible && restoredCoinsCount > 0 && (
+            <View
+              style={{
+                marginTop: 10,
+                backgroundColor: '#FFF8E1',
+                borderWidth: 1,
+                borderColor: '#F5B800',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+              }}
+            >
+              <Text style={{ color: '#9A6B00', fontSize: 12, lineHeight: 17, ...makeFontStyle('700', 'thai') }}>
+                {tr(
+                  `🪙 คืนเหรียญดำริ +${restoredCoinsCount} เหรียญ กลับเข้ากระเป๋าของคุณอัตโนมัติแล้ว`,
+                  `🪙 +${restoredCoinsCount} DUMRI Coin(s) automatically restored to your wallet`
+                )}
+              </Text>
             </View>
           )}
 
@@ -1699,23 +1739,49 @@ export default function OrderTrackingScreen() {
               </Text>
               <Text style={styles.refundCardSub}>
                 {effectiveRefundStatus === 'refunded' || effectiveRefundStatus === 'completed'
-                  ? tr('✅ โอนเงินคืนเข้าบัญชีของคุณเรียบร้อยแล้ว', '✅ Your refund has been transferred.')
+                  ? tr(
+                      `✅ โอนเงินคืนจำนวน ฿${effectiveRefundAmount.toLocaleString()} เข้าบัญชีของคุณเรียบร้อยแล้ว`,
+                      `✅ Your refund of ฿${effectiveRefundAmount.toLocaleString()} has been transferred.`
+                    )
                   : effectiveRefundStatus === 'approved'
-                  ? tr('✅ แอดมินอนุมัติคืนเงินแล้ว กำลังโอนเงินคืนให้คุณ', '✅ Refund approved — transfer in progress.')
+                  ? tr(
+                      `✅ แอดมินอนุมัติคืนเงิน ฿${effectiveRefundAmount.toLocaleString()} แล้ว กำลังโอนเงินคืนให้คุณ`,
+                      `✅ Refund of ฿${effectiveRefundAmount.toLocaleString()} approved — transfer in progress.`
+                    )
                   : effectiveRefundStatus === 'requested' || effectiveRefundStatus === 'pending' || (bundleCancelledPaidStops.length === 0 && refundStatus === 'requested')
-                  ? tr('⏳ ระบบส่งคำขอคืนเงินให้แอดมินแล้ว กำลังตรวจสอบและโอนคืนโดยเร็ว', '⏳ Refund request submitted — admin is reviewing.')
+                  ? tr(
+                      `⏳ ระบบส่งคำขอคืนเงินส่วนต่างจริง ฿${effectiveRefundAmount.toLocaleString()} ให้แอดมินแล้ว กำลังตรวจสอบและโอนคืนโดยเร็ว`,
+                      `⏳ Refund request of ฿${effectiveRefundAmount.toLocaleString()} submitted — admin is reviewing.`
+                    )
                   : effectiveRefundStatus === 'rejected'
                   ? tr('⚠️ คำขอคืนเงินไม่ผ่านเกณฑ์ กรุณาติดต่อแอดมินผ่านแชทศูนย์ช่วยเหลือ', '⚠️ Refund request declined — please contact support.')
                   : bundleCancelledPaidStops.length > 0 && activeBundleOrders.length > 0
                   ? tr(
-                      `มียอดร้านที่ถูกยกเลิกหลังชำระเงินแล้ว ฿${effectiveRefundAmount.toLocaleString()} (${bundleCancelledPaidStops.length} ร้าน) คุณสามารถกดแจ้งขอคืนเงินได้ทันที`,
-                      `Cancelled paid stop total ฿${effectiveRefundAmount.toLocaleString()} (${bundleCancelledPaidStops.length} stop(s)). Tap below to request a refund.`
+                      `มียอดเงินคืนส่วนต่างจริง ฿${effectiveRefundAmount.toLocaleString()} (${bundleCancelledPaidStops.length} ร้านที่ยกเลิก) คุณสามารถกดแจ้งขอคืนเงินได้ทันที`,
+                      `Refundable balance ฿${effectiveRefundAmount.toLocaleString()} (${bundleCancelledPaidStops.length} cancelled stop(s)). Tap below to request a refund.`
                     )
                   : tr(
                       `ออเดอร์นี้ชำระเงินแล้ว (฿${effectiveRefundAmount.toLocaleString()}) แต่ถูกยกเลิก คุณสามารถกดแจ้งขอคืนเงินได้ทันที`,
                       `This paid order (฿${effectiveRefundAmount.toLocaleString()}) was cancelled. Tap below to request a refund.`
                     )}
               </Text>
+              {restoredCoinsCount > 0 ? (
+                <Text style={[styles.refundCardSub, { color: '#9A6B00', marginTop: 4, ...makeFontStyle('700', 'thai') }]}>
+                  {tr(
+                    `🪙 คืนเหรียญดำริ +${restoredCoinsCount} เหรียญ กลับเข้ากระเป๋าของคุณอัตโนมัติแล้ว`,
+                    `🪙 +${restoredCoinsCount} DUMRI Coin(s) restored to your wallet automatically`
+                  )}
+                </Text>
+              ) : bundleCancelledPaidStops.length > 0 &&
+                activeBundleOrders.length > 0 &&
+                summaryCoinRedeemed > 0 ? (
+                <Text style={[styles.refundCardSub, { color: '#9A6B00', marginTop: 4, ...makeFontStyle('700', 'thai') }]}>
+                  {tr(
+                    `🪙 ส่วนลดเหรียญดำริ ${summaryCoinRedeemed} เหรียญ (-฿${summaryCoinDiscount}) คงใช้ลดกับร้านที่จัดส่งต่อตามปกติ`,
+                    `🪙 ${summaryCoinRedeemed} DUMRI Coin(s) (-฿${summaryCoinDiscount}) remain applied to surviving store(s)`
+                  )}
+                </Text>
+              ) : null}
             </View>
             {!effectiveRefundStatus ? (
               <TouchableOpacity
