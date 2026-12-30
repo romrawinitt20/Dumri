@@ -32,7 +32,7 @@ for (const token of ['#F5B800', '#D99B00', '#9A6B00', '#FFF8E1', '#0A0A0A', '#F6
 for (const token of ["export { DUMRI_THEME } from './brandTheme'", "primary: '#F5B800'", "primaryHover: '#D99B00'", "background: '#0A0A0A'"]) {
   assert.ok(colorsTs.includes(token), `src/theme/colors.ts missing token: ${token}`);
 }
-for (const token of ["gold: '#F5B800'", "goldDeep: '#D99B00'", "goldDark: '#9A6B00'", "goldSoft: '#FFF8E1'", "navy: '#0A0A0A'", "canvas: '#F6F5F0'", "border: '#E5E2D9'", "teal: '#0F766E'", "tealBg: '#F0FDFA'"]) {
+for (const token of ["gold: '#F5B800'", "goldDeep: '#D99B00'", "goldDark: '#9A6B00'", "goldSoft: '#FFF8E1'", "navy: '#0F172A'", "navySoft: '#1E293B'", "navyMuted: '#334155'", "canvas: '#F6F5F0'", "border: '#E5E2D9'", "teal: '#0F766E'", "tealBg: '#F0FDFA'"]) {
   assert.ok(merchantTheme.includes(token), `src/constants/merchantTheme.ts missing token: ${token}`);
 }
 console.log('PASS [1/6]: Core brand theme modules export Obsidian × Carbon Gold tokens');
@@ -50,36 +50,35 @@ assert.ok(customerHome.includes("backgroundColor: '#F6F5F0'"), 'Customer Home ca
 assert.ok(customerHome.includes("backgroundColor: '#F0FDFA'") && customerHome.includes("color: '#0F766E'"), 'Laundry tile must use Teal Mint #F0FDFA / #0F766E');
 console.log('PASS [2/6]: Customer Home Obsidian hero, Warm Gold CTA, Ivory canvas & Laundry Teal Mint verified');
 
-// [3/6] Style 1 Light Financial Summary Cards (NO dark navy/black financial summaries)
+// [3/6] Partner & Admin hero/financial cards restored to Deep Navy (v8.02); Customer stays Obsidian × Carbon Gold + Style 1 light summary
 const adminIndex = read('app/(admin)/index.tsx');
 const hubCardBlock = adminIndex.slice(adminIndex.indexOf('hubHeroCard: {'), adminIndex.indexOf('hubHeroCard: {') + 350);
-assert.ok(hubCardBlock.includes('MERCHANT_COLORS.surface') && !hubCardBlock.includes('MERCHANT_COLORS.navy'), 'Admin hubHeroCard must be Style 1 light surface, not dark');
-assert.ok(hubCardBlock.includes('borderTopColor: MERCHANT_COLORS.gold'), 'Admin hubHeroCard must have top gold accent');
+assert.ok(hubCardBlock.includes('MERCHANT_COLORS.navy'), 'Admin hubHeroCard must use Deep Navy MERCHANT_COLORS.navy (v8.02)');
 
 const merchantIndex = read('app/(merchant)/index.tsx');
 const mHeroBlock = merchantIndex.slice(merchantIndex.indexOf('heroCard: {'), merchantIndex.indexOf('heroCard: {') + 350);
-assert.ok(mHeroBlock.includes('MERCHANT_COLORS.surface') && !mHeroBlock.includes('MERCHANT_COLORS.navy'), 'Merchant heroCard must be Style 1 light surface, not dark');
+assert.ok(mHeroBlock.includes('MERCHANT_COLORS.navy'), 'Merchant heroCard must use Deep Navy MERCHANT_COLORS.navy (v8.02)');
 
 const merchantReports = read('app/(merchant)/reports.tsx');
 const walletHeroBlock = merchantReports.slice(merchantReports.indexOf('walletHeroCard: {'), merchantReports.indexOf('walletHeroCard: {') + 350);
-assert.ok(walletHeroBlock.includes('MERCHANT_COLORS.surface') && !walletHeroBlock.includes('MERCHANT_COLORS.navy'), 'Merchant walletHeroCard must be Style 1 light surface, not dark');
+assert.ok(walletHeroBlock.includes('MERCHANT_COLORS.navy'), 'Merchant walletHeroCard must use Deep Navy MERCHANT_COLORS.navy (v8.02)');
 
 const riderWallet = read('app/(rider)/wallet.tsx');
 assert.ok(riderWallet.includes("กระเป๋าเติมเงินรับงานเงินสด (Prepaid)"), 'Rider prepaid wallet section missing');
 const rwIdx = riderWallet.indexOf('DUAL WALLET 1:');
 const rwBlock = riderWallet.slice(rwIdx, rwIdx + 450);
-assert.ok(rwBlock.includes("backgroundColor: '#FFFFFF'") && rwBlock.includes("borderTopColor: '#F5B800'"), 'Rider Prepaid Wallet card must be Style 1 light surface');
+assert.ok(rwBlock.includes("backgroundColor: '#0F172A'") && rwBlock.includes("borderTopColor: '#1E293B'"), 'Rider Prepaid Wallet card must use Deep Navy #0F172A (v8.02)');
 
 const adminLedger = read('app/(admin)/ledger.tsx');
 const topupSumIdx = adminLedger.indexOf('สรุปยอดเงินโอนเข้าเติมเครดิตไรเดอร์');
 const topupSumBlock = adminLedger.slice(Math.max(0, topupSumIdx - 700), topupSumIdx + 100);
-assert.ok(topupSumBlock.includes("backgroundColor: '#FFFFFF'") && !topupSumBlock.includes("backgroundColor: '#0F172A'"), 'Admin Ledger top-up summary must be light');
+assert.ok(topupSumBlock.includes("backgroundColor: '#0F172A'"), 'Admin Ledger top-up summary must use Deep Navy #0F172A (v8.02)');
 
 const investorScreen = read('app/(admin)/investor.tsx');
 const invHeroBlock = investorScreen.slice(investorScreen.indexOf('heroCard: {'), investorScreen.indexOf('heroCard: {') + 300);
-assert.ok(invHeroBlock.includes("backgroundColor: '#FFFFFF'") && invHeroBlock.includes("borderTopColor: '#F5B800'"), 'Investor heroCard must be Style 1 light surface');
+assert.ok(invHeroBlock.includes("backgroundColor: '#0F172A'") && invHeroBlock.includes("borderColor: '#1E293B'"), 'Investor heroCard must use Deep Navy #0F172A (v8.02)');
 
-console.log('PASS [3/6]: All financial summary cards converted to Style 1 light surfaces');
+console.log('PASS [3/6]: Partner & Admin Deep Navy hero/financial cards verified (v8.02)');
 
 // [4/6] Laundry screens Teal Mint
 for (const rel of ['app/laundry.tsx', 'app/(merchant)/laundry.tsx']) {

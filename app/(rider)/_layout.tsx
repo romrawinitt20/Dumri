@@ -581,7 +581,7 @@ export default function RiderTabsLayout() {
                       <TabIcon
                         name={tab.icon}
                         size={24}
-                        color={focused ? '#0A0A0A' : '#52524C'}
+                        color={focused ? '#0F172A' : '#64748B'}
                         duotoneFill={focused ? '#F5B800' : undefined}
                         focused={focused}
                       />
@@ -733,11 +733,11 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   tabLabelActive: {
-    color: '#0A0A0A',
+    color: '#0F172A',
     ...makeFontStyle('800'),
   },
   tabLabelInactive: {
-    color: '#52524C',
+    color: '#64748B',
     ...makeFontStyle('600'),
   },
   globalBannerWrap: {
@@ -749,13 +749,13 @@ const styles = StyleSheet.create({
   globalBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#0F172A',
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderWidth: 1.5,
     borderColor: '#F5B800',
-    shadowColor: '#0A0A0A',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.25,
     shadowRadius: 12,

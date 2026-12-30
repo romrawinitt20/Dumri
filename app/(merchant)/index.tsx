@@ -1066,7 +1066,7 @@ export default function MerchantHomeScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.heroMetricLabel}>ยอดขายทั้งหมดวันนี้ (฿)</Text>
               {loading || !sessionLoaded ? (
-                <ActivityIndicator size="small" color={MERCHANT_COLORS.goldDark} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
+                <ActivityIndicator size="small" color={MERCHANT_COLORS.gold} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
               ) : can('can_view_insights') ? (
                 <Text style={styles.heroSalesAmount}>
                   {todaySales.toLocaleString('th-TH', {
@@ -1105,7 +1105,7 @@ export default function MerchantHomeScreen() {
             activeOpacity={0.85}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <TabIcon name="shield" size={16} color={MERCHANT_COLORS.goldDark} />
+              <TabIcon name="shield" size={16} color={MERCHANT_COLORS.gold} />
               <Text style={styles.heroQualityLabel}>คะแนนคุณภาพของร้าน</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1503,14 +1503,10 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   heroCard: {
-    backgroundColor: MERCHANT_COLORS.surface,
+    backgroundColor: MERCHANT_COLORS.navy,
     borderRadius: MERCHANT_RADIUS.lg,
-    borderWidth: 1,
-    borderColor: MERCHANT_COLORS.border,
-    borderTopWidth: 3,
-    borderTopColor: MERCHANT_COLORS.gold,
     overflow: 'hidden',
-    ...MERCHANT_SHADOW,
+    ...MERCHANT_HERO_SHADOW,
   },
   heroBadgeRow: {
     flexDirection: 'row',
@@ -1521,21 +1517,19 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   dumriPartnerBadge: {
-    backgroundColor: MERCHANT_COLORS.goldSoft,
-    borderWidth: 1,
-    borderColor: MERCHANT_COLORS.goldBorder,
+    backgroundColor: MERCHANT_COLORS.gold,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: MERCHANT_RADIUS.pill,
   },
   dumriPartnerBadgeText: {
     fontSize: 11,
-    color: MERCHANT_COLORS.goldDark,
+    color: MERCHANT_COLORS.navy,
     ...makeFontStyle('900'),
   },
   heroGpNote: {
     fontSize: 11,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#CBD5E1',
     ...makeFontStyle('600'),
   },
   heroMetricsRow: {
@@ -1548,18 +1542,18 @@ const styles = StyleSheet.create({
   },
   heroMetricLabel: {
     fontSize: 12,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#CBD5E1',
     ...makeFontStyle('600'),
   },
   heroSalesAmount: {
     fontSize: 30,
-    color: MERCHANT_COLORS.textPrimary,
+    color: '#FFFFFF',
     marginTop: 4,
     ...makeFontStyle('900'),
   },
   heroNetSub: {
     fontSize: 12,
-    color: MERCHANT_COLORS.emerald,
+    color: MERCHANT_COLORS.gold,
     marginTop: 4,
     ...makeFontStyle('700'),
   },
@@ -1575,12 +1569,12 @@ const styles = StyleSheet.create({
   },
   heroOrderCount: {
     fontSize: 28,
-    color: MERCHANT_COLORS.textPrimary,
+    color: '#FFFFFF',
     ...makeFontStyle('900'),
   },
   heroChevron: {
     fontSize: 22,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#94A3B8',
     marginTop: -2,
     ...makeFontStyle('700'),
   },
@@ -1588,15 +1582,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    backgroundColor: MERCHANT_COLORS.navySoft,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
-    borderTopColor: MERCHANT_COLORS.divider,
+    borderTopColor: 'rgba(255,255,255,0.08)',
   },
   heroQualityLabel: {
     fontSize: 13,
-    color: MERCHANT_COLORS.textPrimary,
+    color: '#F8FAFC',
     ...makeFontStyle('700'),
   },
   qualityDot: {
@@ -1607,17 +1601,17 @@ const styles = StyleSheet.create({
   },
   heroQualityScore: {
     fontSize: 14,
-    color: MERCHANT_COLORS.textPrimary,
+    color: '#FFFFFF',
     ...makeFontStyle('800'),
   },
   heroQualityMax: {
     fontSize: 12,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#94A3B8',
     ...makeFontStyle('600'),
   },
   heroQualityArrow: {
     fontSize: 16,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#94A3B8',
     marginLeft: 2,
   },
   pendingBanner: {

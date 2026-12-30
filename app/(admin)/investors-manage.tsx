@@ -1821,37 +1821,35 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
   },
   reportKpiBoxNavy: {
-    backgroundColor: '#FFF8E1',
-    borderColor: '#F5B800',
-    borderTopWidth: 3,
-    borderTopColor: '#F5B800',
+    backgroundColor: '#0F172A',
+    borderColor: '#1E293B',
   },
   reportKpiLabel: {
-    color: '#52524C',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '800',
   },
   reportKpiVal: {
-    color: '#0A0A0A',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
   reportKpiSub: {
-    color: '#52524C',
+    color: '#64748B',
     fontSize: 10.5,
   },
   reportKpiLabelGold: {
-    color: '#0A0A0A',
+    color: '#E2E8F0',
     fontSize: 11,
     fontWeight: '800',
   },
   reportKpiValGold: {
-    color: '#9A6B00',
+    color: '#F5B800',
     fontSize: 16,
     fontWeight: '900',
   },
   reportKpiSubGold: {
-    color: '#52524C',
+    color: '#94A3B8',
     fontSize: 10.5,
   },
   expBreakdownBox: {

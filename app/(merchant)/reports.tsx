@@ -1212,7 +1212,7 @@ export default function MerchantReportsScreen() {
               onPress={() => setShowAllWithdrawalsModal(true)}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <TabIcon name="wallet" size={16} color={MERCHANT_COLORS.goldDark} />
+                <TabIcon name="wallet" size={16} color={MERCHANT_COLORS.gold} />
                 <Text style={styles.walletHistoryStripText}>รายละเอียดการถอนเงินทั้งหมด</Text>
               </View>
               <Text style={styles.walletHistoryArrow}>›</Text>
@@ -2075,16 +2075,12 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     gap: 12,
   },
-  // Wallet Hero Card — Style 1 Light Financial Summary Card
+  // Wallet Hero Card (DUMRI Deep Navy / Gold)
   walletHeroCard: {
-    backgroundColor: MERCHANT_COLORS.surface,
+    backgroundColor: MERCHANT_COLORS.navy,
     borderRadius: MERCHANT_RADIUS.lg,
-    borderWidth: 1,
-    borderColor: MERCHANT_COLORS.border,
-    borderTopWidth: 3,
-    borderTopColor: MERCHANT_COLORS.gold,
     overflow: 'hidden',
-    ...MERCHANT_SHADOW,
+    ...MERCHANT_HERO_SHADOW,
   },
   walletHeroTop: {
     flexDirection: 'row',
@@ -2095,20 +2091,18 @@ const styles = StyleSheet.create({
   },
   walletHeroLabel: {
     fontSize: 13,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#CBD5E1',
     ...makeFontStyle('600'),
   },
   walletStorePill: {
-    backgroundColor: MERCHANT_COLORS.goldSoft,
-    borderWidth: 1,
-    borderColor: MERCHANT_COLORS.goldBorder,
+    backgroundColor: 'rgba(245, 184, 0, 0.2)',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: MERCHANT_RADIUS.pill,
   },
   walletStorePillText: {
     fontSize: 11,
-    color: MERCHANT_COLORS.goldDark,
+    color: MERCHANT_COLORS.gold,
     ...makeFontStyle('800'),
   },
   walletAmountRow: {
@@ -2120,7 +2114,7 @@ const styles = StyleSheet.create({
   },
   walletHeroAmount: {
     fontSize: 30,
-    color: MERCHANT_COLORS.textPrimary,
+    color: '#FFFFFF',
     ...makeFontStyle('900'),
   },
   withdrawGoldBtn: {
@@ -2131,12 +2125,12 @@ const styles = StyleSheet.create({
   },
   withdrawGoldBtnText: {
     fontSize: 13,
-    color: '#0A0A0A',
+    color: MERCHANT_COLORS.navy,
     ...makeFontStyle('800'),
   },
   walletSubMeta: {
     fontSize: 11,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#94A3B8',
     paddingHorizontal: 16,
     paddingTop: 6,
     paddingBottom: 14,
@@ -2145,20 +2139,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    backgroundColor: MERCHANT_COLORS.navySoft,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
-    borderTopColor: MERCHANT_COLORS.divider,
+    borderTopColor: 'rgba(255,255,255,0.08)',
   },
   walletHistoryStripText: {
     fontSize: 13,
-    color: MERCHANT_COLORS.textPrimary,
+    color: '#F8FAFC',
     ...makeFontStyle('700'),
   },
   walletHistoryArrow: {
     fontSize: 18,
-    color: MERCHANT_COLORS.textMuted,
+    color: '#94A3B8',
   },
   vatNoteBanner: {
     backgroundColor: MERCHANT_COLORS.blueBg,

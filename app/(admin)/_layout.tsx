@@ -356,10 +356,10 @@ export default function AdminTabsLayout() {
     return (
       <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
         <TabIcon name="shield" size={44} color="#EF4444" />
-        <Text style={{ color: '#0A0A0A', fontSize: 18, ...makeFontStyle('900'), textAlign: 'center' }}>
+        <Text style={{ color: '#0F172A', fontSize: 18, ...makeFontStyle('900'), textAlign: 'center' }}>
           บัญชีผู้ดูแลระบบถูกระงับหรือเพิกถอนสิทธิ์แล้ว
         </Text>
-        <Text style={{ color: '#52524C', fontSize: 13, textAlign: 'center' }}>
+        <Text style={{ color: '#64748B', fontSize: 13, textAlign: 'center' }}>
           กรุณาติดต่อ Super Admin เจ้าของระบบหากต้องการเปิดสิทธิ์การใช้งานใหม่
         </Text>
         <TouchableOpacity
@@ -369,7 +369,7 @@ export default function AdminTabsLayout() {
             router.replace('/admin/login');
           }}
         >
-          <Text style={{ color: '#0A0A0A', fontSize: 14, ...makeFontStyle('900') }}>กลับหน้าเข้าสู่ระบบ</Text>
+          <Text style={{ color: '#0F172A', fontSize: 14, ...makeFontStyle('900') }}>กลับหน้าเข้าสู่ระบบ</Text>
         </TouchableOpacity>
       </View>
     );
@@ -774,13 +774,13 @@ const styles = StyleSheet.create({
   globalBannerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#0F172A',
     borderRadius: 14,
     paddingVertical: 11,
     paddingHorizontal: 14,
     borderWidth: 1.5,
     borderColor: '#F5B800',
-    shadowColor: '#0A0A0A',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.24,
     shadowRadius: 12,

@@ -247,7 +247,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   backBtnText: {
-    color: '#0A0A0A',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
@@ -267,7 +267,7 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
   },
   logoBadgeText: {
-    color: '#0A0A0A',
+    color: '#0F172A',
     fontWeight: '900',
     includeFontPadding: false,
   },
@@ -301,7 +301,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   pageTitleLight: {
-    color: '#0A0A0A',
+    color: '#0F172A',
   },
   pageSubtitle: {
     color: '#A8A59D',

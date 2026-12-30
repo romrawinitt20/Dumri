@@ -14,9 +14,9 @@ export const MERCHANT_COLORS = {
   goldTint: '#FFFDF5',
   goldBorder: '#F5D35C',
 
-  navy: '#0A0A0A',
-  navySoft: '#262624',
-  navyMuted: '#52524C',
+  navy: '#0F172A',
+  navySoft: '#1E293B',
+  navyMuted: '#334155',
 
   // Clean Ivory & White Surfaces
   canvas: '#F6F5F0',
@@ -27,7 +27,7 @@ export const MERCHANT_COLORS = {
   borderStrong: '#D6D3C9',
 
   // Typography
-  textPrimary: '#0A0A0A',
+  textPrimary: '#0F172A',
   textSecondary: '#3F3F3A',
   textMuted: '#52524C',
   textSubtle: '#8C8A82',

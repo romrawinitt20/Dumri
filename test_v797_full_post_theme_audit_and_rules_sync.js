@@ -42,12 +42,12 @@ console.log('PASS [1/8]: SQL migration v797 fn_order_detail bundle fields & secu
 // [2/8] Contrast & Light Financial Summary Card fixes
 const compliance = read('app/(admin)/compliance.tsx');
 const compHero = compliance.slice(compliance.indexOf('heroCard: {'), compliance.indexOf('heroCard: {') + 300);
-assert.ok(compHero.includes('MERCHANT_COLORS.surface') && !compHero.includes('MERCHANT_COLORS.navy'), 'compliance.tsx heroCard must be Style 1 light surface');
-assert.ok(compliance.includes('color: MERCHANT_COLORS.emerald'), 'compliance.tsx DUMRI revenue must use emerald on light card');
+assert.ok(compHero.includes('MERCHANT_COLORS.navy'), 'compliance.tsx heroCard must use Deep Navy MERCHANT_COLORS.navy (v8.02)');
+assert.ok(compliance.includes('color: MERCHANT_COLORS.gold'), 'compliance.tsx DUMRI revenue must use gold on Deep Navy card (v8.02)');
 
 const appUsage = read('app/(admin)/app-usage.tsx');
 const kpiGridBlock = appUsage.slice(appUsage.indexOf('styles.kpiGrid'), appUsage.indexOf('styles.kpiGrid') + 450);
-assert.ok(!kpiGridBlock.includes("backgroundColor: '#0F172A'") && kpiGridBlock.includes("borderTopColor: '#F5B800'"), 'app-usage.tsx first KPI card must be Style 1 light surface');
+assert.ok(kpiGridBlock.includes("backgroundColor: '#0F172A'") && kpiGridBlock.includes("color: '#F5B800'"), 'app-usage.tsx first KPI card must use Deep Navy #0F172A with gold value (v8.02)');
 
 const colorsTs = read('src/theme/colors.ts');
 assert.ok(colorsTs.includes("profitText: '#4ADE80'") && colorsTs.includes("deductionText: '#F87171'"), 'colors.ts dark-surface profitText/deductionText must be legible');

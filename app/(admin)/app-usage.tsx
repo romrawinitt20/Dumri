@@ -204,12 +204,12 @@ export default function AppUsageReportScreen() {
           <>
             {/* Top 4 KPI Summary Cards */}
             <View style={styles.kpiGrid}>
-              <View style={[styles.kpiCard, { borderTopWidth: 3, borderTopColor: '#F5B800', borderColor: '#E5E2D9' }]}>
-                <Text style={[styles.kpiLabel, { color: '#52524C' }]}>ผู้ใช้งานจริงรวม</Text>
-                <Text style={[styles.kpiValue, { color: '#0A0A0A' }]}>
+              <View style={[styles.kpiCard, { backgroundColor: '#0F172A' }]}>
+                <Text style={[styles.kpiLabel, { color: '#CBD5E1' }]}>ผู้ใช้งานจริงรวม</Text>
+                <Text style={[styles.kpiValue, { color: '#F5B800' }]}>
                   {activeTotal.toLocaleString()}
                 </Text>
-                <Text style={[styles.kpiSub, { color: '#52524C' }]}>
+                <Text style={[styles.kpiSub, { color: '#94A3B8' }]}>
                   รวมสะสม {summary?.total_registered.total.toLocaleString() ?? 0} บัญชี
                 </Text>
               </View>
