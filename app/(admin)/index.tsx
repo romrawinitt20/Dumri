@@ -2398,7 +2398,7 @@ export default function AdminDashboardScreen() {
             {/* 3 Morning Numbers: (1) ยอดเข้าใช้งาน (2) ยอดจบงาน (3) ตัวเลขจำนวนเงิน */}
             <View style={styles.hubMorningRow}>
               <TouchableOpacity
-                style={styles.hubMorningCol}
+                style={[styles.hubMorningCol, { flex: 1.02 }]}
                 onPress={() => {
                   if (canAppUsage) {
                     router.push('/(admin)/app-usage' as any);
@@ -2409,32 +2409,61 @@ export default function AdminDashboardScreen() {
                 }}
                 activeOpacity={0.8}
               >
-                <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งานวันนี้</Text>
-                <Text style={styles.hubMorningVal}>
+                <Text
+                  style={styles.hubMorningLabel}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  ยอดเข้าใช้งานวันนี้
+                </Text>
+                <Text
+                  style={styles.hubMorningVal}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
                   {Number(stats.today_active_users || 0).toLocaleString()}{' '}
                   <Text style={styles.hubMorningUnit}>คน</Text>
                 </Text>
                 <Text style={styles.hubMorningHint}>
-                  เปิด {openShopsCount} ร้าน • ออนไลน์ {onlineRidersCount} ไรเดอร์ ›
+                  {`เปิด ${openShopsCount} ร้าน\nออนไลน์ ${onlineRidersCount} ไรเดอร์ ›`}
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.hubMorningCol}
+                style={[styles.hubMorningCol, { flex: 0.88 }]}
                 onPress={() => canLedger && setShowBreakdownModal(true)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.hubMorningLabel}>ยอดจบงานวันนี้</Text>
-                <Text style={styles.hubMorningVal}>
+                <Text
+                  style={styles.hubMorningLabel}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  ยอดจบงานวันนี้
+                </Text>
+                <Text
+                  style={styles.hubMorningVal}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
                   {stats.today_orders} <Text style={styles.hubMorningUnit}>ออเดอร์</Text>
                 </Text>
-                <Text style={styles.hubMorningHint}>
+                <Text
+                  style={styles.hubMorningHint}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
                   เดือนนี้ {stats.month_orders} รายการ
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.hubMorningCol, { alignItems: 'flex-end' }]}
+                style={[styles.hubMorningCol, { flex: 1.15, alignItems: 'flex-end' }]}
                 onPress={() => {
                   if (!canLedger) return;
                   setRevenueModalPeriod('today');
@@ -2442,15 +2471,32 @@ export default function AdminDashboardScreen() {
                 }}
                 activeOpacity={0.8}
               >
-                <Text style={styles.hubMorningLabel}>รายได้แพลตฟอร์มวันนี้</Text>
-                <Text style={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}>
+                <Text
+                  style={styles.hubMorningLabel}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  รายได้แพลตฟอร์มวันนี้
+                </Text>
+                <Text
+                  style={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
                   ฿
                   {Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
                 </Text>
-                <Text style={styles.hubMorningHint}>
+                <Text
+                  style={styles.hubMorningHint}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
                   หมุนเวียน ฿{Number(stats.today_gmv).toLocaleString()}
                 </Text>
               </TouchableOpacity>
@@ -2461,13 +2507,23 @@ export default function AdminDashboardScreen() {
               onPress={() => router.push('/(admin)/verify' as any)}
               activeOpacity={0.8}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  marginRight: 6,
+                }}
+              >
                 <TabIcon name="shield" size={14} color={MERCHANT_COLORS.goldDark} />
                 <Text style={styles.hubHeroBottomText} numberOfLines={1}>
                   สถานะระบบปกติ • {activeZonePillLabel}
                 </Text>
               </View>
-              <Text style={styles.hubHeroBottomAction}>
+              <Text style={styles.hubHeroBottomAction} numberOfLines={1}>
                 งานรอตรวจ {totalVerifyPending} รายการ ›
               </Text>
             </TouchableOpacity>
@@ -2507,52 +2563,78 @@ export default function AdminDashboardScreen() {
                     { backgroundColor: stripBgColor, borderColor: stripBorderColor },
                   ]}
                 >
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        flex: 1,
+                        minWidth: 0,
+                      }}
+                    >
                       <View style={[styles.watchdogLiveDot, { backgroundColor: dotColor }]} />
                       <Text
                         style={[
                           styles.watchdogStripTitle,
-                          { color: isCritical ? '#991B1B' : isWarning ? '#92400E' : '#14532D' },
+                          {
+                            flex: 1,
+                            flexShrink: 1,
+                            color: isCritical ? '#991B1B' : isWarning ? '#92400E' : '#14532D',
+                          },
                         ]}
                         numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.84}
                       >
                         {titleText}
                       </Text>
                     </View>
-                    <Text style={styles.watchdogStripSub} numberOfLines={1}>
-                      {subText}
-                    </Text>
+                    <View style={[styles.watchdogStripActions, { flexShrink: 0 }]}>
+                      <TouchableOpacity
+                        style={[
+                          styles.watchdogScanBtn,
+                          triggeringWatchdog && { opacity: 0.6 },
+                        ]}
+                        onPress={() => void handleTriggerWatchdogNow()}
+                        disabled={triggeringWatchdog}
+                        activeOpacity={0.8}
+                        accessibilityLabel="สั่งตรวจระบบสดเดี๋ยวนี้"
+                      >
+                        <Text style={styles.watchdogScanBtnText}>
+                          {triggeringWatchdog ? '⏳ ตรวจ...' : '🔄 ตรวจสด'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.watchdogOpenBtn}
+                        onPress={() => {
+                          setShowWatchdogModal(true);
+                          void CloudWatchdogService.getStatus()
+                            .then(setWatchdogStatus)
+                            .catch(() => {});
+                        }}
+                        activeOpacity={0.8}
+                        accessibilityLabel="เปิดศูนย์ควบคุมยามเฝ้าระบบ 24 ชม."
+                      >
+                        <Text style={styles.watchdogOpenBtnText}>จัดการ ›</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                  <View style={styles.watchdogStripActions}>
-                    <TouchableOpacity
-                      style={[
-                        styles.watchdogScanBtn,
-                        triggeringWatchdog && { opacity: 0.6 },
-                      ]}
-                      onPress={() => void handleTriggerWatchdogNow()}
-                      disabled={triggeringWatchdog}
-                      activeOpacity={0.8}
-                      accessibilityLabel="สั่งตรวจระบบสดเดี๋ยวนี้"
-                    >
-                      <Text style={styles.watchdogScanBtnText}>
-                        {triggeringWatchdog ? '⏳ ตรวจ...' : '🔄 ตรวจสด'}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.watchdogOpenBtn}
-                      onPress={() => {
-                        setShowWatchdogModal(true);
-                        void CloudWatchdogService.getStatus()
-                          .then(setWatchdogStatus)
-                          .catch(() => {});
-                      }}
-                      activeOpacity={0.8}
-                      accessibilityLabel="เปิดศูนย์ควบคุมยามเฝ้าระบบ 24 ชม."
-                    >
-                      <Text style={styles.watchdogOpenBtnText}>จัดการ ›</Text>
-                    </TouchableOpacity>
-                  </View>
+                  <Text
+                    style={styles.watchdogStripSub}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.84}
+                  >
+                    {subText}
+                  </Text>
                 </View>
               );
             })()}
@@ -2580,7 +2662,12 @@ export default function AdminDashboardScreen() {
                       </View>
                     ) : null}
                   </View>
-                  <Text style={styles.hubTileLabel} numberOfLines={2}>
+                  <Text
+                    style={styles.hubTileLabel}
+                    numberOfLines={2}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.84}
+                  >
                     {tile.label}
                   </Text>
                 </TouchableOpacity>
@@ -6116,6 +6203,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#B45309',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   historyTime: {
     fontSize: 10,
@@ -6732,6 +6822,9 @@ const styles = StyleSheet.create({
   orderCustomerText: {
     fontSize: 11,
     color: '#334155',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   orderRiderText: {
     fontSize: 11,
@@ -7246,6 +7339,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#0F172A',
     marginBottom: 8,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   subSectionHint: {
     fontSize: 11,
@@ -7288,6 +7384,9 @@ const styles = StyleSheet.create({
   weekMetricLabel: {
     fontSize: 10,
     color: '#475569',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 6,
   },
   weekMetricVal: {
     fontSize: 11,
@@ -8318,13 +8417,14 @@ const styles = StyleSheet.create({
   hubMorningRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.1)',
   },
   hubMorningCol: {
     flex: 1,
+    minWidth: 0,
   },
   hubMorningLabel: {
     fontSize: 11.5,
@@ -8344,6 +8444,7 @@ const styles = StyleSheet.create({
   },
   hubMorningHint: {
     fontSize: 11,
+    lineHeight: 15,
     color: '#94A3B8',
     marginTop: 3,
     ...makeFontStyle('500'),
@@ -8356,11 +8457,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   hubHeroBottomText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     color: '#CBD5E1',
     ...makeFontStyle('600'),
   },
   hubHeroBottomAction: {
+    flexShrink: 0,
     fontSize: 12,
     color: MERCHANT_COLORS.gold,
     ...makeFontStyle('800'),
@@ -8381,7 +8485,7 @@ const styles = StyleSheet.create({
     width: '25%',
     alignItems: 'center',
     paddingVertical: 11,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   hubTileBox: {
     width: 48,
@@ -8461,9 +8565,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 6,
   },
   watchdogLiveDot: {
     width: 8,
@@ -8653,6 +8757,9 @@ const styles = StyleSheet.create({
   watchdogCapLabel: {
     fontSize: 12,
     color: '#334155',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('600', 'thai'),
   },
   watchdogCapVal: {

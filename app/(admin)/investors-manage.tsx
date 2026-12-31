@@ -1874,6 +1874,9 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontSize: 11.5,
     fontWeight: '600',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   expBreakdownAmt: {
     color: '#DC2626',

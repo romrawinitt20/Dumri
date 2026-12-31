@@ -760,6 +760,7 @@ const styles = StyleSheet.create({
   widthLabel: {
     fontSize: 12,
     color: '#475569',
+    flexShrink: 1,
     ...makeFontStyle('700'),
   },
   widthPill: {

@@ -973,9 +973,10 @@ export default function RiderWalletScreen() {
         <DumriHeaderLogo
           pageTitle="กระเป๋าเงินไรเดอร์"
           pageSubtitle={`${profile?.full_name || 'ไรเดอร์ DUMRI'} (ไรเดอร์)`}
+          style={{ flex: 1, minWidth: 0 }}
         />
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <ScreenGuideHelpButton app="rider" topic="rider_wallets" compact />
           <TouchableOpacity
             style={styles.refreshBtn}
@@ -2602,6 +2603,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#64748B',
     fontWeight: '600',
+    flexShrink: 1,
   },
   modalOverlay: {
     flex: 1,
@@ -2823,10 +2825,15 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '900',
     color: '#0F172A',
+    flexShrink: 0,
   },
   withdrawalAccountText: {
     fontSize: 11,
     color: '#64748B',
+    flex: 1,
+    flexShrink: 1,
+    marginLeft: 8,
+    textAlign: 'right',
   },
   completedRefBanner: {
     marginTop: 8,

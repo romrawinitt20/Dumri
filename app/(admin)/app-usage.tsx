@@ -116,13 +116,13 @@ export default function AppUsageReportScreen() {
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
         )}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <DumriHeaderLogo
             pageTitle="รายงานคนเข้าใช้งาน 3 แอป"
             pageSubtitle="ข้อมูลจริงจากระบบ • ลูกค้า / ไรเดอร์ / ร้านค้า"
           />
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <TouchableOpacity
             style={{
               backgroundColor: '#E0F2FE',

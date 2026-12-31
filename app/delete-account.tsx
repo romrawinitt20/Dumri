@@ -108,8 +108,9 @@ export default function PublicDeleteAccountScreen() {
         <DumriHeaderLogo
           pageTitle="ขอลบบัญชี & ข้อมูลส่วนบุคคล"
           pageSubtitle="DUMRI PDPA & Google Play Account Deletion"
+          style={{ flex: 1, minWidth: 0 }}
         />
-        <View style={{ width: 58 }} />
+        <View style={{ width: 8 }} />
       </View>
 
       <KeyboardAvoidingView

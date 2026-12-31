@@ -693,7 +693,7 @@ export default function RiderProfileScreen() {
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, marginRight: 8 }}>
           <TouchableOpacity
             style={styles.backBtn}
             onPress={() => {
@@ -711,10 +711,11 @@ export default function RiderProfileScreen() {
           <DumriHeaderLogo
             pageTitle="โปรไฟล์ไรเดอร์"
             pageSubtitle="ข้อมูลผู้ขับขี่, ยานพาหนะ และบัญชีรับเงิน"
+            style={{ flex: 1, minWidth: 0 }}
           />
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <ScreenGuideHelpButton app="rider" topic="rider_profile_kyc" compact />
           <TouchableOpacity
             style={styles.refreshBtn}
@@ -3428,6 +3429,9 @@ const styles = StyleSheet.create({
   vehicleInfoLabel: {
     color: '#64748B',
     fontSize: 12,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   vehicleInfoVal: {
     color: '#0F172A',

@@ -107,7 +107,7 @@ export default function InvestorDailyReportScreen() {
               ? `โหมดตัวอย่างผู้ถือหุ้น #${previewUserId} • คำนวณสด`
               : 'มุมมองอ่านอย่างเดียว • คำนวณสด'
           }
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         />
         <View style={styles.headerActions}>
           <TouchableOpacity
@@ -249,15 +249,34 @@ export default function InvestorDailyReportScreen() {
                 <View style={styles.metricsGrid}>
                   <View style={styles.metricBox}>
                     <Text style={styles.metricLabel}>รายรับแพลตฟอร์ม</Text>
-                    <Text style={styles.metricVal}>{formatBaht(row.gross_revenue)}</Text>
+                    <Text
+                      style={styles.metricVal}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
+                      {formatBaht(row.gross_revenue)}
+                    </Text>
                   </View>
                   <View style={styles.metricBox}>
                     <Text style={styles.metricLabel}>รายรับหลัง VAT</Text>
-                    <Text style={styles.metricVal}>{formatBaht(row.revenue_ex_vat)}</Text>
+                    <Text
+                      style={styles.metricVal}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
+                      {formatBaht(row.revenue_ex_vat)}
+                    </Text>
                   </View>
                   <View style={styles.metricBox}>
                     <Text style={styles.metricLabel}>รายจ่ายระบบ</Text>
-                    <Text style={[styles.metricVal, { color: '#DC2626' }]}>
+                    <Text
+                      style={[styles.metricVal, { color: '#DC2626' }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
+                    >
                       -{formatBaht(row.operating_expenses)}
                     </Text>
                   </View>
@@ -268,6 +287,9 @@ export default function InvestorDailyReportScreen() {
                         styles.metricVal,
                         { color: isPositive ? '#15803D' : '#DC2626' },
                       ]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
                     >
                       {formatBaht(row.net_profit_before_reserve)}
                     </Text>
@@ -310,6 +332,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   iconBtn: {
     padding: 7,
@@ -464,6 +487,9 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 14.5,
     fontWeight: '900',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   ordersPill: {
     backgroundColor: '#FEF9C3',
@@ -515,10 +541,14 @@ const styles = StyleSheet.create({
     color: '#065F46',
     fontSize: 12.5,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   dayDividendVal: {
     color: '#047857',
     fontSize: 15,
     fontWeight: '900',
+    flexShrink: 0,
   },
 });

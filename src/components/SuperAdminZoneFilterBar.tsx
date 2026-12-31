@@ -66,7 +66,8 @@ export function SuperAdminZoneFilterBar({
   summaryText,
   compact = false,
 }: Props) {
-  const { height: winHeight } = useWindowDimensions();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const isCompactMobile = winWidth < 430;
   const dropdownCardMaxHeight = Math.max(360, Math.round(winHeight * 0.82));
   const dropdownScrollMaxHeight = Math.max(240, Math.round(winHeight * 0.56));
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -126,7 +127,7 @@ export function SuperAdminZoneFilterBar({
     >
       <View style={styles.mainRow}>
         {/* Left: Active Scope & Summary */}
-        <View style={styles.leftInfoBlock}>
+        <View style={[styles.leftInfoBlock, isCompactMobile && styles.leftInfoBlockCompact]}>
           <View style={styles.badgeRow}>
             <TabIcon
               name="mapPin"
@@ -148,7 +149,7 @@ export function SuperAdminZoneFilterBar({
         </View>
 
         {/* Right: Clean Dropdown & Unlock Button */}
-        <View style={styles.rightActionsRow}>
+        <View style={[styles.rightActionsRow, isCompactMobile && styles.rightActionsRowCompact]}>
           {isFiltered && (
             <TouchableOpacity
               style={styles.resetBtn}
@@ -161,7 +162,11 @@ export function SuperAdminZoneFilterBar({
 
           {/* Sleek Dropdown Trigger */}
           <TouchableOpacity
-            style={[styles.dropdownBtn, isFiltered && styles.dropdownBtnActive]}
+            style={[
+              styles.dropdownBtn,
+              !isCompactMobile && styles.dropdownBtnWide,
+              isFiltered && styles.dropdownBtnActive,
+            ]}
             onPress={() => setDropdownOpen(true)}
             activeOpacity={0.85}
           >
@@ -407,13 +412,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
     flexWrap: 'wrap',
   },
   leftInfoBlock: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
     gap: 2,
+  },
+  leftInfoBlockCompact: {
+    minWidth: '100%',
   },
   badgeRow: {
     flexDirection: 'row',
@@ -425,6 +433,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     flex: 1,
+    flexShrink: 1,
   },
   scopeTitleActive: {
     color: '#92400E',
@@ -437,7 +446,12 @@ const styles = StyleSheet.create({
   rightActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  rightActionsRowCompact: {
+    width: '100%',
   },
   resetBtn: {
     backgroundColor: '#FEF2F2',
@@ -446,6 +460,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 8,
+    flexShrink: 0,
   },
   resetBtnText: {
     color: '#B91C1C',
@@ -453,21 +468,26 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   dropdownBtn: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
     gap: 6,
-    maxWidth: 240,
     shadowColor: '#000000',
     shadowOpacity: 0.05,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
     elevation: 1,
+  },
+  dropdownBtnWide: {
+    maxWidth: 240,
   },
   dropdownBtnActive: {
     backgroundColor: '#FEF9C3',
@@ -480,21 +500,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1E293B',
+    flex: 1,
     flexShrink: 1,
   },
   dropdownChevron: {
     fontSize: 12,
     fontWeight: '800',
     color: '#64748B',
+    flexShrink: 0,
   },
   unlockBtn: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#D97706',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
-    gap: 6,
+    gap: 5,
     shadowColor: '#D97706',
     shadowOpacity: 0.25,
     shadowRadius: 4,

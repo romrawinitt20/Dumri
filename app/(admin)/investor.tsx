@@ -106,6 +106,7 @@ export default function InvestorDividendHomeScreen() {
         <DumriHeaderLogo
           pageTitle="ปันผลของฉัน"
           pageSubtitle="พอร์ตผู้ลงทุน • เรียลไทม์"
+          style={{ flex: 1, minWidth: 0 }}
         />
         <View style={styles.headerActions}>
           <View style={styles.liveBadge}>
@@ -270,7 +271,9 @@ export default function InvestorDividendHomeScreen() {
                 </View>
               </View>
 
-              <Text style={styles.heroLabel}>ยอดเงินปันผลสุทธิเบื้องต้น (ยังไม่โอนจ่ายทันที • รายวัน/รายเดือน/รายปี)</Text>
+              <Text style={styles.heroLabel}>
+                {'ยอดเงินปันผลสุทธิเบื้องต้น\n(ยังไม่โอนจ่ายทันที • รายวัน / รายเดือน / รายปี)'}
+              </Text>
               <Text style={styles.heroAmount}>{formatBaht(summary.investor_net_dividend)}</Text>
               <Text style={styles.heroDateRange}>
                 ช่วงข้อมูล: {data.period.start_date} ถึง {data.period.end_date}
@@ -281,20 +284,60 @@ export default function InvestorDividendHomeScreen() {
 
               <View style={styles.heroMetricsRow}>
                 <View style={styles.heroMetricItem}>
-                  <Text style={styles.heroMetricLabel}>ออเดอร์สำเร็จ</Text>
-                  <Text style={styles.heroMetricValue}>
+                  <Text
+                    style={styles.heroMetricLabel}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
+                    ออเดอร์สำเร็จ
+                  </Text>
+                  <Text
+                    style={styles.heroMetricValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
                     {Number(summary.orders_count || 0).toLocaleString('en-US')} งาน
                   </Text>
                 </View>
                 <View style={styles.heroMetricDivider} />
                 <View style={styles.heroMetricItem}>
-                  <Text style={styles.heroMetricLabel}>รายรับหลัง VAT</Text>
-                  <Text style={styles.heroMetricValue}>{formatBaht(summary.revenue_ex_vat)}</Text>
+                  <Text
+                    style={styles.heroMetricLabel}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
+                    รายรับหลัง VAT
+                  </Text>
+                  <Text
+                    style={styles.heroMetricValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
+                    {formatBaht(summary.revenue_ex_vat)}
+                  </Text>
                 </View>
                 <View style={styles.heroMetricDivider} />
                 <View style={styles.heroMetricItem}>
-                  <Text style={styles.heroMetricLabel}>รายจ่ายระบบจริง</Text>
-                  <Text style={styles.heroMetricValue}>{formatBaht(summary.operating_expenses)}</Text>
+                  <Text
+                    style={styles.heroMetricLabel}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
+                    รายจ่ายระบบจริง
+                  </Text>
+                  <Text
+                    style={styles.heroMetricValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
+                    {formatBaht(summary.operating_expenses)}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -434,7 +477,8 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   liveBadge: {
     flexDirection: 'row',
@@ -598,6 +642,7 @@ const styles = StyleSheet.create({
   heroLabel: {
     color: '#CBD5E1',
     fontSize: 12,
+    lineHeight: 17,
     fontWeight: '600',
     marginTop: 6,
   },
@@ -622,6 +667,8 @@ const styles = StyleSheet.create({
   },
   heroMetricItem: {
     flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
     alignItems: 'center',
     gap: 2,
   },
@@ -715,11 +762,15 @@ const styles = StyleSheet.create({
     color: '#065F46',
     fontSize: 13.5,
     fontWeight: '900',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   netBannerVal: {
     color: '#047857',
     fontSize: 18,
     fontWeight: '900',
+    flexShrink: 0,
   },
   noteCard: {
     backgroundColor: '#FFFBEB',

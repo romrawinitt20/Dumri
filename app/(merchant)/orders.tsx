@@ -2281,6 +2281,9 @@ const styles = StyleSheet.create({
   orderNoText: {
     fontSize: 20,
     color: MERCHANT_COLORS.textPrimary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('900'),
   },
   statusPill: {
@@ -2464,6 +2467,9 @@ const styles = StyleSheet.create({
   detailOrderNo: {
     fontSize: 22,
     color: MERCHANT_COLORS.textPrimary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('900'),
   },
   detailStatusRight: {
@@ -2591,25 +2597,34 @@ const styles = StyleSheet.create({
   summaryLabel: {
     fontSize: 13,
     color: MERCHANT_COLORS.textSecondary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   summaryValue: {
     fontSize: 13,
     color: MERCHANT_COLORS.textPrimary,
+    flexShrink: 0,
     ...makeFontStyle('700'),
   },
   summaryDeduction: {
     fontSize: 13,
     color: MERCHANT_COLORS.red,
+    flexShrink: 0,
     ...makeFontStyle('700'),
   },
   summaryNetLabel: {
     fontSize: 15,
     color: MERCHANT_COLORS.textPrimary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800'),
   },
   summaryNetValue: {
     fontSize: 17,
     color: MERCHANT_COLORS.goldDark,
+    flexShrink: 0,
     ...makeFontStyle('900'),
   },
   otherInfoHeader: {
@@ -2627,6 +2642,9 @@ const styles = StyleSheet.create({
   infoMetaLabel: {
     fontSize: 13,
     color: MERCHANT_COLORS.textMuted,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   infoMetaValue: {
     fontSize: 13,

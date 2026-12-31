@@ -1797,9 +1797,9 @@ export default function AdminVerifyScreen() {
         <DumriHeaderLogo
           pageTitle="ตรวจสอบ & อนุมัติ"
           pageSubtitle={adminAccess ? `${getAdminSubRoleLabel(adminAccess.sub_role)} • ${formatAdminAreaScope(adminAccess.area_scope)}` : 'ตรวจสอบข้อมูลละเอียด'}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0 }}>
           {verifySnapshot && totalUnseenWithLaundry > 0 && (
             <TouchableOpacity
               onPress={async () => {
@@ -1821,8 +1821,8 @@ export default function AdminVerifyScreen() {
             <TouchableOpacity
               onPress={() => router.push('/(admin)/community-sos' as any)}
               style={{
-                paddingHorizontal: 9,
-                paddingVertical: 7,
+                paddingHorizontal: 8,
+                paddingVertical: 6,
                 borderRadius: 10,
                 backgroundColor: '#FEF2F2',
                 borderWidth: 1,
@@ -1834,14 +1834,14 @@ export default function AdminVerifyScreen() {
               activeOpacity={0.8}
               accessibilityLabel="ศูนย์ SOS & ชุมชน"
             >
-              <Text style={{ fontSize: 12, fontWeight: '800', color: '#DC2626' }}>🆘 SOS/ชุมชน</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#DC2626' }}>🆘 SOS/ชุมชน</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity
             onPress={() => router.push('/(admin)/policy-guide' as any)}
             style={{
-              paddingHorizontal: 9,
-              paddingVertical: 7,
+              paddingHorizontal: 8,
+              paddingVertical: 6,
               borderRadius: 10,
               backgroundColor: '#E0F2FE',
               borderWidth: 1,
@@ -1854,7 +1854,7 @@ export default function AdminVerifyScreen() {
             activeOpacity={0.8}
           >
             <TabIcon name="book" size={14} color="#0369A1" />
-            <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>กฎ</Text>
+            <Text style={{ color: '#0369A1', fontSize: 11.5, fontWeight: '800' }}>กฎ</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => {
@@ -5904,6 +5904,9 @@ const styles = StyleSheet.create({
     color: '#C2410C',
     fontSize: 12,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   rejectionNoticeTime: {
     color: '#475569',
@@ -6095,6 +6098,9 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   wdAmountValue: {
     color: '#0F172A',
@@ -6165,6 +6171,9 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 15,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   amountText: {
     color: '#0F172A',
@@ -7106,6 +7115,9 @@ const styles = StyleSheet.create({
   exportSnapshotKey: {
     fontSize: 12,
     color: '#475569',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   exportSnapshotVal: {
     fontSize: 12,

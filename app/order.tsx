@@ -3532,6 +3532,9 @@ const styles = StyleSheet.create({
   riderMapTitle: {
     fontSize: 13.5,
     color: '#0A0A0A',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800', 'thai'),
   },
   liveTrackingPulse: {
@@ -3830,6 +3833,9 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('700', 'thai'),
   },
   callLink: {
@@ -4252,11 +4258,15 @@ const styles = StyleSheet.create({
   priceLabel: {
     color: '#52524C',
     fontSize: 13.5,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('500', 'thai'),
   },
   priceVal: {
     color: '#0A0A0A',
     fontSize: 14,
+    flexShrink: 0,
     ...makeFontStyle('700', 'thai'),
   },
   priceTotalRow: {
@@ -4271,11 +4281,15 @@ const styles = StyleSheet.create({
   priceTotalLabel: {
     color: '#0A0A0A',
     fontSize: 16,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800', 'thai'),
   },
   priceTotalVal: {
     color: '#0A0A0A',
     fontSize: 21,
+    flexShrink: 0,
     ...makeFontStyle('900', 'thai'),
   },
   paymentMethodRow: {

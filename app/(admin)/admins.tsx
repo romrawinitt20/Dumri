@@ -612,7 +612,7 @@ export default function AdminManagementScreen() {
               ? 'Super Admin • สร้าง/ลบแอดมิน Support Super-Admin และตั้งค่าระบบ'
               : `Support Super-Admin • ${adminAccess ? formatAdminAreaScope(adminAccess.area_scope) : ''}`
           }
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         />
         <View style={styles.headerActions}>
           <TouchableOpacity
@@ -1483,7 +1483,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: { color: '#0F172A', fontSize: 18, ...makeFontStyle('900') },
   headerSub: { color: '#475569', fontSize: 12, marginTop: 2, ...makeFontStyle('500') },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
   iconBtn: {
     width: 38,
     height: 38,
@@ -1608,6 +1608,9 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontSize: 12,
     fontWeight: '600',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   feeItemValue: {
     color: '#B45309',
@@ -1746,7 +1749,7 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   auditTop: { flexDirection: 'row', justifyContent: 'space-between' },
-  auditAction: { color: '#0369A1', fontSize: 11, ...makeFontStyle('800', 'inter') },
+  auditAction: { color: '#0369A1', fontSize: 11, flex: 1, flexShrink: 1, marginRight: 8, ...makeFontStyle('800', 'inter') },
   auditTime: { color: '#64748B', fontSize: 11 },
   auditDetail: { color: '#475569', fontSize: 12 },
   auditSummary: { color: '#334155', fontSize: 11 },

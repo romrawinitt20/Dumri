@@ -8,6 +8,7 @@ import {
   StyleProp,
   ViewStyle,
   ImageStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -106,44 +107,55 @@ export function DumriHeaderLogo({
   theme = 'light',
 }: DumriHeaderLogoProps) {
   const mourningMode = useMourningLogoMode();
+  const { width } = useWindowDimensions();
+  const isCompactMobile = width < 430;
+  const stackCompact = isCompactMobile && Boolean(pageTitle || pageSubtitle);
   const isLight = theme === 'light';
+  const logoHeight = stackCompact ? Math.min(badgeSize, 22) : badgeSize;
+
   const content = (
-    <View style={[styles.brandContainer, style]}>
+    <View
+      style={[
+        styles.brandContainer,
+        stackCompact && styles.brandContainerStacked,
+        !onPress ? style : styles.brandContainerInner,
+      ]}
+    >
       {/* Official Dumri Logo Image (Image 2) */}
-      <DumriLogoImage height={badgeSize} />
+      <DumriLogoImage height={logoHeight} />
 
       {(pageTitle || pageSubtitle) ? (
-        <View style={styles.textColumn}>
-          <View style={styles.titleRow}>
-            {pageTitle ? (
-              <>
-                {showDot && (
-                  <Text
-                    style={[
-                      styles.brandDivider,
-                      mourningMode && styles.brandDividerMourning,
-                    ]}
-                  >
-                    •
-                  </Text>
-                )}
+        <View style={[styles.textColumn, stackCompact && styles.textColumnStacked]}>
+          {pageTitle ? (
+            <View style={styles.titleRow}>
+              {!stackCompact && showDot && (
                 <Text
                   style={[
-                    styles.pageTitle,
-                    isLight && styles.pageTitleLight,
+                    styles.brandDivider,
+                    mourningMode && styles.brandDividerMourning,
                   ]}
-                  numberOfLines={1}
                 >
-                  {pageTitle}
+                  •
                 </Text>
-              </>
-            ) : null}
-          </View>
+              )}
+              <Text
+                style={[
+                  styles.pageTitle,
+                  stackCompact && styles.pageTitleCompact,
+                  isLight && styles.pageTitleLight,
+                ]}
+                numberOfLines={1}
+              >
+                {pageTitle}
+              </Text>
+            </View>
+          ) : null}
 
-          {pageSubtitle ? (
+          {pageSubtitle && (!stackCompact || !pageTitle) ? (
             <Text
               style={[
                 styles.pageSubtitle,
+                stackCompact && styles.pageSubtitleCompact,
                 isLight && styles.pageSubtitleLight,
               ]}
               numberOfLines={1}
@@ -158,7 +170,11 @@ export function DumriHeaderLogo({
 
   if (onPress) {
     return (
-      <TouchableOpacity activeOpacity={0.8} onPress={onPress}>
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={onPress}
+        style={[styles.brandTouchable, style]}
+      >
         {content}
       </TouchableOpacity>
     );
@@ -228,12 +244,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    minWidth: 0,
     marginRight: 8,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   backBtn: {
     marginRight: 10,
@@ -251,10 +269,22 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '900',
   },
+  brandTouchable: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
   brandContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 1,
+    minWidth: 0,
+  },
+  brandContainerInner: {
+    maxWidth: '100%',
+  },
+  brandContainerStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
   },
   logoBadge: {
     backgroundColor: '#F5B800',
@@ -273,11 +303,17 @@ const styles = StyleSheet.create({
   },
   textColumn: {
     flexShrink: 1,
+    minWidth: 0,
+  },
+  textColumnStacked: {
+    marginTop: 2,
+    width: '100%',
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'nowrap',
+    minWidth: 0,
   },
   brandTitle: {
     fontSize: 18,
@@ -300,6 +336,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     flexShrink: 1,
   },
+  pageTitleCompact: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
   pageTitleLight: {
     color: '#0F172A',
   },
@@ -307,6 +347,9 @@ const styles = StyleSheet.create({
     color: '#A8A59D',
     fontSize: 10,
     marginTop: 1,
+  },
+  pageSubtitleCompact: {
+    fontSize: 10.5,
   },
   pageSubtitleLight: {
     color: '#52524C',

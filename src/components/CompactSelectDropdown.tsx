@@ -113,7 +113,12 @@ export function CompactSelectDropdown<T = string | number>({
           {selectedOption?.icon ? (
             <Text style={styles.prefixIcon}>{selectedOption.icon}</Text>
           ) : null}
-          <Text style={styles.triggerText} numberOfLines={1}>
+          <Text
+            style={styles.triggerText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.84}
+          >
             {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </Text>
         </View>
@@ -309,7 +314,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#CBD5E1',
     borderRadius: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: 11,
     paddingVertical: 12,
     shadowColor: '#000000',
     shadowOpacity: 0.04,
@@ -335,23 +340,26 @@ const styles = StyleSheet.create({
   triggerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     flex: 1,
-    marginRight: 8,
+    minWidth: 0,
+    marginRight: 6,
   },
   prefixIcon: {
     fontSize: 16,
   },
   triggerText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
     color: '#0F172A',
+    flex: 1,
     flexShrink: 1,
   },
   chevron: {
     fontSize: 14,
     fontWeight: '800',
     color: '#64748B',
+    flexShrink: 0,
   },
   modalOverlay: {
     flex: 1,

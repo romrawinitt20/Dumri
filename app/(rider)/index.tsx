@@ -1524,9 +1524,9 @@ export default function RiderHomeScreen() {
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <DumriHeaderLogo pageTitle="รับงานไรเดอร์" />
+        <DumriHeaderLogo pageTitle="รับงานไรเดอร์" style={{ flex: 1, minWidth: 0 }} />
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {/* Rider Auto-detected Location Button */}
           <TouchableOpacity
             style={styles.locationButton}
@@ -3352,6 +3352,9 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     color: '#0F172A',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   refreshLink: {
     fontSize: 13,
@@ -3682,7 +3685,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: 18,
-    maxWidth: 165,
+    maxWidth: 138,
     overflow: 'hidden',
   },
   gpsPulseDot: {
@@ -3841,6 +3844,9 @@ const styles = StyleSheet.create({
   gpsDetailLabel: {
     fontSize: 13,
     color: '#64748B',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   gpsDetailValue: {
     fontSize: 14,
@@ -4140,6 +4146,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: '#0F172A',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   switcherActiveBadge: {
     backgroundColor: '#DCFCE7',

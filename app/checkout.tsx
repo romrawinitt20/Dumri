@@ -2300,16 +2300,23 @@ const styles = StyleSheet.create({
   summaryLabel: {
     fontSize: 14.5,
     color: '#4B5563',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('500'),
   },
   summaryVal: {
     fontSize: 15,
     color: '#111827',
+    flexShrink: 0,
     ...makeFontStyle('700'),
   },
   totalLabel: {
     fontSize: 16,
     color: '#111827',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800'),
   },
   totalVal: {
@@ -2365,6 +2372,9 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     color: '#111827',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800'),
   },
   modalCloseText: {

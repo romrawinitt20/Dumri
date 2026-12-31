@@ -2075,9 +2075,10 @@ export default function RiderActiveJobScreen() {
                 : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} ออเดอร์ (${workloadSlots}/3 งาน)`
               : undefined
           }
+          style={{ flex: 1, minWidth: 0 }}
         />
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <ScreenGuideHelpButton
             app="rider"
             topic={
@@ -4285,6 +4286,9 @@ const styles = StyleSheet.create({
   queueMetaText: {
     color: '#64748B',
     fontSize: 11,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   queueMetaDistance: {
     color: '#B45309',
@@ -4406,6 +4410,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1,
     textTransform: 'uppercase',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   statusBannerTitle: {
     color: '#713F12',
@@ -4778,6 +4785,9 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   photoStatusBadge: {
     paddingHorizontal: 8,
@@ -4873,11 +4883,15 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#854D0E',
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   riderPaymentCollectAmount: {
     fontSize: 16,
     color: '#15803D',
     fontWeight: '900',
+    flexShrink: 0,
   },
   riderPaymentCollectSub: {
     fontSize: 11.5,
@@ -4907,6 +4921,9 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#92400E',
     fontWeight: '900',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   noShowRuleDesc: {
     fontSize: 12,
@@ -5028,6 +5045,9 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
     color: '#15803D',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   gmapsGpsSub: {
     fontSize: 11.5,

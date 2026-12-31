@@ -1575,6 +1575,8 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     overflow: 'hidden',
+    flexShrink: 1,
+    marginRight: 8,
   },
   gpTierEditSub: {
     color: '#475569',

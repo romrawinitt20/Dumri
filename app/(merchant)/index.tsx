@@ -1068,7 +1068,12 @@ export default function MerchantHomeScreen() {
               {loading || !sessionLoaded ? (
                 <ActivityIndicator size="small" color={MERCHANT_COLORS.gold} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
               ) : can('can_view_insights') ? (
-                <Text style={styles.heroSalesAmount}>
+                <Text
+                  style={styles.heroSalesAmount}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
                   {todaySales.toLocaleString('th-TH', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
@@ -1104,9 +1109,9 @@ export default function MerchantHomeScreen() {
             onPress={() => setQualityModalVisible(true)}
             activeOpacity={0.85}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, marginRight: 8 }}>
               <TabIcon name="shield" size={16} color={MERCHANT_COLORS.gold} />
-              <Text style={styles.heroQualityLabel}>คะแนนคุณภาพของร้าน</Text>
+              <Text style={styles.heroQualityLabel} numberOfLines={1}>คะแนนคุณภาพของร้าน</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <View style={styles.qualityDot} />
@@ -1170,7 +1175,12 @@ export default function MerchantHomeScreen() {
                     </View>
                   ) : null}
                 </View>
-                <Text style={styles.hubTileLabel} numberOfLines={2}>
+                <Text
+                  style={styles.hubTileLabel}
+                  numberOfLines={2}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.84}
+                >
                   {tile.label}
                 </Text>
               </TouchableOpacity>
@@ -1591,6 +1601,7 @@ const styles = StyleSheet.create({
   heroQualityLabel: {
     fontSize: 13,
     color: '#F8FAFC',
+    flexShrink: 1,
     ...makeFontStyle('700'),
   },
   qualityDot: {
@@ -1833,6 +1844,9 @@ const styles = StyleSheet.create({
   qualityStatLabel: {
     fontSize: 13,
     color: MERCHANT_COLORS.textSecondary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('600'),
   },
   qualityStatVal: {

@@ -109,7 +109,7 @@ export default function InvestorIncomeExpenseSummaryScreen() {
               ? `โหมดตัวอย่างผู้ถือหุ้น #${previewUserId} • อ่านอย่างเดียว`
               : 'ข้อมูลงบจริงระบบ • อ่านอย่างเดียว'
           }
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         />
         <View style={styles.headerActions}>
           <TouchableOpacity
@@ -364,6 +364,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   iconBtn: {
     padding: 7,
@@ -505,12 +506,16 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     color: '#334155',
     fontSize: 12.5,
     fontWeight: '600',
   },
   rowLabelBold: {
     flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
@@ -519,11 +524,13 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 0,
   },
   rowValBold: {
     color: '#0F172A',
     fontSize: 13.5,
     fontWeight: '900',
+    flexShrink: 0,
   },
   divider: {
     height: 1,
@@ -559,6 +566,7 @@ const styles = StyleSheet.create({
     color: '#DC2626',
     fontSize: 13.5,
     fontWeight: '800',
+    flexShrink: 0,
   },
   highlightGreen: {
     flexDirection: 'row',
@@ -574,11 +582,15 @@ const styles = StyleSheet.create({
     color: '#065F46',
     fontSize: 13,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   highlightGreenVal: {
     color: '#047857',
     fontSize: 14.5,
     fontWeight: '900',
+    flexShrink: 0,
   },
   highlightRed: {
     flexDirection: 'row',
@@ -594,11 +606,15 @@ const styles = StyleSheet.create({
     color: '#991B1B',
     fontSize: 13,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   highlightRedVal: {
     color: '#DC2626',
     fontSize: 14.5,
     fontWeight: '900',
+    flexShrink: 0,
   },
   highlightGold: {
     flexDirection: 'row',
@@ -614,10 +630,14 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13.5,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   highlightGoldVal: {
     color: '#F5B800',
     fontSize: 17,
     fontWeight: '900',
+    flexShrink: 0,
   },
 });

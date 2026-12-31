@@ -999,16 +999,16 @@ export default function AdminLedgerScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
       <View style={styles.header}>
-        <DumriHeaderLogo pageTitle="บัญชี & การเงิน" />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <DumriHeaderLogo pageTitle="บัญชี & การเงิน" style={{ flex: 1, minWidth: 0 }} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <TouchableOpacity
             onPress={() => router.push('/(admin)/policy-guide' as any)}
             style={{
               backgroundColor: '#E0F2FE',
               borderWidth: 1,
               borderColor: '#7DD3FC',
-              paddingHorizontal: 10,
-              paddingVertical: 7,
+              paddingHorizontal: 8,
+              paddingVertical: 6,
               borderRadius: 10,
               flexDirection: 'row',
               alignItems: 'center',
@@ -1018,7 +1018,7 @@ export default function AdminLedgerScreen() {
             activeOpacity={0.82}
           >
             <TabIcon name="book" size={14} color="#0369A1" />
-            <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>กฎเคลม</Text>
+            <Text style={{ color: '#0369A1', fontSize: 11.5, fontWeight: '800' }}>กฎเคลม</Text>
           </TouchableOpacity>
           {adminAccess?.sub_role === 'super_admin' && (
             <TouchableOpacity
@@ -1306,7 +1306,7 @@ export default function AdminLedgerScreen() {
 
             {/* Platform Fees */}
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>• ค่าธรรมเนียมระบบรวม (ลูกค้า 2฿ + ร้านค้า 2฿ = 4฿/ออเดอร์):</Text>
+              <Text style={styles.summaryLabel}>• ค่าธรรมเนียมระบบรวม (ลูกค้า + ร้านค้า):</Text>
               <Text style={styles.summaryVal}>
                 {(yearSummary?.total_platform_fee || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
@@ -3539,8 +3539,8 @@ const styles = StyleSheet.create({
   feeSettingsHeaderBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
+    gap: 4,
+    paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: '#FFFFFF',
@@ -3549,7 +3549,7 @@ const styles = StyleSheet.create({
   },
   feeSettingsHeaderBtnText: {
     color: '#B45309',
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   safeContainer: {
@@ -3668,12 +3668,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 10,
   },
   yearSelectorTitle: {
     color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   periodStatusPill: {
     paddingHorizontal: 8,
@@ -3748,11 +3752,16 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   grossVal: {
     color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   taxLabel: {
     color: '#EF4444',
@@ -3771,13 +3780,17 @@ const styles = StyleSheet.create({
   },
   summaryValTaxRed: {
     color: '#EF4444',
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '900',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   summaryValNetGreen: {
     color: '#15803D',
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   historySub: {
     color: '#475569',
@@ -3864,12 +3877,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 8,
   },
   summaryLabel: {
     color: '#334155',
     fontSize: 13,
     fontWeight: '600',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   taxSub: {
     color: '#64748B',
@@ -3880,6 +3897,8 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 15,
     fontWeight: '700',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   summaryValPrimary: {
     color: '#B45309',
@@ -4209,6 +4228,9 @@ const styles = StyleSheet.create({
     color: '#B45309',
     fontSize: 16,
     fontWeight: '900',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   verifiedBadge: {
     backgroundColor: '#DCFCE7',
@@ -4779,21 +4801,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 6,
   },
   payoutModalLbl: {
     color: '#64748B',
     fontSize: 12,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   payoutModalVal: {
     color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   payoutModalValBold: {
     color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   payoutModalTotalRow: {
     marginTop: 6,
@@ -4805,10 +4835,15 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   payoutModalTotalVal: {
     fontSize: 15,
     fontWeight: '900',
+    flexShrink: 0,
+    textAlign: 'right',
   },
   closeDetailModalBtn: {
     backgroundColor: '#FACC15',

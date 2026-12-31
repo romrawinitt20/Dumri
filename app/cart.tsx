@@ -1555,11 +1555,15 @@ const styles = StyleSheet.create({
   summaryLabel: {
     fontSize: 13.5,
     color: '#4B5563',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('500'),
   },
   summaryValue: {
     fontSize: 14.5,
     color: '#111827',
+    flexShrink: 0,
     ...makeFontStyle('700'),
   },
   summaryDivider: {
@@ -1576,11 +1580,15 @@ const styles = StyleSheet.create({
   totalLabel: {
     fontSize: 15.5,
     color: '#111827',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800'),
   },
   totalValue: {
     fontSize: 20,
     color: '#111827',
+    flexShrink: 0,
     ...makeFontStyle('900'),
   },
   bottomBar: {

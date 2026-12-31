@@ -543,7 +543,7 @@ export default function AdminComplaintsScreen() {
         <DumriHeaderLogo
           pageTitle="จัดการข้อร้องเรียน"
           pageSubtitle={`${adminAccess ? getAdminSubRoleLabel(adminAccess.sub_role) : 'Admin'} • ${formatAdminAreaScope(adminAccess?.area_scope)}`}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         />
         <View style={styles.headerActions}>
           <TouchableOpacity
@@ -553,7 +553,7 @@ export default function AdminComplaintsScreen() {
                 backgroundColor: '#E0F2FE',
                 borderColor: '#7DD3FC',
                 width: 'auto',
-                paddingHorizontal: 10,
+                paddingHorizontal: 8,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 4,
@@ -573,7 +573,7 @@ export default function AdminComplaintsScreen() {
                   backgroundColor: '#FEF2F2',
                   borderColor: '#FECACA',
                   width: 'auto',
-                  paddingHorizontal: 10,
+                  paddingHorizontal: 8,
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 4,
@@ -1398,7 +1398,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: { color: '#0F172A', fontSize: 18, ...makeFontStyle('900') },
   headerSub: { color: '#C2410C', fontSize: 12, marginTop: 2, ...makeFontStyle('700') },
-  headerActions: { flexDirection: 'row', gap: 8 },
+  headerActions: { flexDirection: 'row', gap: 5, flexShrink: 0 },
   iconBtn: {
     width: 38,
     height: 38,

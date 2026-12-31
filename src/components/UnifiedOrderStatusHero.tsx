@@ -514,7 +514,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
-    maxWidth: '78%',
+    flexShrink: 1,
+    maxWidth: '72%',
   },
   modePillText: {
     color: '#F5B800',
@@ -524,6 +525,7 @@ const styles = StyleSheet.create({
   timeText: {
     color: '#52524C',
     fontSize: 12,
+    flexShrink: 0,
     ...makeFontStyle('600', 'thai'),
   },
   heroRow: {

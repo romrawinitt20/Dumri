@@ -1226,7 +1226,12 @@ export default function MerchantReportsScreen() {
             </View>
 
             <View style={styles.walletAmountRow}>
-              <Text style={styles.walletHeroAmount}>
+              <Text
+                style={styles.walletHeroAmount}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+              >
                 {!hasLoadedWalletRef.current && loading
                   ? 'กำลังโหลด...'
                   : formatMoney(merchantWithdrawable)}
@@ -2133,6 +2138,9 @@ const styles = StyleSheet.create({
   walletHeroLabel: {
     fontSize: 13,
     color: '#CBD5E1',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('600'),
   },
   walletStorePill: {
@@ -2156,6 +2164,9 @@ const styles = StyleSheet.create({
   walletHeroAmount: {
     fontSize: 30,
     color: '#FFFFFF',
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('900'),
   },
   withdrawGoldBtn: {
@@ -2238,6 +2249,9 @@ const styles = StyleSheet.create({
   cardHeaderTitle: {
     fontSize: 15,
     color: MERCHANT_COLORS.textPrimary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
     ...makeFontStyle('800'),
   },
   cardSubTimestamp: {
@@ -2259,6 +2273,9 @@ const styles = StyleSheet.create({
   pendingAmountLabel: {
     fontSize: 14,
     color: MERCHANT_COLORS.textSecondary,
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 8,
   },
   pendingAmountValue: {
     fontSize: 16,
