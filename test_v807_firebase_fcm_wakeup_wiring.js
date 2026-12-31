@@ -165,11 +165,19 @@ test('6. Git working tree never tracks or exposes google-services.json or creden
   assert.ok(!statusOut.includes('credentials/'), 'credentials/ leaked into git status!');
 });
 
-test('7. GitHub Actions Android build workflow fetches GOOGLE_SERVICES_JSON from EAS sensitive env', () => {
+test('7. GitHub Actions Android build workflow uses official eas env:pull and ignores .eas/', () => {
   const yml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build-android-apks.yml'), 'utf8');
   assert.ok(yml.includes('Materialize google-services.json from EAS Environment'), 'Missing EAS env fetch step');
-  assert.ok(yml.includes('GOOGLE_SERVICES_JSON'), 'Workflow must fetch GOOGLE_SERVICES_JSON');
-  assert.ok(yml.includes('includeFileContent: true'), 'Workflow must fetch file content from EAS');
+  assert.ok(yml.includes('eas env:pull'), 'Workflow must use official eas env:pull command');
+  assert.ok(!yml.includes('eas-cli", "build"'), 'Workflow must NOT import private eas-cli/build internals');
+  assert.ok(yml.includes('GOOGLE_SERVICES_JSON'), 'Workflow must read GOOGLE_SERVICES_JSON');
+  assert.ok(yml.includes('fs.copyFileSync(gsSrc, "google-services.json")'), 'Workflow must copy pulled file to google-services.json');
+  assert.ok(yml.includes('fs.rmSync(".eas", { recursive: true, force: true })'), 'Workflow must clean up .eas temp dir');
+
+  const gi = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
+  const ei = fs.readFileSync(path.join(ROOT, '.easignore'), 'utf8');
+  assert.ok(gi.includes('.eas/'), '.gitignore must include .eas/');
+  assert.ok(ei.includes('.eas/'), '.easignore must include .eas/');
 });
 
 console.log(`\nALL ${passed}/${passed} assertions passed in test_v807_firebase_fcm_wakeup_wiring.js`);

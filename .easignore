@@ -3,6 +3,7 @@
 node_modules/
 package-lock.json
 .expo/
+.eas/
 dist/
 web-build/
 .metro-health-check*
