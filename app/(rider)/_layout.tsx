@@ -359,7 +359,7 @@ export default function RiderTabsLayout() {
               title: sfTitle,
               body: sfBody,
               data: nd,
-              sound: 'default',
+              sound: true,
               priority: Notifications.AndroidNotificationPriority.MAX,
               vibrate: [0, 250, 120, 250],
             },
@@ -411,7 +411,7 @@ export default function RiderTabsLayout() {
               title: notif?.title || 'อัปเดตงาน Dumri Rider',
               body: notif?.body || 'มีข้อมูลใหม่ในระบบ',
               data: nd,
-              sound: 'default',
+              sound: true,
             },
             trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
           });

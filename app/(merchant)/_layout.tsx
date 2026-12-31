@@ -381,7 +381,11 @@ export default function MerchantTabsLayout() {
               const oid = Number(row.id || 0);
               if (!oid) continue;
               if (!isIncomingFoodOrderReady(row)) {
-                knownOrderIdsRef.current.add(oid);
+                // Never poison unpaid/unready 'placed' orders into knownOrderIdsRef
+                // or PromptPay paid alerts will be dropped silently once confirmed.
+                if (row.status !== 'placed' && row.status !== 'pending_payment') {
+                  knownOrderIdsRef.current.add(oid);
+                }
                 continue;
               }
               if (knownOrderIdsRef.current.has(oid)) continue;
@@ -643,7 +647,7 @@ export default function MerchantTabsLayout() {
                 title: updateTitle,
                 body: updateBody,
                 data: nd,
-                sound: 'default',
+                sound: true,
                 priority: Notifications.AndroidNotificationPriority.HIGH,
                 vibrate: [0, 180, 90, 180],
               },
@@ -712,13 +716,48 @@ export default function MerchantTabsLayout() {
           return;
         }
 
+        const isReviewNotif =
+          eventName === 'merchant_new_review' ||
+          String(notif?.title || '').includes('รีวิว');
+        if (isReviewNotif) {
+          const revTitle = notif?.title || '⭐ ได้รับรีวิวใหม่';
+          const revBody = notif?.body || 'ลูกค้าให้คะแนนร้านค้าของคุณ';
+          showOrderBanner(
+            Number(nd.order_id || notif?.id || Date.now()),
+            revTitle,
+            revBody,
+            '/(merchant)/reviews'
+          );
+          if (Platform.OS !== 'web') {
+            try {
+              Vibration.vibrate([0, 180, 90, 180]);
+            } catch {}
+          }
+          if (AppState.currentState === 'active' || Platform.OS === 'web') {
+            void OrderVoiceAlertService.playChatDingSound();
+          }
+          void scheduleLocalNotificationSafe({
+            content: {
+              title: revTitle,
+              body: revBody,
+              data: { ...nd, event: 'merchant_new_review' },
+              sound: true,
+              priority: Notifications.AndroidNotificationPriority.MAX,
+            },
+            trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+          });
+          return;
+        }
+
         const isRealert = nd.event === 'merchant_order_realert';
         const isOrderNotif =
           notif?.type === 'order' ||
           nd.event === 'merchant_new_order_paid' ||
           isRealert ||
           nd.channel_id === 'dumri-orders-alert-v2' ||
-          nd.channel_id === 'dumri-orders-alert-v3';
+          nd.channel_id === 'dumri-orders-alert-v3' ||
+          nd.channel_id === 'dumri-orders-alert-v4' ||
+          nd.channel_id === 'dumri-orders-alert-v4-voice';
         if (isOrderNotif && currentBizType !== 'laundry') {
           const orderId = Number(nd.order_id || notif?.order_id || 0);
           if (isRealert) {

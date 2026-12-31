@@ -80,10 +80,17 @@ check(
 // 2. Edge Function dumri-send-push
 const pushFn = read('supabase/functions/dumri-send-push/index.ts');
 check(
-  'dumri-send-push routes chat alerts to dumri-chat-alert-v1 with time-sensitive interruptionLevel',
+  'dumri-send-push routes chat alerts to dumri-chat-alert-v2 with time-sensitive interruptionLevel',
   pushFn.includes('const isChatAlert =') &&
-    pushFn.includes('"dumri-chat-alert-v1"') &&
+    pushFn.includes('"dumri-chat-alert-v2"') &&
     pushFn.includes('isSosAlert || isOrderAlert || isChatAlert ? "time-sensitive" : "active"')
+);
+check(
+  'dumri-send-push isolates merchant_new_review & rider_new_review from voice siren and supports v4 channels',
+  pushFn.includes('"merchant_new_review"') &&
+    pushFn.includes('"rider_new_review"') &&
+    pushFn.includes('"dumri-orders-alert-v4-voice"') &&
+    pushFn.includes('"dumri-orders-alert-v4"')
 );
 check(
   'dumri-send-push deactivates DeviceNotRegistered by token row id (not shared expo_push_token)',
@@ -116,12 +123,20 @@ check(
 
 const voice = read('src/services/orderVoiceAlertService.ts');
 check(
-  'orderVoiceAlertService defines CHAT_ALERT_CHANNEL_ID MAX channel and triggerChatIncomingAlert',
-  voice.includes("export const CHAT_ALERT_CHANNEL_ID = 'dumri-chat-alert-v1';") &&
+  'orderVoiceAlertService defines unpoisoned v4/v2 channels (no sound key on default channels) and explicit audioAttributes on v4-voice',
+  voice.includes("export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v4';") &&
+    voice.includes("export const ORDER_ALERT_WAKEUP_CHANNEL_ID = 'dumri-orders-alert-v4-voice';") &&
+    voice.includes("export const CHAT_ALERT_CHANNEL_ID = 'dumri-chat-alert-v2';") &&
+    voice.includes('Notifications.deleteNotificationChannelAsync(oldCh)') &&
+    voice.includes('usage: Notifications.AndroidAudioUsage.NOTIFICATION') &&
+    voice.includes('contentType: Notifications.AndroidAudioContentType.SONIFICATION') &&
+    voice.includes("verifiedAndroidCustomVoiceSound = voiceCh?.sound === 'custom';") &&
     voice.includes('await Notifications.setNotificationChannelAsync(CHAT_ALERT_CHANNEL_ID,') &&
     voice.includes('static async triggerChatIncomingAlert(') &&
     voice.includes('Vibration.vibrate([0, 180, 90, 200]);') &&
-    voice.includes('static async playChatDingSound()')
+    voice.includes('static async playChatDingSound()') &&
+    voice.includes('if (isAudioConfigured)') &&
+    voice.includes('sound: true,')
 );
 check(
   'orderVoiceAlertService bypasses throttled WebView wait when backgrounded',
@@ -145,9 +160,10 @@ check(
 // 4. notificationService & pushTokenService & alertReadinessService
 const notifSvc = read('src/services/notificationService.ts');
 check(
-  'notificationService routes chat events to dumri-chat-alert-v1 MAX priority',
+  'notificationService routes chat events to CHAT_ALERT_CHANNEL_ID (dumri-chat-alert-v2) and checks verified WAV sound',
   notifSvc.includes("const isChatAlertChannel =") &&
-    notifSvc.includes("? 'dumri-chat-alert-v1'") &&
+    notifSvc.includes('? CHAT_ALERT_CHANNEL_ID') &&
+    notifSvc.includes('hasVerifiedNativeOrderAlertSound()') &&
     notifSvc.includes('isSosAlert || isOrderAlertChannel || isChatAlertChannel')
 );
 
@@ -171,12 +187,33 @@ check(
 // 5. Layouts (Merchant, Rider, Customer, Admin)
 const merchantLayout = read('app/(merchant)/_layout.tsx');
 check(
-  'MerchantTabsLayout rings chat alerts, notifies background NON_NEW_ORDER_EVENTS, and keeps 15s background polling alive',
+  'MerchantTabsLayout rings chat alerts, routes reviews cleanly, never poisons unpaid placed orders, and keeps 15s background polling alive',
   merchantLayout.includes('OrderVoiceAlertService.triggerChatIncomingAlert(') &&
+    merchantLayout.includes("eventName === 'merchant_new_review'") &&
+    merchantLayout.includes("'/(merchant)/reviews'") &&
+    merchantLayout.includes("if (row.status !== 'placed' && row.status !== 'pending_payment')") &&
     merchantLayout.includes('if (AppState.currentState !== \'active\') {\n            void scheduleLocalNotificationSafe(') ||
     (merchantLayout.includes("if (AppState.currentState !== 'active')") && merchantLayout.includes('scheduleLocalNotificationSafe({')) &&
     !/const pollInterval = setInterval\(\(\) => \{\s*if \(AppState\.currentState !== 'active'\) return;/.test(merchantLayout) &&
     merchantLayout.includes("void registerDevicePushToken(currentMerchantId, 'merchant');")
+);
+
+const deepLink = read('src/utils/notificationDeepLink.ts');
+check(
+  'notificationDeepLink routes merchant_new_review to reviews and rider_new_review to profile',
+  deepLink.includes("if (eventStr === 'merchant_new_review' || tag.includes('review'))") &&
+    deepLink.includes("return '/(merchant)/reviews';") &&
+    deepLink.includes("if (tag === 'rider_new_review' || tag.includes('review'))")
+);
+
+const v806Mig = read('supabase/migrations/20261231140500_v806_review_event_tag_and_unpoisoned_channels.sql');
+check(
+  'v8.06 SQL migration tags reviews cleanly and updates chat channel to dumri-chat-alert-v2 with REVOKE ALL',
+  v806Mig.includes("'event', 'merchant_new_review'") &&
+    v806Mig.includes("'event', 'rider_new_review'") &&
+    v806Mig.includes("'channel_id', 'dumri-chat-alert-v2'") &&
+    v806Mig.includes('REVOKE ALL ON FUNCTION public.fn_submit_review(') &&
+    v806Mig.includes('REVOKE ALL ON FUNCTION public.fn_submit_review_v2(')
 );
 
 const riderLayout = read('app/(rider)/_layout.tsx');

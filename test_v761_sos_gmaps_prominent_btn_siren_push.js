@@ -168,7 +168,12 @@ assert.deepStrictEqual(
 assert.ok(sosSoundMod.getSosSirenDataUri().startsWith('data:audio/wav;base64,'));
 
 assert.ok(read('src/services/orderVoiceAlertService.ts').includes('setupSosEmergencyChannels()'));
-assert.ok(read('src/services/pushTokenService.ts').includes('hasNativeOrderAlertSound() || hasNativeSosAlertSound()'));
+const pushTokenSrc = read('src/services/pushTokenService.ts');
+assert.ok(
+  pushTokenSrc.includes('hasVerifiedNativeOrderAlertSound()') &&
+    pushTokenSrc.includes('hasNativeOrderAlertSound()') &&
+    pushTokenSrc.includes('hasNativeSosAlertSound()')
+);
 const notifSvcSrc = read('src/services/notificationService.ts');
 assert.ok(notifSvcSrc.includes("channelId === 'dumri-orders-alert-v3'"));
 assert.ok(notifSvcSrc.includes('SOS_ALERT_SIREN_CHANNEL_ID') && notifSvcSrc.includes('isSosAlert'));

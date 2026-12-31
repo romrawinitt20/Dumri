@@ -156,6 +156,8 @@ Deno.serve(async (req: Request) => {
     "rider_sla_reassigned",
     "rider_approaching",
     "admin_dispatch",
+    "merchant_new_review",
+    "rider_new_review",
   ]);
   const isSosAlert =
     type === "sos" ||
@@ -167,7 +169,8 @@ Deno.serve(async (req: Request) => {
     !isSosAlert && (
       eventName === "order_chat_message" ||
       String(dataObj.type || "").toLowerCase() === "order_chat" ||
-      dataObj.channel_id === "dumri-chat-alert-v1"
+      dataObj.channel_id === "dumri-chat-alert-v1" ||
+      dataObj.channel_id === "dumri-chat-alert-v2"
     );
   const isOrderAlert =
     !isSosAlert &&
@@ -176,6 +179,8 @@ Deno.serve(async (req: Request) => {
       type === "order" ||
       dataObj.channel_id === "dumri-orders-alert-v2" ||
       dataObj.channel_id === "dumri-orders-alert-v3" ||
+      dataObj.channel_id === "dumri-orders-alert-v4" ||
+      dataObj.channel_id === "dumri-orders-alert-v4-voice" ||
       eventName.startsWith("merchant_") ||
       eventName.startsWith("rider_")
     );
@@ -194,9 +199,11 @@ Deno.serve(async (req: Request) => {
       !isChatAlert &&
       isPartnerVariant &&
       wantsThaiVoiceSound &&
-      (row.supports_custom_sound === true || dataObj.channel_id === "dumri-orders-alert-v3");
+      (row.supports_custom_sound === true ||
+        dataObj.channel_id === "dumri-orders-alert-v3" ||
+        dataObj.channel_id === "dumri-orders-alert-v4-voice");
     const tokenChannelId = isChatAlert
-      ? "dumri-chat-alert-v1"
+      ? "dumri-chat-alert-v2"
       : !isPartnerVariant
       ? isSosAlert
         ? useSosSirenV2
@@ -206,9 +213,9 @@ Deno.serve(async (req: Request) => {
       : isSosAlert
       ? "dumri-sos-emergency-v1"
       : useV3VoiceChannel
-      ? "dumri-orders-alert-v3"
+      ? "dumri-orders-alert-v4-voice"
       : isOrderAlert
-      ? "dumri-orders-alert-v2"
+      ? "dumri-orders-alert-v4"
       : "default";
     const tokenSound = isChatAlert
       ? "default"

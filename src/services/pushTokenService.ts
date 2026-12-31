@@ -5,7 +5,11 @@ import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { APP_VARIANT } from '../config/appVariant';
 import { registerForPushNotificationsAsync } from './notificationService';
-import { hasNativeOrderAlertSound, setupBackgroundAudioAndChannel } from './orderVoiceAlertService';
+import {
+  hasNativeOrderAlertSound,
+  hasVerifiedNativeOrderAlertSound,
+  setupBackgroundAudioAndChannel,
+} from './orderVoiceAlertService';
 import { hasNativeSosAlertSound } from './sosAlertSoundService';
 
 export type PushAppVariant = 'customer' | 'merchant' | 'rider' | 'admin';
@@ -86,7 +90,10 @@ export async function registerDevicePushToken(
     return null;
   }
 
-  const supportsCustomSound = hasNativeOrderAlertSound() || hasNativeSosAlertSound();
+  const supportsCustomSound =
+    (Platform.OS === 'android'
+      ? hasVerifiedNativeOrderAlertSound()
+      : hasNativeOrderAlertSound()) || hasNativeSosAlertSound();
 
   // 4. Register on Supabase via RPC (always refresh once per boot so deactivated multi-app tokens self-heal immediately)
   try {

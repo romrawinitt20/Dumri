@@ -101,6 +101,9 @@ export function resolveMerchantNotificationRoute(
   const tag = String(payload.event || payload.type || payload.service_type || '')
     .trim()
     .toLowerCase();
+  if (eventStr === 'merchant_new_review' || tag.includes('review')) {
+    return '/(merchant)/reviews';
+  }
   const laundryOrderId = Number(payload.laundry_order_id ?? payload.laundryOrderId ?? 0);
   if (
     businessType === 'laundry' ||
@@ -124,6 +127,9 @@ export function resolveRiderNotificationRoute(
     .trim()
     .toLowerCase();
   const orderId = Number(payload.order_id ?? payload.orderId ?? 0);
+  if (tag === 'rider_new_review' || tag.includes('review')) {
+    return '/(rider)/profile';
+  }
   if (
     tag.startsWith('rider_topup') ||
     tag.includes('topup') ||

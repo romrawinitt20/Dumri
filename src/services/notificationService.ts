@@ -7,6 +7,12 @@ import {
   SOS_ALERT_SIREN_CHANNEL_ID,
   SOS_SIREN_FILENAME,
 } from './sosAlertSoundService';
+import {
+  CHAT_ALERT_CHANNEL_ID,
+  ORDER_ALERT_CHANNEL_ID,
+  ORDER_ALERT_WAKEUP_CHANNEL_ID,
+  hasVerifiedNativeOrderAlertSound,
+} from './orderVoiceAlertService';
 
 const RECENT_NOTIF_TTL_MS = 60_000;
 const USER_NOTIFS_CACHE_TTL_MS = 5_000;
@@ -442,11 +448,14 @@ export function subscribeToUserNotifications(
       notifEvent.startsWith('admin_sos_');
     const isChatAlertChannel =
       channelId === 'dumri-chat-alert-v1' ||
+      channelId === CHAT_ALERT_CHANNEL_ID ||
       notifEvent === 'order_chat_message' ||
       String(notifData.type || '').trim().toLowerCase() === 'order_chat';
     const isOrderAlertChannel =
       channelId === 'dumri-orders-alert-v2' ||
-      channelId === 'dumri-orders-alert-v3';
+      channelId === 'dumri-orders-alert-v3' ||
+      channelId === ORDER_ALERT_CHANNEL_ID ||
+      channelId === ORDER_ALERT_WAKEUP_CHANNEL_ID;
     const skipOrderVoiceChannel =
       isOrderAlertChannel &&
       !onNotificationReceived;
@@ -458,20 +467,26 @@ export function subscribeToUserNotifications(
       void (async () => {
         try {
           const sosCh = isSosAlert ? getActiveSosAlertChannelConfig() : null;
+          const canUseVoiceWav = hasVerifiedNativeOrderAlertSound();
           const resolvedChannelId = isSosAlert
             ? channelId.startsWith('dumri-sos-emergency')
               ? channelId
               : sosCh!.channelId
             : isChatAlertChannel
-            ? 'dumri-chat-alert-v1'
+            ? CHAT_ALERT_CHANNEL_ID
+            : isOrderAlertChannel
+            ? canUseVoiceWav
+              ? ORDER_ALERT_WAKEUP_CHANNEL_ID
+              : ORDER_ALERT_CHANNEL_ID
             : channelId;
-          const resolvedSound = isSosAlert
+          const resolvedSound: string | boolean = isSosAlert
             ? resolvedChannelId === SOS_ALERT_SIREN_CHANNEL_ID
               ? SOS_SIREN_FILENAME
               : sosCh!.sound
-            : channelId === 'dumri-orders-alert-v3'
+            : resolvedChannelId === ORDER_ALERT_WAKEUP_CHANNEL_ID ||
+              (channelId === 'dumri-orders-alert-v3' && canUseVoiceWav)
             ? 'dumri_order_alert.wav'
-            : 'default';
+            : true;
           await scheduleLocalNotificationSafe({
             content: {
               title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',

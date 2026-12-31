@@ -30,16 +30,32 @@ export const STORAGE_KEY_MERCHANT_VOICE_ENABLED = 'dumri_merchant_voice_enabled_
 export const STORAGE_KEY_RIDER_IS_ONLINE = 'dumri_rider_is_online';
 export const STORAGE_KEY_ALERT_VOLUME = 'dumri_order_alert_volume_v1';
 
-export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v2';
-export const ORDER_ALERT_WAKEUP_CHANNEL_ID = 'dumri-orders-alert-v3';
-export const CHAT_ALERT_CHANNEL_ID = 'dumri-chat-alert-v1';
+export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v4';
+export const ORDER_ALERT_WAKEUP_CHANNEL_ID = 'dumri-orders-alert-v4-voice';
+export const CHAT_ALERT_CHANNEL_ID = 'dumri-chat-alert-v2';
+
+let verifiedAndroidCustomVoiceSound = false;
+let cachedMerchantOpenMem: boolean | null = null;
+let cachedRiderOnlineMem: boolean | null = null;
+let cachedMerchantVoiceEnabledMem: boolean | null = null;
 
 export function hasNativeOrderAlertSound(): boolean {
   return Boolean((Constants.expoConfig?.extra as Record<string, any> | undefined)?.hasNativeOrderAlertSound);
 }
 
-export function getActiveOrderAlertChannelConfig(): { channelId: string; sound: string } {
-  if (hasNativeOrderAlertSound()) {
+/**
+ * On Android, confirms at runtime that the installed APK actually contains res/raw/dumri_order_alert.wav
+ * (so OTA updates running on older APKs never register a silent/poisoned custom-sound channel).
+ */
+export function hasVerifiedNativeOrderAlertSound(): boolean {
+  if (Platform.OS === 'android') {
+    return hasNativeOrderAlertSound() && verifiedAndroidCustomVoiceSound;
+  }
+  return hasNativeOrderAlertSound();
+}
+
+export function getActiveOrderAlertChannelConfig(): { channelId: string; sound: string | boolean } {
+  if (hasVerifiedNativeOrderAlertSound()) {
     return {
       channelId: ORDER_ALERT_WAKEUP_CHANNEL_ID,
       sound: 'dumri_order_alert.wav',
@@ -47,7 +63,7 @@ export function getActiveOrderAlertChannelConfig(): { channelId: string; sound: 
   }
   return {
     channelId: ORDER_ALERT_CHANNEL_ID,
-    sound: 'default',
+    sound: true,
   };
 }
 
@@ -67,17 +83,22 @@ let webAudioContext: any = null;
 export async function setupBackgroundAudioAndChannel(): Promise<void> {
   if (isAudioConfigured) return;
 
-  // 1. Configure Android Notification Channels with Maximum priority so it wakes the screen
+  // 1. Configure Android Notification Channels with native AUDIO_ATTRIBUTES_DEFAULT
+  //    (NEVER pass `sound: 'default'` without `audioAttributes`, which wipes AudioAttributes to null in expo-notifications!)
   try {
     if (Platform.OS === 'android') {
+      // Remove legacy channels poisoned by null AudioAttributes / missing raw WAV on older APKs
+      for (const oldCh of ['dumri-orders-alert-v2', 'dumri-orders-alert-v3', 'dumri-chat-alert-v1']) {
+        Notifications.deleteNotificationChannelAsync(oldCh).catch(() => {});
+      }
+
       await Notifications.setNotificationChannelAsync(ORDER_ALERT_CHANNEL_ID, {
-        name: 'แจ้งเตือนออเดอร์ใหม่ ดำริ (ปลุกหน้าจอ & เสียงพูด)',
+        name: 'แจ้งเตือนออเดอร์ใหม่ ดำริ (ปลุกหน้าจอ & เสียงแจ้งเตือน)',
         importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 400, 200, 400, 200, 400],
+        vibrationPattern: [0, 500, 200, 500, 200, 500],
         lightColor: '#FACC15',
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         bypassDnd: true,
-        sound: 'default',
         enableVibrate: true,
         showBadge: true,
       });
@@ -88,27 +109,42 @@ export async function setupBackgroundAudioAndChannel(): Promise<void> {
         lightColor: '#FACC15',
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         bypassDnd: true,
-        sound: 'default',
         enableVibrate: true,
         showBadge: true,
       });
       if (hasNativeOrderAlertSound()) {
-        await Notifications.setNotificationChannelAsync(ORDER_ALERT_WAKEUP_CHANNEL_ID, {
-          name: 'แจ้งเตือนออเดอร์ใหม่ ดำริ (เสียงพูดไทยเต็มรูปแบบ)',
-          importance: Notifications.AndroidImportance.MAX,
-          vibrationPattern: [0, 500, 200, 500, 200, 500],
-          lightColor: '#FACC15',
-          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-          bypassDnd: true,
-          sound: 'dumri_order_alert.wav',
-          enableVibrate: true,
-          showBadge: true,
-        });
+        const voiceCh = await Notifications.setNotificationChannelAsync(
+          ORDER_ALERT_WAKEUP_CHANNEL_ID,
+          {
+            name: 'แจ้งเตือนออเดอร์ใหม่ ดำริ (เสียงพูดไทยเต็มรูปแบบ)',
+            importance: Notifications.AndroidImportance.MAX,
+            vibrationPattern: [0, 500, 200, 500, 200, 500],
+            lightColor: '#FACC15',
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+            bypassDnd: true,
+            sound: 'dumri_order_alert.wav',
+            audioAttributes: {
+              usage: Notifications.AndroidAudioUsage.NOTIFICATION,
+              contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+            },
+            enableVibrate: true,
+            showBadge: true,
+          }
+        );
+        verifiedAndroidCustomVoiceSound = voiceCh?.sound === 'custom';
+        if (!verifiedAndroidCustomVoiceSound) {
+          Notifications.deleteNotificationChannelAsync(ORDER_ALERT_WAKEUP_CHANNEL_ID).catch(() => {});
+        }
       }
     }
   } catch (err: any) {
     console.warn('setNotificationChannelAsync note:', err?.message);
   }
+
+  // Prime in-memory flags so alert dispatch fires OS notifications synchronously on tick 0
+  void OrderVoiceAlertService.isMerchantOpen();
+  void OrderVoiceAlertService.isRiderOnline();
+  void OrderVoiceAlertService.isMerchantVoiceEnabled();
 
   await setupSosEmergencyChannels();
 
@@ -572,16 +608,24 @@ export class OrderVoiceAlertService {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_MERCHANT_IS_OPEN);
       if (raw !== null) {
-        return raw === 'true';
+        const val = raw === 'true';
+        cachedMerchantOpenMem = val;
+        return val;
       }
       // Check active profile fallback
       const profRaw = await AsyncStorage.getItem('dumri_active_profile');
       if (profRaw) {
         const p = JSON.parse(profRaw);
-        if (p.is_open !== undefined) return Boolean(p.is_open);
+        if (p.is_open !== undefined) {
+          const val = Boolean(p.is_open);
+          cachedMerchantOpenMem = val;
+          return val;
+        }
       }
+      cachedMerchantOpenMem = true;
       return true; // Default open
     } catch {
+      cachedMerchantOpenMem = true;
       return true;
     }
   }
@@ -590,6 +634,7 @@ export class OrderVoiceAlertService {
    * Set merchant open status and persist
    */
   static async setMerchantOpen(isOpen: boolean): Promise<void> {
+    cachedMerchantOpenMem = Boolean(isOpen);
     try {
       await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_IS_OPEN, isOpen ? 'true' : 'false');
       if (isOpen) {
@@ -606,9 +651,15 @@ export class OrderVoiceAlertService {
   static async isMerchantVoiceEnabled(): Promise<boolean> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_MERCHANT_VOICE_ENABLED);
-      if (raw !== null) return raw !== 'false';
+      if (raw !== null) {
+        const val = raw !== 'false';
+        cachedMerchantVoiceEnabledMem = val;
+        return val;
+      }
+      cachedMerchantVoiceEnabledMem = true;
       return true;
     } catch {
+      cachedMerchantVoiceEnabledMem = true;
       return true;
     }
   }
@@ -617,6 +668,7 @@ export class OrderVoiceAlertService {
    * Persist merchant spoken voice alert setting and stop active voice playback if muted
    */
   static async setMerchantVoiceEnabled(enabled: boolean): Promise<void> {
+    cachedMerchantVoiceEnabledMem = Boolean(enabled);
     try {
       await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_VOICE_ENABLED, enabled ? 'true' : 'false');
       if (!enabled) {
@@ -636,16 +688,24 @@ export class OrderVoiceAlertService {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_RIDER_IS_ONLINE);
       if (raw !== null) {
-        return raw === 'true';
+        const val = raw === 'true';
+        cachedRiderOnlineMem = val;
+        return val;
       }
       // Check active profile fallback
       const profRaw = await AsyncStorage.getItem('dumri_active_profile');
       if (profRaw) {
         const p = JSON.parse(profRaw);
-        if (p.is_online !== undefined) return Boolean(p.is_online);
+        if (p.is_online !== undefined) {
+          const val = Boolean(p.is_online);
+          cachedRiderOnlineMem = val;
+          return val;
+        }
       }
+      cachedRiderOnlineMem = true;
       return true; // Default online
     } catch {
+      cachedRiderOnlineMem = true;
       return true;
     }
   }
@@ -654,6 +714,7 @@ export class OrderVoiceAlertService {
    * Set rider online status and persist
    */
   static async setRiderOnline(isOnline: boolean): Promise<void> {
+    cachedRiderOnlineMem = Boolean(isOnline);
     try {
       await AsyncStorage.setItem(STORAGE_KEY_RIDER_IS_ONLINE, isOnline ? 'true' : 'false');
       if (isOnline) {
@@ -698,6 +759,7 @@ export class OrderVoiceAlertService {
         .eq('user_id', merchantId)
         .maybeSingle();
       if (!error && data && typeof data.is_open === 'boolean') {
+        cachedMerchantOpenMem = data.is_open;
         await AsyncStorage.setItem(
           STORAGE_KEY_MERCHANT_IS_OPEN,
           data.is_open ? 'true' : 'false'
@@ -722,6 +784,7 @@ export class OrderVoiceAlertService {
         .eq('user_id', riderId)
         .maybeSingle();
       if (!error && data && typeof data.is_online === 'boolean') {
+        cachedRiderOnlineMem = data.is_online;
         await AsyncStorage.setItem(
           STORAGE_KEY_RIDER_IS_ONLINE,
           data.is_online ? 'true' : 'false'
@@ -784,39 +847,43 @@ export class OrderVoiceAlertService {
     if (this.isDuplicateChatAlert(params.messageKey)) {
       return { alerted: false };
     }
-    await setupBackgroundAudioAndChannel();
     const isActive = AppState.currentState === 'active';
 
-    // Always vibrate immediately on native so users feel incoming chat messages
+    // Always vibrate immediately on native tick 0
     if (Platform.OS !== 'web') {
       try {
         Vibration.vibrate([0, 180, 90, 200]);
       } catch {}
     }
 
+    const fireLocalNotif = () => {
+      void scheduleLocalNotificationSafe({
+        content: {
+          title: params.title || '💬 ข้อความใหม่',
+          body: params.body || 'แตะเพื่อเปิดห้องแชท',
+          data: {
+            ...(params.data || {}),
+            channel_id: CHAT_ALERT_CHANNEL_ID,
+          },
+          sound: true,
+          priority: Notifications.AndroidNotificationPriority.MAX,
+          vibrate: [0, 220, 110, 240],
+        },
+        trigger: Platform.OS === 'android' ? { channelId: CHAT_ALERT_CHANNEL_ID } : null,
+      });
+    };
+
+    // Fire OS notification synchronously on tick 0 when channels are ready (matches working review path)
+    if (isAudioConfigured) {
+      if (!params.isViewingSameChatRoom || !isActive) fireLocalNotif();
+    } else {
+      await setupBackgroundAudioAndChannel();
+      if (!params.isViewingSameChatRoom || !isActive) fireLocalNotif();
+    }
+
     // Play crisp bell ding while app is active (Web or Native)
     if (isActive || Platform.OS === 'web') {
       void this.playChatDingSound();
-    }
-
-    // Always fire MAX-priority OS notification when app is backgrounded OR user isn't inside this chat room
-    if (!params.isViewingSameChatRoom || !isActive) {
-      try {
-        await scheduleLocalNotificationSafe({
-          content: {
-            title: params.title || '💬 ข้อความใหม่',
-            body: params.body || 'แตะเพื่อเปิดห้องแชท',
-            data: {
-              ...(params.data || {}),
-              channel_id: CHAT_ALERT_CHANNEL_ID,
-            },
-            sound: 'default',
-            priority: Notifications.AndroidNotificationPriority.MAX,
-            vibrate: [0, 220, 110, 240],
-          },
-          trigger: Platform.OS === 'android' ? { channelId: CHAT_ALERT_CHANNEL_ID } : null,
-        });
-      } catch {}
     }
 
     if (
@@ -851,7 +918,6 @@ export class OrderVoiceAlertService {
     if (this.isDuplicateAlert(key)) {
       return { alerted: false };
     }
-    await setupBackgroundAudioAndChannel();
     const isChat =
       String(notif.data?.event || '').toLowerCase() === 'order_chat_message' ||
       String(notif.data?.type || '').toLowerCase() === 'order_chat';
@@ -860,25 +926,31 @@ export class OrderVoiceAlertService {
         Vibration.vibrate([0, 200, 100, 200]);
       } catch {}
     }
-    if (AppState.currentState === 'active' || Platform.OS === 'web') {
-      void this.playChatDingSound();
-    }
     const title = notif.title || 'อัปเดตคำสั่งซื้อ Dumri';
     const body = notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ';
     const targetChannel = isChat ? CHAT_ALERT_CHANNEL_ID : 'default';
-    try {
-      await scheduleLocalNotificationSafe({
+    const fireLocalNotif = () => {
+      void scheduleLocalNotificationSafe({
         content: {
           title,
           body,
           data: { ...(notif.data || {}), channel_id: targetChannel },
-          sound: 'default',
+          sound: true,
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 200, 100, 200],
         },
         trigger: Platform.OS === 'android' ? { channelId: targetChannel } : null,
       });
-    } catch {}
+    };
+    if (isAudioConfigured) {
+      fireLocalNotif();
+    } else {
+      await setupBackgroundAudioAndChannel();
+      fireLocalNotif();
+    }
+    if (AppState.currentState === 'active' || Platform.OS === 'web') {
+      void this.playChatDingSound();
+    }
     return { alerted: true };
   }
 
@@ -900,7 +972,7 @@ export class OrderVoiceAlertService {
       alertKeySuffix?: string;
     }
   ): Promise<{ alerted: boolean; reason?: string }> {
-    if (!options?.skipOpenCheck) {
+    if (!options?.skipOpenCheck && cachedMerchantOpenMem !== true) {
       let isOpen = await this.isMerchantOpen();
       if (!isOpen) {
         let mId = Number(order.merchant_id || 0);
@@ -929,24 +1001,22 @@ export class OrderVoiceAlertService {
       return { alerted: false, reason: 'เพิ่งแจ้งเตือนออเดอร์นี้ไปแล้ว' };
     }
 
-    await setupBackgroundAudioAndChannel();
-
-    // 1. Vibrate immediately on native so merchants notice even with volume lowered
+    // 1. Vibrate immediately on native tick 0
     if (Platform.OS !== 'web') {
       try {
         Vibration.vibrate([0, 500, 200, 500, 200, 500]);
       } catch {}
     }
 
-    // 2. Fire MAX-priority local OS notification BEFORE voice sequence so minimized/locked screens alert with 0ms delay
+    // 2. Fire MAX-priority local OS notification synchronously on tick 0 (0 awaits when channels ready)
     const orderNo = order.order_no || `#${order.id}`;
     const amountText = order.total_amount ? `฿${order.total_amount.toLocaleString()}` : '';
     const title = '🔔 ออเดอดำริมาแล้วนะครับ!';
     const body = `มีออเดอร์ใหม่ ${orderNo} ${amountText} เข้ามาที่ร้านของคุณ กรุณาเปิดตรวจสอบและเตรียมอาหาร`;
 
-    try {
+    const fireLocalNotif = () => {
       const ch = getActiveOrderAlertChannelConfig();
-      await scheduleLocalNotificationSafe({
+      void scheduleLocalNotificationSafe({
         content: {
           title,
           body,
@@ -957,12 +1027,20 @@ export class OrderVoiceAlertService {
         },
         trigger: Platform.OS === 'android' ? { channelId: ch.channelId } : null,
       });
-    } catch (e: any) {
-      console.warn('Merchant push notification warning:', e?.message);
+    };
+
+    if (isAudioConfigured) {
+      fireLocalNotif();
+    } else {
+      await setupBackgroundAudioAndChannel();
+      fireLocalNotif();
     }
 
     // 3. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
-    const voiceEnabled = await this.isMerchantVoiceEnabled();
+    const voiceEnabled =
+      cachedMerchantVoiceEnabledMem !== null
+        ? cachedMerchantVoiceEnabledMem
+        : await this.isMerchantVoiceEnabled();
     if (voiceEnabled) {
       playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
     }
@@ -1021,9 +1099,11 @@ export class OrderVoiceAlertService {
       });
     }
 
-    const isOnline = await this.isRiderOnline();
-    if (!isOnline) {
-      return { alerted: false, reason: 'ไรเดอร์ปิดรับงาน/ออฟไลน์อยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
+    if (cachedRiderOnlineMem !== true) {
+      const isOnline = await this.isRiderOnline();
+      if (!isOnline) {
+        return { alerted: false, reason: 'ไรเดอร์ปิดรับงาน/ออฟไลน์อยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
+      }
     }
 
     const jobKey = options?.alertKeySuffix
@@ -1033,24 +1113,22 @@ export class OrderVoiceAlertService {
       return { alerted: false, reason: 'เพิ่งแจ้งเตือนงานนี้ไปแล้ว' };
     }
 
-    await setupBackgroundAudioAndChannel();
-
-    // 1. Vibrate immediately on native
+    // 1. Vibrate immediately on native tick 0
     if (Platform.OS !== 'web') {
       try {
         Vibration.vibrate([0, 500, 200, 500, 200, 500]);
       } catch {}
     }
 
-    // 2. Fire MAX-priority local OS notification BEFORE voice sequence so minimized/locked phones alert immediately
+    // 2. Fire MAX-priority local OS notification synchronously on tick 0 (0 awaits when channels ready)
     const orderNo = job.order_no || `#${job.id}`;
     const payout = job.rider_payout || job.delivery_fee || 20;
     const title = '🍔 ออเดอดำริมาแล้วนะครับ!';
     const body = `มีงานส่งอาหารใหม่ ${orderNo} ร้าน ${job.shop_name || 'ร้านค้า'} ค่ารอบ ฿${payout} พร้อมให้กดรับงาน`;
 
-    try {
+    const fireLocalNotif = () => {
       const ch = getActiveOrderAlertChannelConfig();
-      await scheduleLocalNotificationSafe({
+      void scheduleLocalNotificationSafe({
         content: {
           title,
           body,
@@ -1061,12 +1139,20 @@ export class OrderVoiceAlertService {
         },
         trigger: Platform.OS === 'android' ? { channelId: ch.channelId } : null,
       });
-    } catch (e: any) {
-      console.warn('Rider push notification warning:', e?.message);
+    };
+
+    if (isAudioConfigured) {
+      fireLocalNotif();
+    } else {
+      await setupBackgroundAudioAndChannel();
+      fireLocalNotif();
     }
 
     // 3. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
-    const voiceEnabled = await this.isMerchantVoiceEnabled();
+    const voiceEnabled =
+      cachedMerchantVoiceEnabledMem !== null
+        ? cachedMerchantVoiceEnabledMem
+        : await this.isMerchantVoiceEnabled();
     if (voiceEnabled) {
       playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
     }
@@ -1122,7 +1208,7 @@ export class OrderVoiceAlertService {
           title: '🔔 ทดสอบเสียงแจ้งเตือน DUMRI',
           body: 'ระบบแจ้งเตือนออเดอร์ทำงานปกติ (หากไม่ได้ยินเสียงพูด กรุณาเปิดระดับเสียงสื่อ Media Volume)',
           data: { type: 'test_voice_alert' },
-          sound: 'default',
+          sound: true,
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 300, 150, 300],
         },
@@ -1146,9 +1232,11 @@ export class OrderVoiceAlertService {
     order_no?: string | null;
     shop_name?: string | null;
   }): Promise<{ alerted: boolean; reason?: string }> {
-    const isOnline = await this.isRiderOnline();
-    if (!isOnline) {
-      return { alerted: false, reason: 'ไรเดอร์ออฟไลน์อยู่' };
+    if (cachedRiderOnlineMem !== true) {
+      const isOnline = await this.isRiderOnline();
+      if (!isOnline) {
+        return { alerted: false, reason: 'ไรเดอร์ออฟไลน์อยู่' };
+      }
     }
 
     const alertKey = `rider_food_ready_${order.id}`;
@@ -1156,33 +1244,35 @@ export class OrderVoiceAlertService {
       return { alerted: false, reason: 'เพิ่งแจ้งเตือนอาหารเสร็จไปแล้ว' };
     }
 
-    await setupBackgroundAudioAndChannel();
-
     if (Platform.OS !== 'web') {
       try {
         Vibration.vibrate([0, 500, 200, 500, 200, 500]);
       } catch {}
     }
 
-    // Notification FIRST so backgrounded devices wake immediately
+    // Notification FIRST synchronously on tick 0 so backgrounded devices wake immediately
     const orderNo = order.order_no || `#${order.id}`;
     const title = '📦 ออเดอร์ทำเสร็จแล้วครับ!';
     const body = `อาหารออเดอร์ ${orderNo} ร้าน ${order.shop_name || 'ร้านค้า'} ปรุงเสร็จแล้ว พร้อมให้คุณมารับไปส่งลูกค้า`;
 
-    try {
-      await scheduleLocalNotificationSafe({
+    const fireLocalNotif = () => {
+      void scheduleLocalNotificationSafe({
         content: {
           title,
           body,
           data: { orderId: order.id, type: 'rider_food_ready' },
-          sound: 'default',
+          sound: true,
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 500, 200, 500],
         },
         trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
       });
-    } catch (e: any) {
-      console.warn('Rider food-ready push warning:', e?.message);
+    };
+    if (isAudioConfigured) {
+      fireLocalNotif();
+    } else {
+      await setupBackgroundAudioAndChannel();
+      fireLocalNotif();
     }
 
     // Play repeating sequence
@@ -1232,17 +1322,17 @@ export class OrderVoiceAlertService {
     fare?: number;
     distanceKm?: number;
   }): Promise<{ alerted: boolean; reason?: string }> {
-    const isOnline = await this.isRiderOnline();
-    if (!isOnline) {
-      return { alerted: false, reason: 'ไรเดอร์ปิดรับงาน/ออฟไลน์อยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
+    if (cachedRiderOnlineMem !== true) {
+      const isOnline = await this.isRiderOnline();
+      if (!isOnline) {
+        return { alerted: false, reason: 'ไรเดอร์ปิดรับงาน/ออฟไลน์อยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
+      }
     }
 
     const alertKey = `ride_request_${ride.id}`;
     if (this.isDuplicateAlert(alertKey)) {
       return { alerted: false, reason: 'เพิ่งแจ้งเตือนงานเรียกรถนี้ไปแล้ว' };
     }
-
-    await setupBackgroundAudioAndChannel();
 
     if (Platform.OS !== 'web') {
       try {
@@ -1255,20 +1345,24 @@ export class OrderVoiceAlertService {
     const title = `${vehicleIcon} งานเรียกรถรับ-ส่งใหม่ (${vehicleLabel}) • ฿${ride.fare || 0}`;
     const body = `จุดรับผู้โดยสาร: ${ride.pickupName || 'ผู้โดยสาร'} -> จุดส่งปลายทาง: ${ride.destinationName || 'ปลายทาง'} (${ride.distanceKm || 0} กม.)`;
 
-    try {
-      await scheduleLocalNotificationSafe({
+    const fireLocalNotif = () => {
+      void scheduleLocalNotificationSafe({
         content: {
           title,
           body,
-          sound: 'default',
+          sound: true,
           data: { type: 'ride_request', rideId: ride.id },
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 500, 200, 500],
         },
         trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
       });
-    } catch (e) {
-      console.warn('Ride notification schedule failed:', e);
+    };
+    if (isAudioConfigured) {
+      fireLocalNotif();
+    } else {
+      await setupBackgroundAudioAndChannel();
+      fireLocalNotif();
     }
 
     // Play repeating voice using standard authentic order voice alert: "ออเดอดำริมาแล้วนะครับ" (same as merchant and rider)
