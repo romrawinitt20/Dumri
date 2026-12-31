@@ -545,18 +545,21 @@ export default function OrderTrackingScreen() {
 
       const wasPaidOrder =
         (order?.order?.payment_status || order?.payment_status) === 'paid';
-      showAlert(
-        tr('ยกเลิกสำเร็จ', 'Order Cancelled'),
-        wasPaidOrder
-          ? tr(
-              'รายการที่เลือกถูกยกเลิกและส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติเรียบร้อยแล้ว',
-              'The selected order(s) were cancelled and a refund request was automatically submitted to admin.'
-            )
-          : tr('รายการคำสั่งซื้อที่เลือกถูกยกเลิกเรียบร้อยแล้ว', 'Your selected order(s) have been cancelled.')
-      );
-      setShowCancelModal(false);
       setCancelReason('');
       await loadOrder();
+      switchModalSafely(
+        () => setShowCancelModal(false),
+        () =>
+          showAlert(
+            tr('ยกเลิกสำเร็จ', 'Order Cancelled'),
+            wasPaidOrder
+              ? tr(
+                  'รายการที่เลือกถูกยกเลิกและส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติเรียบร้อยแล้ว',
+                  'The selected order(s) were cancelled and a refund request was automatically submitted to admin.'
+                )
+              : tr('รายการคำสั่งซื้อที่เลือกถูกยกเลิกเรียบร้อยแล้ว', 'Your selected order(s) have been cancelled.')
+          )
+      );
     } catch (err: any) {
       showAlert(
         tr('ไม่สามารถยกเลิกได้', 'Cancellation Failed'),
@@ -659,15 +662,18 @@ export default function OrderTrackingScreen() {
       }));
 
       setReviewPhoto(null);
-      setShowReviewModal(false);
-      showAlert(
-        tr('ขอบคุณสำหรับรีวิว! ⭐', 'Thank you for your review! ⭐'),
-        tr(
-          'ความคิดเห็นและคะแนนของคุณถูกบันทึกเรียบร้อยแล้ว ขอบคุณที่ช่วยติชมและพัฒนาบริการครับ',
-          'Your ratings and feedback have been saved. Thank you for helping us improve!'
-        )
-      );
       await loadOrder();
+      switchModalSafely(
+        () => setShowReviewModal(false),
+        () =>
+          showAlert(
+            tr('ขอบคุณสำหรับรีวิว! ⭐', 'Thank you for your review! ⭐'),
+            tr(
+              'ความคิดเห็นและคะแนนของคุณถูกบันทึกเรียบร้อยแล้ว ขอบคุณที่ช่วยติชมและพัฒนาบริการครับ',
+              'Your ratings and feedback have been saved. Thank you for helping us improve!'
+            )
+          )
+      );
     } catch (err: any) {
       showAlert(
         tr('เกิดข้อผิดพลาด', 'Error'),
@@ -743,7 +749,7 @@ export default function OrderTrackingScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safeContainer}>
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color="#FACC15" />
           <Text style={styles.loadingText}>{tr('กำลังโหลดข้อมูลคำสั่งซื้อ...', 'Loading order details...')}</Text>
@@ -754,7 +760,7 @@ export default function OrderTrackingScreen() {
 
   if (!order) {
     return (
-      <SafeAreaView style={styles.safeContainer}>
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
         <View style={styles.header}>
           <TouchableOpacity
             onPress={() => {
@@ -1194,7 +1200,7 @@ export default function OrderTrackingScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeContainer}>
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
       {/* Header — Minimalist Unified Obsidian × Carbon Gold */}
       <View style={styles.header}>
         <View style={styles.headerLeftGroup}>
@@ -2502,6 +2508,28 @@ export default function OrderTrackingScreen() {
             </Text>
           </TouchableOpacity>
         )}
+
+        {/* Secondary CTA to order more from another store while order is active */}
+        {!['delivered', 'cancelled', 'merchant_rejected'].includes(orderStatus) && (
+          <TouchableOpacity
+            style={{
+              marginTop: 10,
+              backgroundColor: '#FFFFFF',
+              borderWidth: 1.2,
+              borderColor: '#F5B800',
+              borderRadius: 14,
+              paddingVertical: 12,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            onPress={() => router.push('/(customer)')}
+            activeOpacity={0.82}
+          >
+            <Text style={{ fontSize: 13.5, color: '#0A0A0A', ...makeFontStyle('800', 'thai') }}>
+              {tr('➕ สั่งซื้อเพิ่มจากร้านอื่น', '➕ Order More from Another Store')}
+            </Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
 
       {/* Cancel Order Modal */}
@@ -2511,8 +2539,12 @@ export default function OrderTrackingScreen() {
         animationType="fade"
         onRequestClose={() => setShowCancelModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalBox, { maxHeight: '90%' }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={styles.modalTitle}>{tr('ยืนยันการยกเลิกคำสั่งซื้อ', 'Confirm Order Cancellation')}</Text>
             <Text style={styles.modalSub}>
               {paymentStatus === 'paid'
@@ -2665,8 +2697,9 @@ export default function OrderTrackingScreen() {
                 )}
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Review Modal */}
@@ -2871,8 +2904,12 @@ export default function OrderTrackingScreen() {
         animationType="fade"
         onRequestClose={() => setShowRefundModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalBox, { maxHeight: '90%' }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={styles.modalTitle}>
               {tr('💸 แจ้งขอคืนเงินออเดอร์นี้', '💸 Request Order Refund')}
             </Text>
@@ -2913,8 +2950,9 @@ export default function OrderTrackingScreen() {
                 )}
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Full-screen Proof Photo Zoom Modal */}
@@ -3298,7 +3336,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    paddingTop: Platform.OS === 'android' ? 36 : 8,
+    paddingTop: 8,
     paddingBottom: 11,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E2D9',

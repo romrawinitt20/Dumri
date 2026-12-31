@@ -25,9 +25,12 @@ import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
 import {
   DemoStore,
-  countDistinctRiderActiveTasks,
   type DemoOrder,
 } from '../../src/services/demoStore';
+import {
+  canAcceptBundleSlots,
+  computeRiderWorkloadSlots,
+} from '../../src/utils/riderWorkload';
 import { FleetService, DispatchMessage } from '../../src/services/fleetService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
@@ -99,6 +102,7 @@ type AvailableJob = {
   shortfall_amount?: number;
   dispatch_wave?: number;
   wave2_opens_at?: string | null;
+  bundle_shop_count?: number;
 };
 
 type RiderJobBoardSnapshot = {
@@ -898,19 +902,11 @@ export default function RiderHomeScreen() {
         });
 
       const riderActiveOrders = Array.from(activeMergedById.values());
-      const bundleGroupCounts = new Map<string, number>();
-      for (const ao of riderActiveOrders) {
-        const key = ao.bundle_group_id ? `bundle:${ao.bundle_group_id}` : `single:${ao.id}`;
-        bundleGroupCounts.set(key, (bundleGroupCounts.get(key) || 0) + 1);
-      }
-      let orderWorkloadSlots = 0;
-      bundleGroupCounts.forEach((cnt, key) => {
-        if (key.startsWith('single:')) orderWorkloadSlots += 1;
-        else if (cnt >= 3) orderWorkloadSlots += 3;
-        else orderWorkloadSlots += cnt;
-      });
-
-      const totalConcurrentActiveJobs = orderWorkloadSlots + liveLaundryLegs.length;
+      const orderWorkloadSlots = computeRiderWorkloadSlots(riderActiveOrders, 0);
+      const totalConcurrentActiveJobs = computeRiderWorkloadSlots(
+        riderActiveOrders,
+        liveLaundryLegs.length
+      );
       activeJobsCountRef.current = totalConcurrentActiveJobs;
       setActiveRiderOrders(riderActiveOrders);
       setActiveJobsCount(orderWorkloadSlots);
@@ -1053,11 +1049,17 @@ export default function RiderHomeScreen() {
         activeJobsCount: orderWorkloadSlots,
       });
 
-      // Instant Pop-up: Only offer to rider if online, not overdue-locked, and NOT at capacity (< 3 jobs)
+      // Instant Pop-up: Only offer to rider if online, not overdue-locked, and workload slots allow accepting the job/bundle
       if (currentlyOnline && !latestCreditSnap?.isDebtOverdue && available.length > 0 && !isRiderAtCapacity) {
         const topJob = available.find((j) => {
           if (dismissedJobIds.current.has(j.id) || acceptedJobIdsRef.current.has(j.id)) return false;
           if (j.can_accept_now === false) return false;
+          const shopMatch = String(j.shop_name || '').match(/งานพ่วง\s*(\d+)\s*ร้าน/);
+          const incomingShops = Math.max(
+            1,
+            Number(j.bundle_shop_count || 0) || (shopMatch ? Number(shopMatch[1]) : 1)
+          );
+          if (!canAcceptBundleSlots(totalConcurrentActiveJobs, incomingShops)) return false;
           if (latestCreditSnap && j.payment_method === 'cash') {
             const matchedOrder = ordersById.get(Number(j.id));
             const req =
@@ -1222,11 +1224,36 @@ export default function RiderHomeScreen() {
           ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
           o.rider_id === riderId
       );
+      const queuedCard = jobs.find((j) => j.id === orderId);
+      const cardShopMatch = String(queuedCard?.shop_name || '').match(/งานพ่วง\s*(\d+)\s*ร้าน/);
+      const bundleSiblingCount = targetBundleId
+        ? latestOrders.filter(
+            (o) =>
+              String(o.bundle_group_id || '') === targetBundleId &&
+              o.delivery_mode !== 'pickup' &&
+              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+          ).length
+        : 0;
+      const incomingBundleShops = Math.max(
+        1,
+        bundleSiblingCount ||
+          Number((targetOrderObj as any)?.bundle_shop_count || 0) ||
+          Number(queuedCard?.bundle_shop_count || 0) ||
+          (cardShopMatch ? Number(cardShopMatch[1]) : 1)
+      );
+      const currentWorkloadSlots = computeRiderWorkloadSlots(
+        otherActiveJobs,
+        liveLaundryLegs.length
+      );
 
-      if (countDistinctRiderActiveTasks(otherActiveJobs) + liveLaundryLegs.length >= 3) {
+      if (!canAcceptBundleSlots(currentWorkloadSlots, incomingBundleShops)) {
         showAlert(
-          'ไม่สามารถรับงานได้ (จำกัดสูงสุด 3 งาน)',
-          'คุณมีงานที่ยังไม่ปิดงานครบ 3 งานแล้ว (รวมงานส่งอาหาร/พัสดุ/ซักอบ) ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน กรุณาจัดส่งและปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานใหม่'
+          incomingBundleShops >= 3
+            ? 'งานพ่วง 3+ ร้าน ต้องไม่มีงานค้าง'
+            : 'ไม่สามารถรับงานได้ (จำกัดสูงสุด 3 งาน)',
+          incomingBundleShops >= 3
+            ? `งานนี้เป็นงานพ่วง ${incomingBundleShops} ร้าน ระบบต้องให้คุณปิดงานปัจจุบันให้ว่าง 0/3 งานก่อนจึงจะรับได้ครับ`
+            : `คุณมีคิวงานอยู่แล้ว ${currentWorkloadSlots}/3 งาน ไม่พอสำหรับรับงานนี้ (${Math.min(3, incomingBundleShops)} ช่องงาน) กรุณาจัดส่งและปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานใหม่`
         );
         return;
       }
@@ -2388,6 +2415,21 @@ export default function RiderHomeScreen() {
             const bundleShopCountMatch = String(job.shop_name || '').match(/งานพ่วง\s*(\d+)\s*ร้าน/);
             const bundleShopCount = bundleShopCountMatch ? Number(bundleShopCountMatch[1]) : 1;
 
+            const currentWorkloadSlots = computeRiderWorkloadSlots(
+              activeRiderOrders,
+              laundryActiveLegs.length
+            );
+            const incomingBundleShops = Math.max(
+              1,
+              Number(job.bundle_shop_count || 0) ||
+                (bundleShopCountMatch ? Number(bundleShopCountMatch[1]) : 1)
+            );
+            const canAcceptThisJob = canAcceptBundleSlots(
+              currentWorkloadSlots,
+              incomingBundleShops
+            );
+            const isQueueFullForThisJob = !canAcceptThisJob;
+
             return (
               <View
                 key={job.id}
@@ -2588,22 +2630,26 @@ export default function RiderHomeScreen() {
                   <TouchableOpacity
                     style={[
                       styles.acceptBtn,
-                      (isAccepting || activeJobsCount + laundryActiveLegs.length >= 3) &&
+                      (isAccepting || isQueueFullForThisJob) &&
                         styles.acceptBtnDisabled,
-                      activeJobsCount + laundryActiveLegs.length >= 3 && {
+                      isQueueFullForThisJob && {
                         backgroundColor: '#F1F5F9',
                         borderColor: '#CBD5E1',
                       },
                     ]}
                     onPress={() => handleAcceptJob(job.id)}
-                    disabled={isAccepting || activeJobsCount + laundryActiveLegs.length >= 3}
+                    disabled={isAccepting || isQueueFullForThisJob}
                     activeOpacity={0.85}
                   >
                     {isAccepting ? (
                       <ActivityIndicator color="#000000" size="small" />
-                    ) : activeJobsCount + laundryActiveLegs.length >= 3 ? (
+                    ) : isQueueFullForThisJob ? (
                       <Text style={[styles.acceptBtnText, { color: '#64748B' }]}>
-                        ⛔ คิวงานเต็ม 3/3 งาน (ข้ามไปส่งไรเดอร์คนอื่น)
+                        {currentWorkloadSlots >= 3
+                          ? '⛔ คิวงานเต็ม 3/3 งาน (ข้ามไปส่งไรเดอร์คนอื่น)'
+                          : incomingBundleShops >= 3
+                          ? '🔒 งานพ่วง 3+ ร้าน ต้องว่าง 0/3 งานก่อนรับ'
+                          : `⛔ คิวเหลือไม่พอสำหรับงานพ่วง ${incomingBundleShops} ร้าน`}
                       </Text>
                     ) : (
                       <Text style={styles.acceptBtnText}>
@@ -2627,7 +2673,18 @@ export default function RiderHomeScreen() {
       </ScrollView>
 
       {/* Incoming Job Modal (เด้งเตือนงานใหม่) */}
-      <Modal visible={!!incomingJobAlert} transparent animationType="slide">
+      <Modal
+        visible={
+          Boolean(incomingJobAlert) &&
+          !showLocationModal &&
+          !showVehicleSwitcherModal &&
+          !cancelLaundryTarget &&
+          !readinessGateVisible &&
+          !reportModalVisible
+        }
+        transparent
+        animationType="slide"
+      >
         <View style={styles.modalOverlay}>
           <View style={[styles.incomingJobCard, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.jobAlertBadge}>

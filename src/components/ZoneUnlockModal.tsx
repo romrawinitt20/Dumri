@@ -102,6 +102,15 @@ export function ZoneUnlockModal({ visible, onClose, onSaved }: Props) {
     }));
   };
 
+  const showSaveError = (err: any) => {
+    const msg = err?.message || 'บันทึกโซนพื้นที่ลงคลาวด์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.alert(msg);
+    } else {
+      Alert.alert('บันทึกไม่สำเร็จ', msg);
+    }
+  };
+
   const handleToggleDistrict = async (districtCode: string) => {
     setSaving(true);
     try {
@@ -109,6 +118,8 @@ export function ZoneUnlockModal({ visible, onClose, onSaved }: Props) {
       setConfig(updated);
       triggerSuccessBadge();
       onSaved?.(updated);
+    } catch (err) {
+      showSaveError(err);
     } finally {
       setSaving(false);
     }
@@ -125,6 +136,8 @@ export function ZoneUnlockModal({ visible, onClose, onSaved }: Props) {
       setConfig(updated);
       triggerSuccessBadge();
       onSaved?.(updated);
+    } catch (err) {
+      showSaveError(err);
     } finally {
       setSaving(false);
     }
@@ -141,24 +154,30 @@ export function ZoneUnlockModal({ visible, onClose, onSaved }: Props) {
       setConfig(updated);
       triggerSuccessBadge();
       onSaved?.(updated);
+    } catch (err) {
+      showSaveError(err);
     } finally {
       setSaving(false);
     }
   };
 
   const handleResetToLaunchDefaults = async () => {
-    const confirmReset = () => {
+    const confirmReset = async () => {
       setSaving(true);
-      OperationalZoneService.saveConfig(() => ({
-        ...DEFAULT_UNLOCKED_ZONES,
-        updated_at: new Date().toISOString(),
-        updated_by: 'super_admin_reset_defaults',
-      })).then((updated) => {
+      try {
+        const updated = await OperationalZoneService.saveConfig(() => ({
+          ...DEFAULT_UNLOCKED_ZONES,
+          updated_at: new Date().toISOString(),
+          updated_by: 'super_admin_reset_defaults',
+        }));
         setConfig(updated);
-        setSaving(false);
         triggerSuccessBadge();
         onSaved?.(updated);
-      });
+      } catch (err) {
+        showSaveError(err);
+      } finally {
+        setSaving(false);
+      }
     };
 
     if (Platform.OS === 'web') {
@@ -634,7 +653,8 @@ export function ZoneUnlockModal({ visible, onClose, onSaved }: Props) {
           <View style={styles.footer}>
             <View style={styles.footerNoteWrap}>
               <Text style={styles.footerNote}>
-                💡 เมื่อเปิดอำเภอใหม่ ระบบจะอัปเดตเมนูตัวเลือกโซนของแอดมินทุกหน้าทันที
+                💡 สั่งอาหาร / สั่งพ่วง / ส่งพัสดุ / ซัก-อบผ้า เปิดใช้ได้ทันทีในทุกอำเภอที่มีพาร์ทเนอร์ที่อนุมัติแล้ว
+                ส่วนการเปิดใช้บริการเรียกรถ (Ride) / ชุมชน (Community) / SOS รายพื้นที่ ควบคุมที่เมนู "เปิด-ปิดฟีเจอร์" (SystemFeatureFlagsModal)
               </Text>
             </View>
             <TouchableOpacity style={styles.doneBtn} onPress={onClose} activeOpacity={0.85}>

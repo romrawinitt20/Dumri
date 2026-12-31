@@ -57,6 +57,7 @@ import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
 import { searchNearbyPlaces } from '../src/services/nearbyPlaceSearchService';
 import { formatPlaceDistance, type RankedPlaceResult } from '../src/utils/nearbyPlaceSearch';
+import { isValidThaiPhone, normalizeThaiPhone } from '../src/utils/phoneUtils';
 
 const RIDE_MAP_HTML_VERSION = 'v8-grab-yellow-3step';
 const RECENT_SERVICE_PLACES_KEY = 'dumri_recent_service_places_v1';
@@ -127,7 +128,16 @@ export default function CustomerRideScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ vehicle?: 'bike' | 'car'; service?: 'ride' | 'parcel' }>();
   const isParcel = params.service === 'parcel';
-  const { profile } = useAuth();
+  const { profile, updateProfile } = useAuth();
+  const [contactPhoneInput, setContactPhoneInput] = useState(() =>
+    isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : ''
+  );
+
+  useEffect(() => {
+    if (isValidThaiPhone(profile?.phone)) {
+      setContactPhoneInput(normalizeThaiPhone(profile?.phone));
+    }
+  }, [profile?.phone]);
   const { language, tr } = useLanguage();
   const sheetBottomPad = useSafeSheetPadding(16);
   const { height: winHeight } = useWindowDimensions();
@@ -1448,14 +1458,30 @@ export default function CustomerRideScreen() {
     if (!profile?.id) {
       throw new Error(tr('กรุณาเข้าสู่ระบบก่อนเรียกรถหรือส่งพัสดุ', 'Please sign in before booking a ride or Express delivery'));
     }
+    const needsReachablePhone = !isValidThaiPhone(profile?.phone);
+    const candidatePhone = needsReachablePhone ? contactPhoneInput : profile.phone;
+    if (!isValidThaiPhone(candidatePhone)) {
+      throw new Error(
+        tr(
+          'กรุณาระบุเบอร์โทรศัพท์มือถือไทยที่ติดต่อได้จริง (9–10 หลัก เช่น 0812345678)',
+          'Please enter a valid 9–10 digit Thai mobile number so the rider can contact you.'
+        )
+      );
+    }
+    const normalizedPhone = normalizeThaiPhone(candidatePhone);
+    if (needsReachablePhone) {
+      try {
+        await updateProfile({ phone: normalizedPhone });
+      } catch {}
+    }
     if (!destCoords || !hasSelectedDestination) {
       throw new Error(tr('กรุณาเลือกจุดส่งปลายทางก่อนดำเนินการ', 'Please select a drop-off destination first'));
     }
 
-    if (profile.phone) {
-      await PlatformSecurityGuard.assertCustomerNotBanned(profile.phone);
+    if (normalizedPhone) {
+      await PlatformSecurityGuard.assertCustomerNotBanned(normalizedPhone);
       if (effectiveMethod === 'cash') {
-        const cashRestricted = await PlatformSecurityGuard.isPhoneCashRestricted(profile.phone);
+        const cashRestricted = await PlatformSecurityGuard.isPhoneCashRestricted(normalizedPhone);
         if (cashRestricted) {
           throw new Error(
             tr(
@@ -1486,7 +1512,7 @@ export default function CustomerRideScreen() {
       p_drop_lng: destCoords.lng,
       p_drop_address: customDestName,
       p_drop_detail: null,
-      p_contact_phone: profile.phone || null,
+      p_contact_phone: normalizedPhone || null,
       p_payment_method: effectiveMethod,
       p_distance_km: effectiveDistanceKm,
       p_parcel_weight_kg: isParcel ? parcelWeightKg : 0,
@@ -2529,7 +2555,10 @@ export default function CustomerRideScreen() {
 
           {/* ==================== STEP 3 BOTTOM SHEET: VEHICLE & CONFIRM ==================== */}
           {flowStep === 'confirm' && !bookingConfirmed && (
-            <View style={styles.confirmBottomSheet}>
+            <KeyboardAvoidingView
+              style={styles.confirmBottomSheet}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
               <View style={styles.dragHandleBar} />
 
               {/* Compact 1-Line Editable Route Summary */}
@@ -2562,7 +2591,44 @@ export default function CustomerRideScreen() {
                 style={styles.sheetScroll}
                 contentContainerStyle={styles.sheetScrollContent}
                 showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
               >
+                {!isValidThaiPhone(profile?.phone) && (
+                  <View
+                    style={{
+                      backgroundColor: '#FFFBEB',
+                      borderWidth: 1.5,
+                      borderColor: '#F59E0B',
+                      borderRadius: 12,
+                      padding: 10,
+                      marginBottom: 10,
+                      gap: 5,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12.5, color: '#92400E', ...makeFontStyle('800') }}>
+                      {tr('เบอร์โทรศัพท์ติดต่อไรเดอร์ *', 'Rider Contact Phone *')}
+                    </Text>
+                    <TextInput
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderWidth: 1,
+                        borderColor: isValidThaiPhone(contactPhoneInput) ? '#16A34A' : '#D97706',
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 9,
+                        fontSize: 14,
+                        color: '#0F172A',
+                        ...makeFontStyle('600'),
+                      }}
+                      keyboardType="phone-pad"
+                      maxLength={12}
+                      placeholder="08X-XXX-XXXX"
+                      placeholderTextColor="#9CA3AF"
+                      value={contactPhoneInput}
+                      onChangeText={setContactPhoneInput}
+                    />
+                  </View>
+                )}
                 {/* Parcel Weight & Receiver Note (Parcel Mode Only) */}
                 {isParcel && (
                   <View style={styles.parcelWeightCard}>
@@ -3006,7 +3072,7 @@ export default function CustomerRideScreen() {
                   )}
                 </TouchableOpacity>
               </View>
-            </View>
+            </KeyboardAvoidingView>
           )}
         </View>
       )}

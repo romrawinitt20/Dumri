@@ -215,7 +215,7 @@ export default function CustomerHomeScreen() {
 
   const loadFavoriteShopIds = React.useCallback(async (force = false) => {
     const loadKey = `loaded_${latestCustomerIdRef.current}`;
-    const preloadedFavs = cachedFavoriteShopIds || HomePreloadService.getCachedFavoriteShopIdsSync();
+    const preloadedFavs = HomePreloadService.getCachedFavoriteShopIdsSync() ?? cachedFavoriteShopIds;
     if (!force && favShopIdsLoadedForRef.current === loadKey && preloadedFavs) {
       cachedFavoriteShopIds = new Set(preloadedFavs);
       setFavoriteShopIds(new Set(preloadedFavs));
@@ -887,7 +887,7 @@ export default function CustomerHomeScreen() {
               {/* Popular Restaurants Horizontal Cards */}
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>{tr('ร้านยอดนิยม', 'Popular')}</Text>
-                <TouchableOpacity onPress={() => setSelectedCuisine('All')}>
+                <TouchableOpacity onPress={() => { setSelectedCuisine('All'); setActiveFilterChip('all'); setSearchQuery(''); }}>
                   <Text style={styles.seeAllText}>{tr('ดูทั้งหมด ›', 'See all ›')}</Text>
                 </TouchableOpacity>
               </View>
@@ -976,7 +976,7 @@ export default function CustomerHomeScreen() {
               {/* Nearby You Vertical List */}
               <View style={[styles.sectionHeaderRow, { marginTop: 22 }]}>
                 <Text style={styles.sectionTitle}>{tr('ร้านอาหารใกล้คุณ', 'Nearby Restaurants')}</Text>
-                <TouchableOpacity onPress={() => setSelectedCuisine('All')}>
+                <TouchableOpacity onPress={() => { setSelectedCuisine('All'); setActiveFilterChip('all'); setSearchQuery(''); }}>
                   <Text style={styles.seeAllText}>{tr('ดูทั้งหมด ›', 'See all ›')}</Text>
                 </TouchableOpacity>
               </View>
@@ -1627,13 +1627,12 @@ export default function CustomerHomeScreen() {
                     activeOpacity={0.88}
                   >
                     <View style={styles.cardImageWrap}>
-                      {shop.image ? (
-                        <Image source={{ uri: shop.image }} style={styles.cardImage} />
-                      ) : (
-                        <View style={[styles.cardImage, { backgroundColor: '#FEF9C3', alignItems: 'center', justifyContent: 'center' }]}>
-                          <Text style={{ fontSize: 32 }}>🍽️</Text>
-                        </View>
-                      )}
+                      <SafeRemoteImage
+                        uri={shop.image}
+                        style={styles.cardImage}
+                        fallbackEmoji="🍽️"
+                        fallbackEmojiSize={32}
+                      />
                       {shop.isOpen && shop.promoBadge ? (
                         <View style={styles.discountBadge}>
                           <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>

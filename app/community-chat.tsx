@@ -79,6 +79,7 @@ export default function CommunityAgreementChatScreen() {
 
   const [chatInput, setChatInput] = useState('');
   const [sending, setSending] = useState(false);
+  const isSendingTextRef = useRef(false);
 
   // Provider controls
   const [priceNoteDraft, setPriceNoteDraft] = useState('');
@@ -163,7 +164,8 @@ export default function CommunityAgreementChatScreen() {
   const isProvider = Boolean(profile?.id && agreement?.provider_user_id === profile.id);
 
   const handleSendText = async () => {
-    if (!profile?.id || !agreement || !chatInput.trim()) return;
+    if (!profile?.id || !agreement || !chatInput.trim() || sending || isSendingTextRef.current) return;
+    isSendingTextRef.current = true;
     try {
       setSending(true);
       await CommunityService.sendMessage({
@@ -177,6 +179,7 @@ export default function CommunityAgreementChatScreen() {
     } catch (err: any) {
       showAlert('ส่งข้อความไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
     } finally {
+      isSendingTextRef.current = false;
       setSending(false);
     }
   };

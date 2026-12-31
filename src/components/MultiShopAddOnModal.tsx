@@ -21,6 +21,7 @@ import {
   MAX_INTER_SHOP_RADIUS_KM,
   previewAddOnShopHopFee,
 } from '../utils/multiShopBundle';
+import { useLanguage } from '../context/LanguageContext';
 
 interface CandidateShop {
   merchantId: number;
@@ -50,6 +51,7 @@ export function MultiShopAddOnBanner({
   onPressSelectExistingShop?: (merchantId: number) => void;
   compact?: boolean;
 }) {
+  const { tr } = useLanguage();
   const { shopBuckets, shopCount } = useCart();
   const remainingSlots = Math.max(0, MAX_BUNDLE_SHOPS - shopCount);
 
@@ -61,10 +63,16 @@ export function MultiShopAddOnBanner({
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.bannerTitle}>
-            เลือกซื้อเพิ่มจากร้านอื่นได้สูงสุด {MAX_BUNDLE_SHOPS} ร้านในครั้งเดียว!
+            {tr(
+              `เลือกซื้อเพิ่มจากร้านอื่นได้สูงสุด ${MAX_BUNDLE_SHOPS} ร้านในครั้งเดียว!`,
+              `Add up to ${MAX_BUNDLE_SHOPS} stores in one delivery!`
+            )}
           </Text>
           <Text style={styles.bannerSub}>
-            แวะร้านใกล้ ≤ 1 กม. ค่าส่งเพิ่มเพียง +฿5 • เกิน 1 กม. คิดตามระยะจริง • จ่าย QR ครั้งเดียว
+            {tr(
+              'แวะร้านใกล้ ≤ 1 กม. ค่าส่งเพิ่มเพียง +฿5 • เกิน 1 กม. คิดตามระยะจริง • จ่าย QR ครั้งเดียว',
+              'Extra stop ≤ 1 km is only +฿5 • > 1 km priced fairly • Pay once with QR'
+            )}
           </Text>
         </View>
       </View>
@@ -81,7 +89,10 @@ export function MultiShopAddOnBanner({
                 onPress={() => onPressSelectExistingShop?.(b.merchantId)}
               >
                 <Text style={[styles.shopChipText, isViewing && styles.shopChipTextActive]} numberOfLines={1}>
-                  ร้านที่ {idx + 1}: {b.merchantName} ({b.itemCount} ชิ้น)
+                  {tr(
+                    `ร้านที่ ${idx + 1}: ${b.merchantName} (${b.itemCount} ชิ้น)`,
+                    `Store ${idx + 1}: ${b.merchantName} (${b.itemCount} items)`
+                  )}
                 </Text>
               </TouchableOpacity>
             );
@@ -99,8 +110,14 @@ export function MultiShopAddOnBanner({
       >
         <Text style={styles.addShopCtaText}>
           {remainingSlots > 0
-            ? `➕ เลือกซื้อเพิ่มจากร้านอื่น (เลือกแล้ว ${shopCount}/${MAX_BUNDLE_SHOPS} ร้าน)`
-            : `✅ เลือกครบสูงสุด ${MAX_BUNDLE_SHOPS}/${MAX_BUNDLE_SHOPS} ร้านแล้ว (แตะดูร้านในตะกร้า)`}
+            ? tr(
+                `➕ เลือกซื้อเพิ่มจากร้านอื่น (เลือกแล้ว ${shopCount}/${MAX_BUNDLE_SHOPS} ร้าน)`,
+                `➕ Add another store (${shopCount}/${MAX_BUNDLE_SHOPS} selected)`
+              )
+            : tr(
+                `✅ เลือกครบสูงสุด ${MAX_BUNDLE_SHOPS}/${MAX_BUNDLE_SHOPS} ร้านแล้ว (แตะดูร้านในตะกร้า)`,
+                `✅ Maximum ${MAX_BUNDLE_SHOPS}/${MAX_BUNDLE_SHOPS} stores selected (view cart)`
+              )}
         </Text>
       </TouchableOpacity>
     </View>
@@ -118,6 +135,7 @@ export function MultiShopAddOnModal({
   onSelectShop: (merchantId: number, shopName: string) => void;
   anchorCoords?: { lat: number; lng: number } | null;
 }) {
+  const { tr } = useLanguage();
   const { shopBuckets, shopCount } = useCart();
   const [loading, setLoading] = useState(false);
   const [searchText, setSearchText] = useState('');
@@ -199,7 +217,7 @@ export function MultiShopAddOnModal({
       list.push({
         merchantId: mid,
         shopName: name,
-        category: String(row.category || 'ร้านอาหารพาร์ทเนอร์'),
+        category: String(row.category || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')),
         address: String(row.address_text || ''),
         rating: Number(row.rating_avg || 0),
         ratingCount: Number(row.rating_count || 0),
@@ -236,10 +254,16 @@ export function MultiShopAddOnModal({
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.modalTitle}>
-              เลือกร้านค้าซื้อพ่วงเพิ่ม ({shopCount}/{MAX_BUNDLE_SHOPS} ร้าน)
+              {tr(
+                `เลือกร้านค้าซื้อพ่วงเพิ่ม (${shopCount}/${MAX_BUNDLE_SHOPS} ร้าน)`,
+                `Add a Partner Store (${shopCount}/${MAX_BUNDLE_SHOPS})`
+              )}
             </Text>
             <Text style={styles.modalSub}>
-              เฉพาะร้านที่เปิดอยู่ในรัศมี ≤ {MAX_INTER_SHOP_RADIUS_KM} กม. • ไม่เกิน 1 กม. ค่าส่งเพิ่ม +฿5
+              {tr(
+                `เฉพาะร้านที่เปิดอยู่ในรัศมี ≤ ${MAX_INTER_SHOP_RADIUS_KM} กม. • ไม่เกิน 1 กม. ค่าส่งเพิ่ม +฿5`,
+                `Open stores within ≤ ${MAX_INTER_SHOP_RADIUS_KM} km • ≤ 1 km adds only +฿5`
+              )}
             </Text>
           </View>
         </View>
@@ -248,7 +272,7 @@ export function MultiShopAddOnModal({
           <TextInput
             value={searchText}
             onChangeText={setSearchText}
-            placeholder="ค้นหาชื่อร้านอาหาร / เครื่องดื่ม / ของทานเล่น..."
+            placeholder={tr('ค้นหาชื่อร้านอาหาร / เครื่องดื่ม / ของทานเล่น...', 'Search restaurants, drinks, snacks...')}
             placeholderTextColor="#94A3B8"
             style={styles.searchInput}
           />
@@ -257,20 +281,28 @@ export function MultiShopAddOnModal({
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#F59E0B" />
-            <Text style={styles.loadingText}>กำลังคำนวณระยะห่างและค่าส่งบวกเพิ่มของร้านใกล้เคียง...</Text>
+            <Text style={styles.loadingText}>
+              {tr('กำลังคำนวณระยะห่างและค่าส่งบวกเพิ่มของร้านใกล้เคียง...', 'Calculating distance and extra stop fees...')}
+            </Text>
           </View>
         ) : withinRadiusCandidates.length === 0 ? (
           <View style={styles.centerBox}>
             <Text style={{ fontSize: 38, marginBottom: 8 }}>🏪</Text>
             <Text style={styles.emptyTitle}>
-              ไม่พบร้านที่เปิดอยู่ในรัศมี {MAX_INTER_SHOP_RADIUS_KM} กม.
+              {tr(
+                `ไม่พบร้านที่เปิดอยู่ในรัศมี ${MAX_INTER_SHOP_RADIUS_KM} กม.`,
+                `No open stores found within ${MAX_INTER_SHOP_RADIUS_KM} km`
+              )}
             </Text>
             <Text style={styles.emptySub}>
-              ระบบจำกัดเฉพาะร้านที่เปิดอยู่และห่างกันไม่เกิน {MAX_INTER_SHOP_RADIUS_KM} กม. เพื่อให้อาหารถึงมือคุณร้อนสดใหม่พร้อมกันครับ
+              {tr(
+                `ระบบจำกัดเฉพาะร้านที่เปิดอยู่และห่างกันไม่เกิน ${MAX_INTER_SHOP_RADIUS_KM} กม. เพื่อให้อาหารถึงมือคุณร้อนสดใหม่พร้อมกันครับ`,
+                `We limit add-on stores to open shops within ${MAX_INTER_SHOP_RADIUS_KM} km so your food arrives hot and fresh together.`
+              )}
             </Text>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+          <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {withinRadiusCandidates.map((shop) => {
               const disabledNewShop = !shop.alreadyInCart && isAtMaxShops;
               const isShortHop = shop.minHopDistanceKm <= 1.0;
@@ -303,24 +335,24 @@ export function MultiShopAddOnModal({
                         {shop.shopName}
                       </Text>
                       <View style={styles.openPill}>
-                        <Text style={styles.openPillText}>เปิดอยู่</Text>
+                        <Text style={styles.openPillText}>{tr('เปิดอยู่', 'Open')}</Text>
                       </View>
                     </View>
 
                     <Text style={styles.metaText} numberOfLines={1}>
-                      ⭐ {shop.ratingCount > 0 && shop.rating > 0 ? shop.rating.toFixed(1) : 'ใหม่'} • {shop.category}
+                      ⭐ {shop.ratingCount > 0 && shop.rating > 0 ? shop.rating.toFixed(1) : tr('ใหม่', 'New')} • {shop.category}
                     </Text>
 
                     <View style={styles.distanceAndFeeRow}>
                       <Text style={styles.distText}>
                         {shop.alreadyInCart
-                          ? '✅ เลือกอยู่ในตะกร้าแล้ว'
-                          : `📍 ห่างร้านในตะกร้า ${shop.minHopDistanceKm.toFixed(2)} กม.`}
+                          ? tr('✅ เลือกอยู่ในตะกร้าแล้ว', '✅ Already in cart')
+                          : tr(`📍 ห่างร้านในตะกร้า ${shop.minHopDistanceKm.toFixed(2)} กม.`, `📍 ${shop.minHopDistanceKm.toFixed(2)} km from cart store`)}
                       </Text>
 
                       {shop.alreadyInCart ? (
                         <View style={styles.inCartFeeBadge}>
-                          <Text style={styles.inCartFeeText}>+ เลือกเมนูเพิ่ม</Text>
+                          <Text style={styles.inCartFeeText}>{tr('+ เลือกเมนูเพิ่ม', '+ Add items')}</Text>
                         </View>
                       ) : (
                         <View
@@ -335,7 +367,7 @@ export function MultiShopAddOnModal({
                               isShortHop ? styles.hopFeeTextNear : styles.hopFeeTextFar,
                             ]}
                           >
-                            {isShortHop ? '🟢 ' : '🟠 '}ค่าส่งเพิ่ม +฿{shop.addOnFee}
+                            {isShortHop ? '🟢 ' : '🟠 '}{tr(`ค่าส่งเพิ่ม +฿${shop.addOnFee}`, `Extra fee +฿${shop.addOnFee}`)}
                           </Text>
                         </View>
                       )}

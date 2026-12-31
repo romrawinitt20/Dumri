@@ -138,12 +138,15 @@ export const PlatformFinanceService = {
   _inFlightVatPolicy: null as Promise<{ vat_mode: DividendVatMode; vat_rate_percent: number }> | null,
   _completedOrdersCache: null as { orders: DemoOrder[]; fetchedAt: number } | null,
   _inFlightCompletedOrders: null as Promise<{ orders: DemoOrder[]; fetchedFromCloud: boolean }> | null,
+  _completedLaundryOrdersCache: null as { orders: DemoOrder[]; fetchedAt: number } | null,
+  _inFlightCompletedLaundryOrders: null as Promise<{ orders: DemoOrder[]; fetchedFromCloud: boolean }> | null,
   _claimsCache: null as { rows: any[]; fetchedAt: number } | null,
   _inFlightClaims: null as Promise<any[] | null> | null,
 
   invalidateCache(): void {
     this._vatPolicyCache = null;
     this._completedOrdersCache = null;
+    this._completedLaundryOrdersCache = null;
     this._claimsCache = null;
   },
 
@@ -206,7 +209,7 @@ export const PlatformFinanceService = {
                 dbo.gp_percent !== null && dbo.gp_percent !== undefined
                   ? Number(dbo.gp_percent)
                   : isFood
-                    ? 5
+                    ? 3
                     : 0;
               const gpAmt =
                 dbo.gp_amount !== null && dbo.gp_amount !== undefined
@@ -252,6 +255,9 @@ export const PlatformFinanceService = {
                 gp_amount: gpAmt,
                 merchant_payout: mPay,
                 rider_payout: dbo.rider_payout !== null && dbo.rider_payout !== undefined ? Number(dbo.rider_payout) : (Number(dbo.delivery_fee) || 0),
+                vat_enabled: Boolean(dbo.vat_enabled),
+                vat_mode: dbo.vat_mode || 'exclusive',
+                vat_amount: Number(dbo.vat_amount) || 0,
                 payment_method: dbo.payment_method || 'promptpay',
                 payment_status: dbo.payment_status || 'paid',
                 items: [],
@@ -270,6 +276,114 @@ export const PlatformFinanceService = {
       this._inFlightCompletedOrders = null;
     });
     this._inFlightCompletedOrders = flight;
+    return flight;
+  },
+
+  async _fetchAllCompletedLaundryOrdersRaw(): Promise<{ orders: DemoOrder[]; fetchedFromCloud: boolean }> {
+    const now = Date.now();
+    if (this._completedLaundryOrdersCache && now - this._completedLaundryOrdersCache.fetchedAt < 10_000) {
+      return { orders: this._completedLaundryOrdersCache.orders, fetchedFromCloud: true };
+    }
+    if (this._inFlightCompletedLaundryOrders) {
+      return this._inFlightCompletedLaundryOrders;
+    }
+
+    const flight = (async () => {
+      let fetchedFromCloud = false;
+      try {
+        const pageSize = 1000;
+        const maxRows = 10000;
+        const allLaundry: any[] = [];
+        let offset = 0;
+
+        while (offset < maxRows) {
+          const { data: pageRows, error: dbErr } = await supabase
+            .from('laundry_orders')
+            .select(
+              'id, order_no, customer_id, merchant_id, customer_name, customer_phone, pickup_address, pickup_lat, pickup_lng, shop_name, shop_address, distance_km, leg1_delivery_fee, leg2_delivery_fee, customer_platform_fee, merchant_platform_fee, merchant_payout, total_amount, payment_method, payment_status, status, leg1_rider_id, leg2_rider_id, created_at, updated_at, completed_at'
+            )
+            .eq('status', 'completed')
+            .eq('payment_status', 'paid')
+            .order('id', { ascending: true })
+            .range(offset, offset + pageSize - 1);
+
+          if (dbErr) {
+            throw dbErr;
+          }
+          fetchedFromCloud = true;
+          if (!Array.isArray(pageRows) || pageRows.length === 0) {
+            break;
+          }
+          allLaundry.push(...pageRows);
+          if (pageRows.length < pageSize) {
+            break;
+          }
+          offset += pageSize;
+        }
+
+        if (fetchedFromCloud) {
+          const mapped = allLaundry.map((lo: any) => {
+            const leg1 = Number(lo.leg1_delivery_fee) || 0;
+            const leg2 = Number(lo.leg2_delivery_fee) || 0;
+            const deliveryFee = Number((leg1 + leg2).toFixed(2));
+            const cFee =
+              lo.customer_platform_fee !== null && lo.customer_platform_fee !== undefined
+                ? Number(lo.customer_platform_fee)
+                : 2;
+            const mFee =
+              lo.merchant_platform_fee !== null && lo.merchant_platform_fee !== undefined
+                ? Number(lo.merchant_platform_fee)
+                : 2;
+            const totalAmt = Number(lo.total_amount) || 0;
+            const sub = Math.max(0, Number((totalAmt - deliveryFee - cFee).toFixed(2)));
+            const mPay =
+              lo.merchant_payout !== null && lo.merchant_payout !== undefined
+                ? Number(lo.merchant_payout)
+                : Math.max(0, Number((sub - mFee).toFixed(2)));
+            return {
+              id: Number(lo.id),
+              order_no: lo.order_no || `LD-${lo.id}`,
+              customer_id: lo.customer_id,
+              merchant_id: lo.merchant_id,
+              rider_id: lo.leg2_rider_id || lo.leg1_rider_id || null,
+              order_type: 'laundry',
+              delivery_mode: 'delivery',
+              shop_name: lo.shop_name || 'บริการซัก-อบผ้า DUMRI',
+              shop_address: lo.shop_address || lo.pickup_address || '',
+              customer_name: lo.customer_name || 'ลูกค้า Dumri',
+              customer_phone: lo.customer_phone || '-',
+              status: 'delivered',
+              delivery_address: lo.pickup_address || '',
+              pickup_lat: lo.pickup_lat,
+              pickup_lng: lo.pickup_lng,
+              distance_km: Number(lo.distance_km) || 0,
+              subtotal: sub,
+              delivery_fee: deliveryFee,
+              platform_fee: cFee,
+              merchant_platform_fee: mFee,
+              total_amount: totalAmt,
+              gp_percent: 0,
+              gp_amount: 0,
+              merchant_payout: mPay,
+              rider_payout: deliveryFee,
+              payment_method: lo.payment_method || 'promptpay',
+              payment_status: 'paid',
+              items: [],
+              placed_at: lo.created_at || new Date().toISOString(),
+              completed_at: lo.completed_at || lo.updated_at || lo.created_at || new Date().toISOString(),
+            } as unknown as DemoOrder;
+          });
+          this._completedLaundryOrdersCache = { orders: mapped, fetchedAt: Date.now() };
+          return { orders: mapped, fetchedFromCloud: true };
+        }
+      } catch (err: any) {
+        console.warn('Supabase completed laundry orders fetch error:', err?.message);
+      }
+      return { orders: [], fetchedFromCloud: false };
+    })().finally(() => {
+      this._inFlightCompletedLaundryOrders = null;
+    });
+    this._inFlightCompletedLaundryOrders = flight;
     return flight;
   },
 
@@ -390,13 +504,23 @@ export const PlatformFinanceService = {
     let completedOrders: DemoOrder[] = [];
 
     // 1. Cached + in-flight deduplicated authoritative cloud scan (shared across all years)
-    const { orders: allCloudOrders, fetchedFromCloud } = await this._fetchAllCompletedOrdersRaw();
-    if (fetchedFromCloud) {
+    const [
+      { orders: allCloudOrders, fetchedFromCloud },
+      { orders: allCloudLaundryOrders, fetchedFromCloud: laundryFetched },
+    ] = await Promise.all([
+      this._fetchAllCompletedOrdersRaw(),
+      this._fetchAllCompletedLaundryOrdersRaw(),
+    ]);
+    if (fetchedFromCloud || laundryFetched) {
+      const merged = [
+        ...(fetchedFromCloud ? allCloudOrders : []),
+        ...(laundryFetched ? allCloudLaundryOrders : []),
+      ];
       completedOrders = year
-        ? allCloudOrders.filter(
+        ? merged.filter(
             (o) => this.getBangkokYear(o.completed_at || o.placed_at) === year
           )
-        : [...allCloudOrders];
+        : merged;
     }
 
     // 2. Offline fallback only if Supabase was completely unreachable
@@ -453,8 +577,12 @@ export const PlatformFinanceService = {
     completedOrders.forEach((o) => {
       const isPickup = o.delivery_mode === 'pickup';
       const isRide = o.order_type === 'ride';
-      const gmv = isRide ? 0 : (Number(o.subtotal) || 0);
-      const gpPct = o.gp_percent !== null && o.gp_percent !== undefined ? Number(o.gp_percent) : (isRide ? 0 : 5);
+      const exclusiveVat =
+        (o as any).vat_enabled && (o as any).vat_mode === 'exclusive'
+          ? Math.max(0, Number((o as any).vat_amount) || 0)
+          : 0;
+      const gmv = isRide ? 0 : (Number(o.subtotal) || 0) + exclusiveVat;
+      const gpPct = o.gp_percent !== null && o.gp_percent !== undefined ? Number(o.gp_percent) : (isRide ? 0 : 3);
       const gp = o.gp_amount !== null && o.gp_amount !== undefined
         ? Number(o.gp_amount)
         : Number(((gmv * gpPct) / 100).toFixed(2));
@@ -537,10 +665,14 @@ export const PlatformFinanceService = {
 
       if (Array.isArray(claimRows)) {
         let yearClaims = claimRows.filter(
-          (c: any) => this.getBangkokYear(c.credited_at || c.paid_at || c.created_at) === year
+          (c: any) => this.getBangkokYear(c.claim_date || c.created_at) === year
         );
         if (!isAll && yearClaims.length > 0) {
-          const matchedOrderIds = new Set<number>(completedOrders.map((o) => Number(o.id)));
+          const matchedOrderIds = new Set<number>(
+            completedOrders
+              .filter((o) => String(o.order_type || '') !== 'laundry')
+              .map((o) => Number(o.id))
+          );
           const extraOrderIds = Array.from(
             new Set(
               yearClaims
@@ -570,12 +702,9 @@ export const PlatformFinanceService = {
           yearClaims = yearClaims.filter((c: any) => matchedOrderIds.has(Number(c.order_id)));
         }
         yearClaims.forEach((c: any) => {
-          const amt = Math.max(
-            0,
-            Number(c.platform_absorbed_amount ?? c.payout_amount ?? c.amount) || 0
-          );
+          const amt = Math.abs(Math.min(0, Number(c.platform_net_impact) || 0));
           claims_loss_total += amt;
-          const tsMs = new Date(c.credited_at || c.paid_at || c.created_at || Date.now()).getTime();
+          const tsMs = new Date(c.claim_date || c.created_at || Date.now()).getTime();
           if (Number.isFinite(tsMs)) {
             const mIdx = new Date(tsMs + 7 * 3600 * 1000).getUTCMonth();
             if (mIdx >= 0 && mIdx < 12) {
@@ -657,6 +786,7 @@ export const PlatformFinanceService = {
     // Prime shared caches once so all years reuse the single dataset fetch
     await Promise.all([
       this._fetchAllCompletedOrdersRaw(),
+      this._fetchAllCompletedLaundryOrdersRaw(),
       this._fetchCreditedClaimPayoutsRaw(),
       this.getVatPolicy(),
     ]);
@@ -681,9 +811,15 @@ export const PlatformFinanceService = {
     const vatPolicy = await this.getVatPolicy();
     const entries: FinanceLedgerEntry[] = [];
     completedOrders.forEach((o, index) => {
+      const isLaundry = String(o.order_type || '') === 'laundry';
+      const keyPrefix = isLaundry ? 'laundry_' : '';
       const isRide = o.order_type === 'ride';
-      const gmv = isRide ? 0 : (Number(o.subtotal) || 0);
-      const gpPct = o.gp_percent !== null && o.gp_percent !== undefined ? Number(o.gp_percent) : (isRide ? 0 : 5);
+      const exclusiveVat =
+        (o as any).vat_enabled && (o as any).vat_mode === 'exclusive'
+          ? Math.max(0, Number((o as any).vat_amount) || 0)
+          : 0;
+      const gmv = isRide ? 0 : (Number(o.subtotal) || 0) + exclusiveVat;
+      const gpPct = o.gp_percent !== null && o.gp_percent !== undefined ? Number(o.gp_percent) : (isRide ? 0 : 3);
       const gp = o.gp_amount !== null && o.gp_amount !== undefined
         ? Number(o.gp_amount)
         : Number(((gmv * gpPct) / 100).toFixed(2));
@@ -704,7 +840,7 @@ export const PlatformFinanceService = {
 
       // 1. App Revenue Entry
       entries.push({
-        id: `rev_${o.id || index}_1`,
+        id: `${keyPrefix}rev_${o.id || index}_1`,
         order_id: o.id,
         order_no: o.order_no,
         account_code: 'REV-GP',
@@ -718,7 +854,7 @@ export const PlatformFinanceService = {
 
       // 2. Tax Reserve Entry (7% Tax)
       entries.push({
-        id: `tax_${o.id || index}_2`,
+        id: `${keyPrefix}tax_${o.id || index}_2`,
         order_id: o.id,
         order_no: o.order_no,
         account_code: 'TAX-RES',
@@ -730,7 +866,7 @@ export const PlatformFinanceService = {
 
       // 3. Platform Net Wallet Entry
       entries.push({
-        id: `net_${o.id || index}_3`,
+        id: `${keyPrefix}net_${o.id || index}_3`,
         order_id: o.id,
         order_no: o.order_no,
         account_code: 'WALLET-NET',
@@ -803,7 +939,10 @@ export const PlatformFinanceService = {
   async getAllYearsPayoutSummary(
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<YearPayoutSummary[]> {
-    await this._fetchAllCompletedOrdersRaw();
+    await Promise.all([
+      this._fetchAllCompletedOrdersRaw(),
+      this._fetchAllCompletedLaundryOrdersRaw(),
+    ]);
     const list: YearPayoutSummary[] = [];
     for (const yr of this.AVAILABLE_YEARS) {
       const s = await this.getYearPayoutSummary(yr, zoneFilter);
@@ -968,15 +1107,20 @@ export const PlatformFinanceService = {
 
     completedOrders.forEach((o) => {
       const isPickup = o.delivery_mode === 'pickup';
+      const isLaundry = String((o as any).order_type || '') === 'laundry';
       const isRide = (o as any).order_type === 'ride';
       const isCashOrder = o.payment_method === 'cash';
-      const gmv = isRide ? 0 : (Number(o.subtotal) || 0);
+      const exclusiveVat =
+        (o as any).vat_enabled && (o as any).vat_mode === 'exclusive'
+          ? Math.max(0, Number((o as any).vat_amount) || 0)
+          : 0;
+      const gmv = isRide ? 0 : (Number(o.subtotal) || 0) + exclusiveVat;
       const gpPct =
         o.gp_percent !== null && o.gp_percent !== undefined
           ? Number(o.gp_percent)
           : isRide
             ? 0
-            : 5;
+            : 3;
       const gp =
         o.gp_amount !== null && o.gp_amount !== undefined
           ? Number(o.gp_amount)
@@ -1011,7 +1155,7 @@ export const PlatformFinanceService = {
       if (!isRide && (mId > 0 || gmv > 0)) {
         const merchantStatus = consumeTransferredStatus('merchant', mId, mPayout);
         list.push({
-          id: `live_order_m_${o.id}`,
+          id: isLaundry ? `live_laundry_m_${o.id}` : `live_order_m_${o.id}`,
           recipient_type: 'merchant',
           recipient_id: mId,
           recipient_name: mBank?.shop_name || o.shop_name || 'ร้านค้าพาร์ทเนอร์',
@@ -1022,10 +1166,12 @@ export const PlatformFinanceService = {
           gross_amount: Number(gmv.toFixed(2)),
           deduction_gp: Number(gp.toFixed(2)),
           deduction_fee: Number(mFee.toFixed(2)),
-          transfer_reference: `ORD-${this.CURRENT_YEAR}-M${o.id}-${o.order_no || String(o.id)}`,
+          transfer_reference: `ORD-${this.CURRENT_YEAR}-${isLaundry ? 'LD' : ''}M${o.id}-${o.order_no || String(o.id)}`,
           transfer_at: time,
           status: merchantStatus,
-          type_label: `ค่าอาหารสุทธิ (หัก GP ${gpPct}% & ค่าระบบร้านค้า ${mFee}฿)`,
+          type_label: isLaundry
+            ? `ค่าบริการซัก-อบสุทธิ (GP 0% & ค่าระบบร้านค้า ${mFee}฿)`
+            : `ค่าอาหารสุทธิ (หัก GP ${gpPct}% & ค่าระบบร้านค้า ${mFee}฿)`,
           order_no: o.order_no,
           note:
             merchantStatus === 'paid'
@@ -1046,7 +1192,7 @@ export const PlatformFinanceService = {
           ? 'settled_cash'
           : consumeTransferredStatus('rider', rId, rPayout);
         list.push({
-          id: `live_order_r_${o.id}`,
+          id: isLaundry ? `live_laundry_r_${o.id}` : `live_order_r_${o.id}`,
           recipient_type: 'rider',
           recipient_id: rId,
           recipient_name: riderDisplayName,
@@ -1057,10 +1203,14 @@ export const PlatformFinanceService = {
           gross_amount: Number(rPayout.toFixed(2)),
           deduction_gp: 0,
           bonus: 0,
-          transfer_reference: `ORD-${this.CURRENT_YEAR}-R${o.id}-${o.order_no || String(o.id)}`,
+          transfer_reference: `ORD-${this.CURRENT_YEAR}-${isLaundry ? 'LD' : ''}R${o.id}-${o.order_no || String(o.id)}`,
           transfer_at: time,
           status: riderStatus,
-          type_label: isRide ? 'ค่าโดยสารรับ-ส่ง (100% เต็ม ไม่หัก GP)' : 'ค่าจัดส่งอาหาร (100% เต็ม ไม่หัก GP)',
+          type_label: isLaundry
+            ? 'ค่าจัดส่งรับ-ส่งผ้า (100% เต็ม ไม่หัก GP)'
+            : isRide
+              ? 'ค่าโดยสารรับ-ส่ง (100% เต็ม ไม่หัก GP)'
+              : 'ค่าจัดส่งอาหาร (100% เต็ม ไม่หัก GP)',
           order_no: o.order_no,
           note: isCashOrder
             ? `ไรเดอร์รับค่าส่งเงินสดหน้างานครบ 100% แล้ว ออเดอร์ #${o.order_no || o.id} (${o.distance_km} กม.)`

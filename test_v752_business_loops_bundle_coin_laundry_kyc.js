@@ -79,7 +79,8 @@ assert(
 );
 assert(
   sql.includes('v_earliest_pickup_at') &&
-    activeJob.includes('targetBundleGrp') &&
+    (activeJob.includes('targetBundleGrp') ||
+      (activeJob.includes('resolveNoShowKey') && activeJob.includes('bundle_${bGrp}'))) &&
     activeJob.includes('ชดเชยร้านค้า + รับค่ารอบ'),
   'Rule #26 No-Show Return must share wait/call/GPS across bundle siblings and display accurate cash food payout copy'
 );

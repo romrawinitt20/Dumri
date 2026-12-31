@@ -365,10 +365,10 @@ Deno.serve(async (req: Request) => {
       db
         .from("rider_profiles")
         .select(
-          "user_id, is_verified, approved_at, id_card_photo_url, driver_license_photo_url, passbook_photo_url, vehicle_photo_url, motorcycle_photo_url, motorcycle_license_photo_url, car_photo_url, car_license_photo_url"
+          "user_id, is_verified, approved_at, id_card_photo_url, driver_license_photo_url, passbook_photo_url, motorcycle_license_photo_url, car_license_photo_url"
         )
         .or(
-          "id_card_photo_url.not.is.null,driver_license_photo_url.not.is.null,passbook_photo_url.not.is.null,vehicle_photo_url.not.is.null,motorcycle_photo_url.not.is.null,motorcycle_license_photo_url.not.is.null,car_photo_url.not.is.null,car_license_photo_url.not.is.null"
+          "id_card_photo_url.not.is.null,driver_license_photo_url.not.is.null,passbook_photo_url.not.is.null,motorcycle_license_photo_url.not.is.null,car_license_photo_url.not.is.null"
         )
         .order("user_id", { ascending: true })
         .limit(300),
@@ -428,10 +428,7 @@ Deno.serve(async (req: Request) => {
           rp.id_card_photo_url,
           rp.driver_license_photo_url,
           rp.passbook_photo_url,
-          rp.vehicle_photo_url,
-          rp.motorcycle_photo_url,
           rp.motorcycle_license_photo_url,
-          rp.car_photo_url,
           rp.car_license_photo_url,
         ]) {
           const p = extractObjectPath("kyc-documents", c);
@@ -473,10 +470,7 @@ Deno.serve(async (req: Request) => {
             id_card_photo_url: null,
             driver_license_photo_url: null,
             passbook_photo_url: null,
-            vehicle_photo_url: null,
-            motorcycle_photo_url: null,
             motorcycle_license_photo_url: null,
-            car_photo_url: null,
             car_license_photo_url: null,
           })
           .in("user_id", riderIdsToClear);

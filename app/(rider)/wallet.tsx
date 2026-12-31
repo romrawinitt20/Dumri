@@ -306,7 +306,7 @@ export default function RiderWalletScreen() {
             return await supabase
               .from('orders')
               .select(
-                'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, total_amount, payment_method, payment_status, placed_at, delivered_at'
+                'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, gp_exclusion_reason, total_amount, payment_method, payment_status, placed_at, delivered_at'
               )
               .eq('rider_id', riderId)
               .in('status', ['delivered', 'rider_assigned', 'picked_up', 'delivering'])
@@ -411,6 +411,7 @@ export default function RiderWalletScreen() {
         }
 
         for (const row of liveRiderOrders as any[]) {
+          if (row.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through') continue;
           const meta = walletOrderMetaMap.get(Number(row.id));
           const mappedOrder: DemoOrder = {
             id: Number(row.id),
@@ -472,6 +473,7 @@ export default function RiderWalletScreen() {
             'washing',
             'drying',
             'ready_for_return',
+            'returning',
             'returning_to_customer',
             'completed',
             'delivered',

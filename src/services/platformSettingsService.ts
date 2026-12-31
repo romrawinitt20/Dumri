@@ -215,7 +215,8 @@ export class PlatformSettingsService {
           .eq('key', CLOUD_SETTING_KEY)
           .maybeSingle();
         if (data?.value) {
-          const parsed = JSON.parse(data.value);
+          const parsed =
+            typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
           cachedSettings = {
             ...DEFAULT_PLATFORM_SETTINGS,
             ...parsed,
@@ -521,24 +522,22 @@ export class PlatformSettingsService {
       updated_by: admin.full_name || 'Super Admin',
     };
 
+    // Sync to Supabase Cloud FIRST via SECURITY DEFINER RPC so every device uses the exact same GP & fees
+    const { error } = await supabase.rpc('fn_admin_upsert_app_setting', {
+      p_key: CLOUD_SETTING_KEY,
+      p_value: JSON.stringify(updated),
+      p_description: 'Platform GP and delivery fee settings',
+    });
+    if (error) {
+      throw new Error(error.message || 'บันทึกการตั้งค่าลงคลาวด์ไม่สำเร็จ');
+    }
+
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(updated));
     cachedSettings = updated;
-    settingsFetchedAt = 0;
+    settingsFetchedAt = Date.now();
     effectiveTierCacheEpoch += 1;
     effectiveTierCache.clear();
     inFlightEffectiveTier.clear();
-    // Sync directly to Supabase Cloud (public.app_settings via Super Admin RLS) so every device uses the exact same GP & fees
-    try {
-      await supabase.from('app_settings').upsert(
-        {
-          key: CLOUD_SETTING_KEY,
-          value: JSON.stringify(updated),
-          description: `Synced (${CLOUD_SETTING_KEY})`,
-          updated_at: updated.updated_at,
-        },
-        { onConflict: 'key' }
-      );
-    } catch {}
 
     // Record immutable OTCC/ETDA Tariff Audit Log whenever GP or Platform Fee changes
     RegulatoryComplianceService.recordTariffChange({
@@ -574,23 +573,20 @@ export class PlatformSettingsService {
       updated_at: new Date().toISOString(),
       updated_by: admin.full_name || 'Super Admin',
     };
+    const { error } = await supabase.rpc('fn_admin_upsert_app_setting', {
+      p_key: CLOUD_SETTING_KEY,
+      p_value: JSON.stringify(reset),
+      p_description: 'Platform GP and delivery fee settings',
+    });
+    if (error) {
+      throw new Error(error.message || 'บันทึกการตั้งค่าลงคลาวด์ไม่สำเร็จ');
+    }
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(reset));
     cachedSettings = reset;
-    settingsFetchedAt = 0;
+    settingsFetchedAt = Date.now();
     effectiveTierCacheEpoch += 1;
     effectiveTierCache.clear();
     inFlightEffectiveTier.clear();
-    try {
-      await supabase.from('app_settings').upsert(
-        {
-          key: CLOUD_SETTING_KEY,
-          value: JSON.stringify(reset),
-          description: `Synced (${CLOUD_SETTING_KEY})`,
-          updated_at: reset.updated_at,
-        },
-        { onConflict: 'key' }
-      );
-    } catch {}
     this.notifyChange(reset);
     return reset;
   }

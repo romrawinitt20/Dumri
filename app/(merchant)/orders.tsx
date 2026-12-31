@@ -1920,7 +1920,15 @@ export default function MerchantOrdersScreen() {
 
       {/* Incoming New Order Alert Modal */}
       <Modal
-        visible={!!incomingOrder}
+        visible={
+          Boolean(incomingOrder) &&
+          !detailOrder &&
+          !showRejectModal &&
+          !reportModalVisible &&
+          !receiptModalOrder &&
+          !printerModalVisible &&
+          !proofPreviewUrl
+        }
         transparent
         animationType="fade"
         onRequestClose={() => setIncomingOrder(null)}

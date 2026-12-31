@@ -253,7 +253,17 @@ Deno.serve(async (req: Request) => {
   } catch {}
   const action = String(body.action || (req.method === "GET" ? "health" : "get_daily_earnings_dispatch_logs"));
 
+  const providedCronKey = (req.headers.get("x-dumri-cron-key") || "").trim();
+  const hasValidCron = await verifyVaultCron(db, providedCronKey);
+  const isSuperAdmin = hasValidCron ? true : await verifySuperAdmin(req, db);
+
   if (action === "health") {
+    if (!hasValidCron && !isSuperAdmin) {
+      return json({
+        ok: true,
+        service: "dumri-cfo-daily-email",
+      });
+    }
     const cfg = resolveEmailProviderConfig();
     return json({
       ok: true,
@@ -264,10 +274,6 @@ Deno.serve(async (req: Request) => {
       defaultReportDate: getYesterdayBangkokDateStr(),
     });
   }
-
-  const providedCronKey = (req.headers.get("x-dumri-cron-key") || "").trim();
-  const hasValidCron = await verifyVaultCron(db, providedCronKey);
-  const isSuperAdmin = hasValidCron ? true : await verifySuperAdmin(req, db);
 
   if (!hasValidCron && !isSuperAdmin) {
     return json({ ok: false, error: "Unauthorized: valid Vault cron key or Super Admin session required" }, 401);

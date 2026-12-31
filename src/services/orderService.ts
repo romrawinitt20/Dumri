@@ -26,6 +26,10 @@ import {
   computeScheduledOrderTimestamps,
   validateScheduledOrderTime,
 } from '../utils/scheduledOrder';
+import {
+  isValidThaiPhone,
+  normalizeThaiPhone,
+} from '../utils/phoneUtils';
 
 const ORDER_SUMMARY_CACHE_TTL_MS = 60_000;
 const ORDER_SUMMARY_CACHE_MAX = 40;
@@ -207,19 +211,27 @@ export async function placeOrder(
   const addrPreCheck = addressesPreCheck.find((a) => a.id === addressId) || addressesPreCheck[0];
   let resolvedCustomerId = 0;
   let resolvedCustomerName = addrPreCheck?.contact_name || 'ลูกค้าทั่วไป';
-  let resolvedCustomerPhone = addrPreCheck?.contact_phone || '';
+  let profilePhone = '';
   try {
     const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
     if (rawProfile) {
       const p = JSON.parse(rawProfile);
       if (Number(p.id) > 0) resolvedCustomerId = Number(p.id);
       if (p.full_name) resolvedCustomerName = p.full_name;
-      if (p.phone) resolvedCustomerPhone = p.phone;
+      if (p.phone) profilePhone = String(p.phone).trim();
     }
   } catch {}
-  if (!resolvedCustomerId || !resolvedCustomerPhone) {
-    throw new Error('กรุณาเข้าสู่ระบบและระบุเบอร์โทรศัพท์ติดต่อก่อนทำรายการสั่งซื้อ');
+  const candidatePhone =
+    options?.contactPhone?.trim() ||
+    addrPreCheck?.contact_phone?.trim() ||
+    profilePhone;
+  if (!resolvedCustomerId) {
+    throw new Error('กรุณาเข้าสู่ระบบก่อนทำรายการสั่งซื้อ');
   }
+  if (!isValidThaiPhone(candidatePhone)) {
+    throw new Error('กรุณาระบุเบอร์โทรศัพท์มือถือไทยที่ติดต่อได้จริง (9–10 หลัก เช่น 0812345678) ก่อนยืนยันคำสั่งซื้อ');
+  }
+  const resolvedCustomerPhone = normalizeThaiPhone(candidatePhone);
 
   // Security Check #1 (Anti-Ghost-Ban): Permanently block banned no-show phones (Rule #26)
   await PlatformSecurityGuard.assertCustomerNotBanned(resolvedCustomerPhone);
@@ -303,7 +315,9 @@ export async function placeOrder(
     options?.customerCoords?.lng ?? (Number.isFinite(addrPreCheck?.lng) ? addrPreCheck?.lng : null);
   const resolvedDropAddress = options?.dropAddress || addrPreCheck?.address_text || null;
   const resolvedDropDetail = options?.dropDetail || addrPreCheck?.detail || null;
-  const resolvedContactPhone = options?.contactPhone || addrPreCheck?.contact_phone || resolvedCustomerPhone;
+  const resolvedContactPhone = isValidThaiPhone(options?.contactPhone)
+    ? normalizeThaiPhone(options?.contactPhone)
+    : resolvedCustomerPhone;
   const businessRuleRegex =
     /แบล็คลิสต์|ถูกระงับ|ปิดอยู่|ปิดทำการ|เกิน 500|ไม่สามารถสั่ง|ปิดรับ|ลูกค้าใหม่|บังคับชำระพร้อมเพย์|อยู่นอกพื้นที่|ไม่พร้อมจำหน่าย|รับเองที่ร้าน|สต็อก|คงเหลือ|สั่งล่วงหน้า|72 ชั่วโมง/i;
 
@@ -386,19 +400,28 @@ export async function placeMultiShopBundleOrder(
   const addrPreCheck =
     addressesPreCheck.find((a) => a.id === params.addressId) || addressesPreCheck[0];
   let resolvedCustomerId = 0;
-  let resolvedCustomerPhone = params.contactPhone || addrPreCheck?.contact_phone || '';
+  let profilePhone = '';
   try {
     const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
     if (rawProfile) {
       const p = JSON.parse(rawProfile);
       if (Number(p.id) > 0) resolvedCustomerId = Number(p.id);
-      if (!resolvedCustomerPhone && p.phone) resolvedCustomerPhone = String(p.phone);
+      if (p.phone) profilePhone = String(p.phone).trim();
     }
   } catch {}
 
-  if (!resolvedCustomerId || !resolvedCustomerPhone) {
-    throw new Error('กรุณาเข้าสู่ระบบและระบุเบอร์โทรศัพท์ติดต่อก่อนทำรายการสั่งซื้อ');
+  const candidatePhone =
+    params.contactPhone?.trim() ||
+    addrPreCheck?.contact_phone?.trim() ||
+    profilePhone;
+
+  if (!resolvedCustomerId) {
+    throw new Error('กรุณาเข้าสู่ระบบก่อนทำรายการสั่งซื้อ');
   }
+  if (!isValidThaiPhone(candidatePhone)) {
+    throw new Error('กรุณาระบุเบอร์โทรศัพท์มือถือไทยที่ติดต่อได้จริง (9–10 หลัก เช่น 0812345678) ก่อนยืนยันคำสั่งซื้อ');
+  }
+  const resolvedCustomerPhone = normalizeThaiPhone(candidatePhone);
 
   await PlatformSecurityGuard.assertCustomerNotBanned(resolvedCustomerPhone);
   if (addrPreCheck?.contact_phone && addrPreCheck.contact_phone !== resolvedCustomerPhone) {
@@ -424,8 +447,9 @@ export async function placeMultiShopBundleOrder(
     params.customerCoords?.lng ?? (Number.isFinite(addrPreCheck?.lng) ? addrPreCheck.lng : null);
   const resolvedDropAddress = params.dropAddress || addrPreCheck?.address_text || null;
   const resolvedDropDetail = params.dropDetail || addrPreCheck?.detail || null;
-  const resolvedContactPhone =
-    params.contactPhone || addrPreCheck?.contact_phone || resolvedCustomerPhone;
+  const resolvedContactPhone = isValidThaiPhone(params.contactPhone)
+    ? normalizeThaiPhone(params.contactPhone)
+    : resolvedCustomerPhone;
 
   const rpcShopsPayload = params.shops.map((s) => ({
     merchant_id: Number(s.merchant_id),

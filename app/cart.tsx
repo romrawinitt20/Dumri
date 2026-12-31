@@ -9,6 +9,7 @@ import {
   Switch,
   TextInput,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { showAlert } from '../src/utils/alert';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +24,7 @@ import {
 import { useUserLocation, isLocatingPlaceholder } from '../src/utils/userLocation';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { ScreenGuideHelpButton } from '../src/components/ScreenGuideHelpButton';
+import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
 import { makeFontStyle } from '../src/theme/typography';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
@@ -403,10 +405,15 @@ export default function CustomerCartScreen() {
         </View>
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         {/* Grab-style Merchant Header & Add More Button */}
         <View style={styles.shopHeaderCard}>
@@ -664,7 +671,10 @@ export default function CustomerCartScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <Text style={styles.itemPriceText}>฿{cartItem.lineTotal}</Text>
                   {(() => {
-                    const itemPromo = shopPromos.find(
+                    const activeItemPromos = isMultiShop
+                      ? multiPromosMap[cartItem.merchantId] || []
+                      : shopPromos;
+                    const itemPromo = activeItemPromos.find(
                       (p) =>
                         p.promo_type === 'item_special_price' &&
                         Array.isArray(p.target_menu_ids) &&
@@ -849,7 +859,12 @@ export default function CustomerCartScreen() {
                   }}
                   activeOpacity={0.85}
                 >
-                  <Image source={{ uri: rec.image_url || undefined }} style={styles.upsellImg} />
+                  <SafeRemoteImage
+                    uri={rec.image_url}
+                    style={styles.upsellImg}
+                    fallbackEmoji="🍲"
+                    fallbackEmojiSize={24}
+                  />
                   <Text style={styles.upsellName} numberOfLines={1}>
                     {rec.name}
                   </Text>
@@ -1039,6 +1054,7 @@ export default function CustomerCartScreen() {
           </View>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Bottom Sticky Checkout Button */}
       <View style={[styles.bottomBar, { paddingBottom: sheetBottomPad }]}>

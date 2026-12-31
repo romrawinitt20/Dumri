@@ -332,6 +332,13 @@ export default function AdminLedgerScreen() {
           scheduleLoadData();
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'laundry_refund_requests' },
+        () => {
+          scheduleLoadData();
+        }
+      )
       .subscribe();
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -390,11 +397,25 @@ export default function AdminLedgerScreen() {
               .then((res) => (res.error ? null : Number(res.count || 0)), () => null)
           : Promise.resolve(null),
         activeSubTab !== 'refunds'
-          ? supabase
-              .from('refund_requests')
-              .select('id', { count: 'exact', head: true })
-              .eq('status', 'requested')
-              .then((res) => (res.error ? null : Number(res.count || 0)), () => null)
+          ? Promise.all([
+              supabase
+                .from('refund_requests')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'requested'),
+              supabase
+                .from('laundry_refund_requests')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'requested'),
+            ]).then(
+              ([stdRes, lndRes]) => {
+                if (stdRes.error && lndRes.error) return null;
+                return (
+                  (stdRes.error ? 0 : Number(stdRes.count || 0)) +
+                  (lndRes.error ? 0 : Number(lndRes.count || 0))
+                );
+              },
+              () => null
+            )
           : Promise.resolve(null),
         activeSubTab !== 'rider_bonus'
           ? supabase

@@ -25,6 +25,7 @@ import {
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { getOrderDetail } from '../../src/services/orderService';
 import { OrderChatService, type OrderChatMessage } from '../../src/services/orderChatService';
+import { LaundryService } from '../../src/services/laundryService';
 import {
   clearDeviceNotificationsAndBadge,
   markUserNotificationsRead,
@@ -203,6 +204,7 @@ export default function CustomerSupportScreen() {
   const [riderChatMessages, setRiderChatMessages] = useState<OrderChatMessage[]>([]);
   const [riderChatInput, setRiderChatInput] = useState('');
   const [riderChatSending, setRiderChatSending] = useState(false);
+  const isSendingRiderMsgRef = useRef(false);
   const [uploadingRiderPhoto, setUploadingRiderPhoto] = useState(false);
   const [previewChatImageUrl, setPreviewChatImageUrl] = useState<string | null>(null);
   const autoOpenedOrderIdRef = useRef<string | null>(null);
@@ -215,6 +217,7 @@ export default function CustomerSupportScreen() {
   const [ticketReplyModalVisible, setTicketReplyModalVisible] = useState(false);
   const [ticketReplyInput, setTicketReplyInput] = useState('');
   const [ticketReplySending, setTicketReplySending] = useState(false);
+  const isSendingTicketReplyRef = useRef(false);
 
   // Create Ticket Form state
   const [submitting, setSubmitting] = useState(false);
@@ -394,7 +397,28 @@ export default function CustomerSupportScreen() {
       const myOrders = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.placed_at || 0).getTime() - new Date(a.placed_at || 0).getTime()
       );
-      setUserOrders(myOrders.slice(0, 10));
+      let laundryAsDemoOrders: DemoOrder[] = [];
+      try {
+        const laundryList = await LaundryService.listCustomerOrders(activeUserId);
+        laundryAsDemoOrders = laundryList.slice(0, 10).map((lo) => ({
+          id: Number(lo.ledger_order_id || -lo.id),
+          order_no: lo.order_no,
+          customer_id: Number(lo.customer_id || activeUserId),
+          merchant_id: Number(lo.merchant_id || 0),
+          rider_id: lo.leg2_rider_id ?? lo.leg1_rider_id ?? null,
+          order_type: 'laundry' as any,
+          status: lo.status as any,
+          total_amount: Number(lo.total_amount || 0),
+          distance_km: Number(lo.distance_km || 0),
+          shop_name: lo.shop_name || tr('ร้านซัก-อบผ้า', 'Laundry Shop'),
+          delivery_address: lo.pickup_address || '',
+          placed_at: lo.created_at || new Date().toISOString(),
+        })) as DemoOrder[];
+      } catch {}
+      const combinedUserOrders = [...myOrders, ...laundryAsDemoOrders]
+        .sort((a, b) => new Date(b.placed_at || 0).getTime() - new Date(a.placed_at || 0).getTime())
+        .slice(0, 20);
+      setUserOrders(combinedUserOrders);
 
       // Filter only orders that are NOT completed yet (not delivered, not cancelled)
       const ongoing = myOrders.filter(
@@ -630,7 +654,7 @@ export default function CustomerSupportScreen() {
   // Send message to rider (strictly customer_rider channel; requires assigned rider)
   const handleSendRiderMessage = async (customText?: string) => {
     const textToSend = (customText || riderChatInput).trim();
-    if (!textToSend || !selectedRiderOrder || riderChatSending) return;
+    if (!textToSend || !selectedRiderOrder || riderChatSending || isSendingRiderMsgRef.current) return;
     if (!selectedRiderOrder.rider_id) {
       showAlert(
         tr('กำลังจัดสรรไรเดอร์', 'Assigning Rider'),
@@ -642,6 +666,7 @@ export default function CustomerSupportScreen() {
       return;
     }
 
+    isSendingRiderMsgRef.current = true;
     try {
       setRiderChatSending(true);
       if (!customText) setRiderChatInput('');
@@ -671,6 +696,7 @@ export default function CustomerSupportScreen() {
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
     } finally {
+      isSendingRiderMsgRef.current = false;
       setRiderChatSending(false);
     }
   };
@@ -690,8 +716,9 @@ export default function CustomerSupportScreen() {
       );
       return;
     }
-    if (!ticketReplyInput.trim() || !selectedTicket || ticketReplySending) return;
+    if (!ticketReplyInput.trim() || !selectedTicket || ticketReplySending || isSendingTicketReplyRef.current) return;
 
+    isSendingTicketReplyRef.current = true;
     try {
       setTicketReplySending(true);
       await ComplaintService.addCustomerReply(
@@ -708,6 +735,7 @@ export default function CustomerSupportScreen() {
         err?.message || tr('ไม่สามารถส่งข้อความได้', 'Could not send message')
       );
     } finally {
+      isSendingTicketReplyRef.current = false;
       setTicketReplySending(false);
     }
   };
@@ -772,7 +800,7 @@ export default function CustomerSupportScreen() {
         reporterRole: 'customer',
         reporterName: activeUserName,
         reporterPhone: contactPhone,
-        orderId: selectedOrderId,
+        orderId: selectedOrderId && selectedOrderId > 0 ? selectedOrderId : null,
         orderNo: linkedOrder?.order_no ?? undefined,
         merchantId: linkedOrder?.merchant_id ?? undefined,
         merchantName: linkedOrder?.shop_name ?? undefined,
@@ -904,10 +932,15 @@ export default function CustomerSupportScreen() {
       </ScrollView>
 
       {/* Main Content Area */}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         {/* ==================== TAB 1: แชทกับไรเดอร์ (ออเดอร์ที่ยังไม่จบงาน) ==================== */}
         {activeTab === 'rider_chat' && (
@@ -1371,7 +1404,10 @@ export default function CustomerSupportScreen() {
                   },
                   ...userOrders.map((ord) => ({
                     value: String(ord.id),
-                    label: `#${ord.order_no || ord.id} • ${ord.shop_name}`,
+                    label:
+                      (ord.order_type as string) === 'laundry'
+                        ? `🧺 #${ord.order_no || ord.id} • ${ord.shop_name}`
+                        : `#${ord.order_no || ord.id} • ${ord.shop_name}`,
                   })),
                 ]}
                 onSelect={(val) => {
@@ -1471,6 +1507,7 @@ export default function CustomerSupportScreen() {
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* ==================== MODAL 1: LIVE RIDER CHAT MODAL ==================== */}
       <Modal
@@ -1820,8 +1857,9 @@ export default function CustomerSupportScreen() {
                     return (
                       <TouchableOpacity
                         key={qr}
-                        style={styles.quickReplyChip}
+                        style={[styles.quickReplyChip, riderChatSending && { opacity: 0.5 }]}
                         onPress={() => handleSendRiderMessage(label)}
+                        disabled={riderChatSending}
                         activeOpacity={0.7}
                       >
                         <Text style={styles.quickReplyText}>{label}</Text>

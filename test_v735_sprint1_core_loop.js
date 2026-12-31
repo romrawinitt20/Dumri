@@ -231,10 +231,10 @@ assert(
 );
 assert(
   riderActive.includes('returnShopPhotoBase64Ref') &&
-    riderActive.indexOf('ClaimsAccountingService.completeNoShowReturn') <
-      riderActive.indexOf('PlatformSecurityGuard.banCustomerPhone') &&
+    riderActive.includes('ClaimsAccountingService.completeNoShowReturn') &&
+    !riderActive.includes('PlatformSecurityGuard.banCustomerPhone') &&
     !riderActive.includes('CustomerNotificationService.notify('),
-  'Rider active-job stores return_shop base64, calls completeNoShowReturn BEFORE banCustomerPhone, removes local customer notifs'
+  'Rider active-job stores return_shop base64, delegates ban atomically to completeNoShowReturn (no duplicate client banCustomerPhone), removes local customer notifs'
 );
 assert(
   claimsPanel.includes('evidence_photo_url') && claimsPanel.includes('previewPhotoUrl'),

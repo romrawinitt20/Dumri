@@ -16,11 +16,31 @@ const json = (body: unknown, status = 200) =>
 const fmtNum = (n: number) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 function normalizeThaiPhoneDigits(raw: unknown): string {
-  const digits = String(raw || "").replace(/[^0-9]/g, "");
+  const s = String(raw || "").trim();
+  if (!s || /[A-Za-z]/.test(s)) return "";
+  const digits = s.replace(/[^0-9]/g, "");
   if (digits.startsWith("66") && digits.length >= 11) {
     return `0${digits.slice(2)}`;
   }
   return digits;
+}
+
+function sanitizeSlipOkSecrets(rawBranchId: string, rawApiKey: string) {
+  let branchId = rawBranchId.trim().replace(/^["'<]+|["'>]+$/g, "");
+  const urlMatch = branchId.match(/apikey\/(\d+)/i);
+  if (urlMatch) {
+    branchId = urlMatch[1];
+  }
+
+  const strippedKey = rawApiKey
+    .trim()
+    .replace(/^x-authorization\s*[:=]\s*/i, "")
+    .replace(/^authorization\s*[:=]\s*/i, "")
+    .replace(/^bearer\s+/i, "")
+    .replace(/^["'<]+|["'>]+$/g, "")
+    .trim();
+
+  return { branchId, apiKey: strippedKey };
 }
 
 async function signTopupSlipUrl(
@@ -772,25 +792,112 @@ Deno.serve(async (req: Request) => {
   // 2. PUBLIC WEB ACCOUNT DELETION REQUEST (Google Play /delete-account)
   // ============================================================================
   if (action === "submit_public_deletion_request") {
+    const rawIp =
+      (req.headers.get("cf-connecting-ip") ||
+        (req.headers.get("x-forwarded-for") || "").split(",")[0] ||
+        req.headers.get("x-real-ip") ||
+        "unknown").trim() || "unknown";
+    const ipHashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`delreq:${rawIp}`));
+    const ipHash = Array.from(new Uint8Array(ipHashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    const tenMinAgoIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const oneHourAgoIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { data: recentIpHits } = await db
+      .from("security_rate_limit_blocks")
+      .select("created_at")
+      .eq("signal_type", "rate_limit_429")
+      .eq("context", "public_deletion_request")
+      .contains("meta", { ip_hash: ipHash })
+      .gte("created_at", oneHourAgoIso)
+      .limit(20);
+
+    const hits1h = Array.isArray(recentIpHits) ? recentIpHits.length : 0;
+    const hits10m = Array.isArray(recentIpHits)
+      ? recentIpHits.filter((r: any) => String(r.created_at || "") >= tenMinAgoIso).length
+      : 0;
+    if (hits10m >= 5 || hits1h >= 10) {
+      return json(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          error: "ส่งคำขอลบบัญชีถี่เกินกำหนด กรุณารอสักครู่แล้วลองใหม่อีกครั้ง",
+        },
+        429
+      );
+    }
+
+    try {
+      await db.from("security_rate_limit_blocks").insert({
+        user_id: null,
+        signal_type: "rate_limit_429",
+        context: "public_deletion_request",
+        meta: { ip_hash: ipHash },
+      });
+    } catch {}
+
     const phone = String(body.phone || "").replace(/[^0-9+]/g, "").trim().slice(0, 20);
+    const normPhone = normalizeThaiPhoneDigits(phone);
     const email = String(body.email || "").trim().toLowerCase().slice(0, 120);
     const role = ["customer", "rider", "merchant"].includes(String(body.role || ""))
       ? String(body.role)
       : "customer";
     const reason = String(body.reason || "").trim().slice(0, 500);
 
-    if ((!phone || phone.length < 9) && (!email || !email.includes("@"))) {
+    if ((!normPhone || normPhone.length < 9) && (!email || !email.includes("@"))) {
       return json({ ok: false, error: "กรุณาระบุเบอร์โทรศัพท์ (อย่างน้อย 9 หลัก) หรืออีเมลที่ใช้สมัครบัญชี DUMRI" }, 400);
+    }
+
+    const genericSlaText =
+      "ได้รับคำขอลบบัญชีเรียบร้อยแล้ว เจ้าหน้าที่คุ้มครองข้อมูล (DPO) ของ DUMRI จะตรวจสอบยืนยันตัวตนและลบข้อมูลส่วนบุคคลตาม PDPA ภายใน 7 วันทำการ (โดยคงเฉพาะข้อมูลทางบัญชีตามกฎหมายและประวัติป้องกันทุจริต)";
+
+    // Verify a matching public.users row exists before inserting to prevent queue flooding & user enumeration
+    let matchedUser: any = null;
+    if (normPhone && normPhone.length >= 9) {
+      const phoneCandidates = Array.from(
+        new Set([
+          normPhone,
+          phone,
+          normPhone.startsWith("0") ? `66${normPhone.slice(1)}` : "",
+          normPhone.startsWith("0") ? `+66${normPhone.slice(1)}` : "",
+        ].filter(Boolean))
+      );
+      const { data: uByPhone } = await db
+        .from("users")
+        .select("id")
+        .in("phone", phoneCandidates)
+        .limit(1)
+        .maybeSingle();
+      matchedUser = uByPhone;
+    }
+    if (!matchedUser && email && email.includes("@")) {
+      const { data: uByEmail } = await db
+        .from("users")
+        .select("id")
+        .ilike("email", email)
+        .limit(1)
+        .maybeSingle();
+      matchedUser = uByEmail;
+    }
+
+    if (!matchedUser) {
+      return json({
+        ok: true,
+        requestCode: `DEL-${Date.now().toString().slice(-8)}`,
+        status: "pending",
+        slaText: genericSlaText,
+      });
     }
 
     // Anti-spam cooldown: reject duplicate pending requests within 24 hours
     const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     let existingPending: any = null;
-    if (phone && phone.length >= 9) {
+    if (normPhone && normPhone.length >= 9) {
       const { data: byP } = await db
         .from("account_deletion_requests")
         .select("request_code")
-        .eq("phone", phone)
+        .eq("phone", normPhone)
         .eq("status", "pending")
         .gte("created_at", cutoffIso)
         .limit(1)
@@ -825,7 +932,7 @@ Deno.serve(async (req: Request) => {
       .from("account_deletion_requests")
       .insert({
         request_code: requestCode,
-        phone: phone || null,
+        phone: normPhone || null,
         email: email || null,
         role,
         reason: reason || null,
@@ -842,8 +949,7 @@ Deno.serve(async (req: Request) => {
       ok: true,
       requestCode: inserted.request_code,
       status: inserted.status,
-      slaText:
-        "ได้รับคำขอลบบัญชีเรียบร้อยแล้ว เจ้าหน้าที่คุ้มครองข้อมูล (DPO) ของ DUMRI จะตรวจสอบยืนยันตัวตนและลบข้อมูลส่วนบุคคลตาม PDPA ภายใน 7 วันทำการ (โดยคงเฉพาะข้อมูลทางบัญชีตามกฎหมายและประวัติป้องกันทุจริต)",
+      slaText: genericSlaText,
     });
   }
 
@@ -1048,7 +1154,7 @@ Deno.serve(async (req: Request) => {
     if (!slipUrl.startsWith("data:") && !slipUrl.startsWith("blob:") && !slipUrl.includes("..")) {
       const normalizedSupabasePrefix = supabaseUrl.replace(/\/+$/, "");
       if (slipUrl.startsWith(`${normalizedSupabasePrefix}/storage/v1/object/`)) {
-        const m = slipUrl.match(/\/storage\/v1\/object\/(?:public|sign)\/(payment-slips|kyc-documents)\/([^?]+)/);
+        const m = slipUrl.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/(payment-slips|kyc-documents)\/([^?]+)/);
         if (m) {
           try {
             storageBucketForSlip = m[1] as "payment-slips" | "kyc-documents";
@@ -1218,8 +1324,10 @@ Deno.serve(async (req: Request) => {
     }
 
     // Attempt instant 1–3s SlipOK / EasySlip auto-verification when configured
-    const slipOkBranchId = (Deno.env.get("SLIPOK_BRANCH_ID") || "").trim();
-    const slipOkApiKey = (Deno.env.get("SLIPOK_API_KEY") || "").trim();
+    const { branchId: slipOkBranchId, apiKey: slipOkApiKey } = sanitizeSlipOkSecrets(
+      Deno.env.get("SLIPOK_BRANCH_ID") || "",
+      Deno.env.get("SLIPOK_API_KEY") || ""
+    );
     const easySlipApiKey = (Deno.env.get("EASYSLIP_API_KEY") || "").trim();
     const envReceiverDigits = (Deno.env.get("SLIP_RECEIVER_ACCOUNT_DIGITS") || "").trim();
     const envReceiverNameHint = (Deno.env.get("SLIP_RECEIVER_NAME_HINT") || "").trim().toLowerCase();
@@ -1353,7 +1461,7 @@ Deno.serve(async (req: Request) => {
                 const [dupRefPay, dupRefStandalone, dupRefTopup] = await Promise.all([
                   db.from("payments").select("order_id").eq("bank_trans_ref", transRef).in("status", ["pending", "paid"]).limit(1).maybeSingle(),
                   db.from("verified_standalone_slips").select("order_ref").eq("bank_trans_ref", transRef).limit(1).maybeSingle(),
-                  db.from("rider_credit_topup_requests").select("request_code").eq("bank_trans_ref", transRef).eq("status", "approved").neq("id", created.id).limit(1).maybeSingle(),
+                  db.from("rider_credit_topup_requests").select("request_code").eq("bank_trans_ref", transRef).in("status", ["pending", "approved"]).neq("id", created.id).limit(1).maybeSingle(),
                 ]);
                 if (dupRefPay.data || dupRefStandalone.data || dupRefTopup.data) {
                   const msg = "เลขอ้างอิงธนาคารในสลิปนี้ถูกใช้งานไปแล้ว (สลิปซ้ำ)";

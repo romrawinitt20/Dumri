@@ -43,6 +43,7 @@ import {
   resolveChatNotificationRoute,
   resolveRiderNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
+import { computeRiderWorkloadSlots } from '../../src/utils/riderWorkload';
 
 const RIDER_SUB_PAGE_ROUTES = new Set(['guide']);
 
@@ -186,14 +187,14 @@ export default function RiderTabsLayout() {
         if (!isOnline) return;
 
         const [
-          { count: activeCount },
+          { data: activeOrderRows },
           { count: leg1Count },
           { count: leg2Count },
           jobsRes,
         ] = await Promise.all([
           supabase
             .from('orders')
-            .select('id', { count: 'exact', head: true })
+            .select('id, bundle_group_id, delivery_mode, status')
             .eq('rider_id', riderId)
             .neq('delivery_mode', 'pickup')
             .in('status', ['rider_assigned', 'picked_up', 'delivering']),
@@ -213,7 +214,11 @@ export default function RiderTabsLayout() {
             return supabase.rpc('fn_rider_available_jobs');
           })(),
         ]);
-        if ((activeCount || 0) + (leg1Count || 0) + (leg2Count || 0) >= 3) return;
+        const workloadSlots = computeRiderWorkloadSlots(
+          Array.isArray(activeOrderRows) ? activeOrderRows : [],
+          (leg1Count || 0) + (leg2Count || 0)
+        );
+        if (workloadSlots >= 3) return;
 
         const { data: jobs, error } = jobsRes;
         if (error || !Array.isArray(jobs)) return;
@@ -410,17 +415,17 @@ export default function RiderTabsLayout() {
         return;
       }
 
-      // Skip voice alerts if rider already has >= 3 active unclosed jobs
+      // Skip voice alerts if rider already has >= 3 active workload slots
       try {
         const allOrders = await DemoStore.getOrders();
-        const activeCount = allOrders.filter(
+        const myActiveOrders = allOrders.filter(
           (o) =>
             o.id !== order.id &&
             o.delivery_mode !== 'pickup' &&
             ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
             o.rider_id === profile.id
-        ).length;
-        if (activeCount >= 3) return;
+        );
+        if (computeRiderWorkloadSlots(myActiveOrders, 0) >= 3) return;
       } catch {}
 
       const isRideJobForMe =

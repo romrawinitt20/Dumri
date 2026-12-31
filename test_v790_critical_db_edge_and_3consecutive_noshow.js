@@ -63,7 +63,10 @@ const demoStore = read('src/services/demoStore.ts');
 assert.ok(demoStore.includes('countDistinctRiderActiveTasks') && demoStore.includes('invalidateRiderActiveOrdersCache'), 'DemoStore must count distinct bundle tasks and expose cache invalidation');
 
 const riderIdx = read('app/(rider)/index.tsx');
-assert.ok(riderIdx.includes('countDistinctRiderActiveTasks'), 'rider/index must use countDistinctRiderActiveTasks');
+assert.ok(
+  riderIdx.includes('computeRiderWorkloadSlots') && riderIdx.includes('canAcceptBundleSlots'),
+  'rider/index must use shared computeRiderWorkloadSlots & canAcceptBundleSlots matching SQL'
+);
 assert.ok(!/\.from\(['"]orders['"]\)[\s\S]{0,160}\bshop_name\b/.test(riderIdx), 'rider/index must not select non-existent orders.shop_name');
 
 const activeJob = read('app/(rider)/active-job.tsx');

@@ -699,6 +699,31 @@ export default function LaundryOrderTrackingScreen() {
           </TouchableOpacity>
         )}
 
+        {/* Customer Support CTA */}
+        <TouchableOpacity
+          style={{
+            backgroundColor: '#FFFFFF',
+            borderWidth: 1,
+            borderColor: '#CBD5E1',
+            borderRadius: 12,
+            paddingVertical: 12,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          onPress={() =>
+            router.push(
+              (order.ledger_order_id
+                ? `/(customer)/support?orderId=${order.ledger_order_id}&openTicket=1`
+                : '/(customer)/support?tab=admin') as any
+            )
+          }
+          activeOpacity={0.82}
+        >
+          <Text style={{ fontSize: 13.5, color: '#0F172A', ...makeFontStyle('800') }}>
+            {tr('🎧 แจ้งปัญหา / ติดต่อแอดมิน', '🎧 Report Issue / Contact Support')}
+          </Text>
+        </TouchableOpacity>
+
         {/* 4-Point Photo Proof Gallery */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>

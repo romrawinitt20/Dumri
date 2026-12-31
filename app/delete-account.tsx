@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -32,6 +34,7 @@ export default function PublicDeleteAccountScreen() {
   const [email, setEmail] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const isSubmittingPublicRef = useRef(false);
   const [submittedCode, setSubmittedCode] = useState<string | null>(null);
   const [slaText, setSlaText] = useState<string>('');
   const [directModalVisible, setDirectModalVisible] = useState(false);
@@ -42,6 +45,7 @@ export default function PublicDeleteAccountScreen() {
     ['customer', 'rider', 'merchant'].includes(String(profile?.role || ''));
 
   const handleSubmitPublicForm = async () => {
+    if (isSubmittingPublicRef.current) return;
     const cleanPhone = phone.replace(/[^0-9+]/g, '').trim();
     const cleanEmail = email.trim();
     if (cleanPhone.length < 9 && !cleanEmail.includes('@')) {
@@ -52,6 +56,7 @@ export default function PublicDeleteAccountScreen() {
       return;
     }
 
+    isSubmittingPublicRef.current = true;
     try {
       setSubmitting(true);
       const res = await AccountDeletionService.submitPublicDeletionRequest({
@@ -65,6 +70,7 @@ export default function PublicDeleteAccountScreen() {
     } catch (err: any) {
       showAlert('ส่งคำขอไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isSubmittingPublicRef.current = false;
       setSubmitting(false);
     }
   };
@@ -106,6 +112,10 @@ export default function PublicDeleteAccountScreen() {
         <View style={{ width: 58 }} />
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
           <View style={styles.badge}>
@@ -232,6 +242,7 @@ export default function PublicDeleteAccountScreen() {
           )}
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {canDeleteDirectly && profile?.id && (
         <AccountDeletionModal

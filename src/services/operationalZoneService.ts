@@ -76,21 +76,41 @@ export class OperationalZoneService {
           .from('app_settings')
           .select('value')
           .eq('key', APP_SETTINGS_KEY)
-          .single();
+          .maybeSingle();
 
-        if (cloudRow?.value && Array.isArray(cloudRow.value?.unlocked_districts)) {
-          cachedConfig = {
-            ...(cloudRow.value as UnlockedZoneConfig),
-            unlocked_districts: normalizeDistrictCodes((cloudRow.value as UnlockedZoneConfig).unlocked_districts),
-          };
-          await AsyncStorage.setItem(STORAGE_KEY_OPERATIONAL_ZONES, JSON.stringify(cachedConfig));
+        const rawCloudVal = cloudRow?.value;
+        const hasNonEmptyCloudValue =
+          rawCloudVal !== null &&
+          rawCloudVal !== undefined &&
+          (typeof rawCloudVal !== 'string' || rawCloudVal.trim() !== '');
+
+        if (hasNonEmptyCloudValue) {
+          let parsed: any = null;
+          let parseFailed = false;
+          try {
+            parsed =
+              typeof rawCloudVal === 'string' ? JSON.parse(rawCloudVal) : rawCloudVal;
+          } catch {
+            parseFailed = true;
+            console.warn('OperationalZoneService: failed to parse cloud operational_zones JSON; preserving existing cloud row');
+          }
+          if (!parseFailed && Array.isArray(parsed?.unlocked_districts)) {
+            cachedConfig = {
+              ...(parsed as UnlockedZoneConfig),
+              unlocked_districts: normalizeDistrictCodes(parsed.unlocked_districts),
+            };
+            await AsyncStorage.setItem(STORAGE_KEY_OPERATIONAL_ZONES, JSON.stringify(cachedConfig));
+          }
         } else {
-          // If no cloud setting exists yet, seed it with launch defaults
-          await supabase.from('app_settings').upsert({
-            key: APP_SETTINGS_KEY,
-            value: DEFAULT_UNLOCKED_ZONES,
-            updated_at: new Date().toISOString(),
+          // If no cloud setting exists yet, attempt to seed launch defaults via admin RPC
+          const { error: seedError } = await supabase.rpc('fn_admin_upsert_app_setting', {
+            p_key: APP_SETTINGS_KEY,
+            p_value: JSON.stringify(DEFAULT_UNLOCKED_ZONES),
+            p_description: 'Operational zones unlocked by Super Admin',
           });
+          if (seedError) {
+            // Non-admin or offline clients cannot seed; silently retain local/launch defaults
+          }
         }
       } catch (cloudErr) {
         // Fallback silently if offline or table restricted
@@ -174,25 +194,26 @@ export class OperationalZoneService {
     updatedBy?: string
   ): Promise<UnlockedZoneConfig> {
     const prev = await this.getConfig();
-    const updated = updater(prev);
-    updated.updated_at = new Date().toISOString();
-    if (updatedBy) updated.updated_by = updatedBy;
+    const updated: UnlockedZoneConfig = {
+      ...updater(prev),
+      updated_at: new Date().toISOString(),
+      ...(updatedBy ? { updated_by: updatedBy } : {}),
+    };
 
-    // Persist locally
+    // Persist to Supabase cloud app_settings FIRST via SECURITY DEFINER RPC
+    const { error } = await supabase.rpc('fn_admin_upsert_app_setting', {
+      p_key: APP_SETTINGS_KEY,
+      p_value: JSON.stringify(updated),
+      p_description: 'Operational zones unlocked by Super Admin',
+    });
+    if (error) {
+      throw new Error(error.message || 'บันทึกโซนพื้นที่ลงคลาวด์ไม่สำเร็จ');
+    }
+
+    // Only update local storage / cache / listeners after confirmed server save
     try {
       await AsyncStorage.setItem(STORAGE_KEY_OPERATIONAL_ZONES, JSON.stringify(updated));
     } catch {}
-
-    // Persist to Supabase cloud app_settings
-    try {
-      await supabase.from('app_settings').upsert({
-        key: APP_SETTINGS_KEY,
-        value: updated,
-        updated_at: updated.updated_at,
-      });
-    } catch (err: any) {
-      console.warn('Failed saving operational zones to cloud:', err?.message);
-    }
 
     this.emitChange(updated);
     return updated;

@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   AppState,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -367,9 +369,14 @@ export default function SosEmergencyScreen() {
         <ScreenGuideHelpButton app="customer" topic="customer_sos_emergency" compact />
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
+        keyboardShouldPersistTaps="handled"
       >
         {/* Rule 32 Always-Visible State Emergency Hotlines */}
         <View style={styles.hotlineCard}>
@@ -577,6 +584,7 @@ export default function SosEmergencyScreen() {
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Rule 31 Pre-Dispatch Confirmation Modal */}
       <Modal

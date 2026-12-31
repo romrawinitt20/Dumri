@@ -100,6 +100,7 @@ export interface RegulatoryEvidenceSnapshot {
   consents: LegalConsentRow[];
   consentCount: number;
   payoutSlipsCount: number;
+  totalRegisteredActiveUsers?: number;
 }
 
 export const CURRENT_AGENCY_POLICY_VERSION = '2026.12.v1';
@@ -127,9 +128,10 @@ export const RegulatoryComplianceService = {
       supabase
         .from('orders')
         .select(
-          'id, order_no, status, payment_method, payment_status, subtotal, delivery_fee, platform_fee, gp_amount, merchant_platform_fee, merchant_payout, rider_payout, total_amount, placed_at'
+          'id, order_no, status, payment_method, payment_status, subtotal, delivery_fee, platform_fee, gp_amount, merchant_platform_fee, merchant_payout, rider_payout, total_amount, coin_discount_amount, gp_excluded, gp_exclusion_reason, customer_id, merchant_id, rider_id, placed_at'
         )
         .eq('status', 'delivered')
+        .neq('payment_status', 'refunded')
         .order('placed_at', { ascending: false })
         .limit(2000),
       supabase
@@ -171,13 +173,26 @@ export const RegulatoryComplianceService = {
     });
 
     const reconciliation = computeEPaymentReconciliation(yearOrders);
-    const activeUsersCount = Number(usersCountRes.count || 0);
+    const totalRegisteredActiveUsers = Number(usersCountRes.count || 0);
+
+    // ETDA AMAU: distinct active customers/merchants/riders with delivered orders in the past 30 days
+    const thirtyDaysAgoMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+    const activeUserIds30d = new Set<number>();
+    for (const o of rawOrders) {
+      const tsMs = o.placed_at ? new Date(o.placed_at).getTime() : NaN;
+      if (!Number.isFinite(tsMs) || tsMs < thirtyDaysAgoMs) continue;
+      for (const idCandidate of [o.customer_id, o.merchant_id, o.rider_id]) {
+        const uid = Number(idCandidate);
+        if (Number.isFinite(uid) && uid > 0) activeUserIds30d.add(uid);
+      }
+    }
+    const etdaAmauCount = activeUserIds30d.size;
 
     const radar = evaluateStatutoryThresholds({
       annualRealPlatformRevenue: reconciliation.totalAllPlatformRevenue,
       annualPromptPayTxCount: reconciliation.promptpayOrderCount,
       annualPromptPayInflow: reconciliation.grossPromptPayInflow,
-      monthlyActiveUsers: activeUsersCount,
+      monthlyActiveUsers: etdaAmauCount,
     });
 
     const policyRow = ((coinRes.data || []) as any[])[0];
@@ -265,6 +280,7 @@ export const RegulatoryComplianceService = {
       consents,
       consentCount: consents.length,
       payoutSlipsCount,
+      totalRegisteredActiveUsers,
     };
   },
 

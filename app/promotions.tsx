@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CleanLineIcon, GiftBox3DSvg } from '../src/components/CustomerGrabIcons';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
 import { makeFontStyle } from '../src/theme/typography';
 import { useUserLocation } from '../src/utils/userLocation';
 import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../src/utils/pricing';
@@ -417,13 +418,12 @@ export default function PromotionsScreen() {
           >
             {/* Cover Image with Badges */}
             <View style={styles.cardCoverWrap}>
-              {shop.image ? (
-                <Image source={{ uri: shop.image }} style={styles.cardCoverImg} />
-              ) : (
-                <View style={[styles.cardCoverImg, { backgroundColor: '#FEF9C3', alignItems: 'center', justifyContent: 'center' }]}>
-                  <Text style={{ fontSize: 38 }}>🍽️</Text>
-                </View>
-              )}
+              <SafeRemoteImage
+                uri={shop.image}
+                style={styles.cardCoverImg}
+                fallbackEmoji="🍽️"
+                fallbackEmojiSize={38}
+              />
               {shop.isOpen && (
                 <View style={styles.discountBadgePill}>
                   <Text style={styles.discountBadgePillText}>{shop.promoBadge}</Text>

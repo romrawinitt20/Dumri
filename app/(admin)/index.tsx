@@ -88,6 +88,7 @@ import {
 } from '../../src/components/SuperAdminZoneFilterBar';
 import {
   calculatePlatformRevenueBreakdown,
+  mapLaundryOrderToRevenueInput,
   type RevenueOrderInput,
   type RevenuePeriodFilter,
 } from '../../src/utils/platformRevenueBreakdown';
@@ -1076,6 +1077,7 @@ export default function AdminDashboardScreen() {
       // 1. Single parallel Promise.all for Home-visible data ONLY
       const [
         liveOrdersRes,
+        liveLaundryRes,
         openMerchantsRes,
         onlineRidersRes,
         verifySnap,
@@ -1091,10 +1093,19 @@ export default function AdminDashboardScreen() {
         supabase
           .from('orders')
           .select(
-            'id, order_no, merchant_id, customer_id, rider_id, service_type, status, payment_method, payment_status, gp_excluded, gp_exclusion_reason, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, total_amount, placed_at, delivered_at, pickup_lat, pickup_lng, pickup_address, drop_address'
+            'id, order_no, merchant_id, customer_id, rider_id, service_type, status, payment_method, payment_status, gp_excluded, gp_exclusion_reason, vat_enabled, vat_mode, vat_amount, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, total_amount, placed_at, delivered_at, pickup_lat, pickup_lng, pickup_address, drop_address'
           )
           .order('placed_at', { ascending: false })
-          .limit(500),
+          .limit(2000),
+        supabase
+          .from('laundry_orders')
+          .select(
+            'id, order_no, merchant_id, customer_id, shop_name, status, payment_method, payment_status, leg1_delivery_fee, leg2_delivery_fee, customer_platform_fee, merchant_platform_fee, merchant_payout, total_amount, completed_at, updated_at, created_at, pickup_lat, pickup_lng, pickup_address, shop_address'
+          )
+          .eq('status', 'completed')
+          .eq('payment_status', 'paid')
+          .order('completed_at', { ascending: false })
+          .limit(2000),
         needsLocationFilter
           ? supabase
               .from('merchant_profiles')
@@ -1204,7 +1215,28 @@ export default function AdminDashboardScreen() {
       const demoOrders = hasZoneFilter
         ? combinedOrders.filter((o) => doesOrderMatchZoneFilter(effectiveZoneFilter, o))
         : combinedOrders;
-      setRevenueOrders(demoOrders);
+
+      let laundryRevenueOrders: RevenueOrderInput[] = [];
+      if (!liveLaundryRes.error && Array.isArray(liveLaundryRes.data)) {
+        const scopedLaundry = hasZoneFilter
+          ? liveLaundryRes.data.filter((lo: any) =>
+              doesOrderMatchZoneFilter(effectiveZoneFilter, {
+                ...lo,
+                shop_address: lo.shop_address || lo.pickup_address || '',
+                delivery_address: lo.pickup_address || '',
+              })
+            )
+          : liveLaundryRes.data;
+        laundryRevenueOrders = scopedLaundry
+          .map((lo: any) => mapLaundryOrderToRevenueInput(lo))
+          .filter((item): item is RevenueOrderInput => item !== null);
+      }
+
+      const allRevenueOrders: RevenueOrderInput[] = [
+        ...demoOrders,
+        ...laundryRevenueOrders,
+      ];
+      setRevenueOrders(allRevenueOrders);
 
       // Lightweight open merchants & online riders counts
       let openShopsLiveCount = 0;
@@ -1241,10 +1273,10 @@ export default function AdminDashboardScreen() {
         onlineCount = Number((onlineRidersRes as any)?.count || 0);
       }
 
-      // Authoritative Platform Revenue Breakdown (GP by % + Customer & Merchant System Fees — NO hardcoded 7%!)
-      const todayRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'today');
-      const monthRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'month');
-      const yearRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'year');
+      // Authoritative Platform Revenue Breakdown (GP by % + Customer & Merchant System Fees + Laundry — NO hardcoded 7%!)
+      const todayRevBreakdown = calculatePlatformRevenueBreakdown(allRevenueOrders, 'today');
+      const monthRevBreakdown = calculatePlatformRevenueBreakdown(allRevenueOrders, 'month');
+      const yearRevBreakdown = calculatePlatformRevenueBreakdown(allRevenueOrders, 'year');
 
       const todayOrders = { length: todayRevBreakdown.totalOrders };
       const todayGmv = todayRevBreakdown.totalGmv;
@@ -1414,7 +1446,7 @@ export default function AdminDashboardScreen() {
 
       adminDashboardCache.set(snapshotKey, {
         stats: nextStats,
-        revenueOrders: demoOrders,
+        revenueOrders: allRevenueOrders,
         recentOrders: nextRecentOrders,
         pendingMerchantsCount: mCount,
         pendingRidersCount: rCount,

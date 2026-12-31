@@ -104,6 +104,7 @@ const THAI_NUMERALS_MAP: Record<string, string> = {
  * so users cannot evade bans or break matching with alternate formatting.
  */
 export function normalizeThaiPhone(phone?: string | null): string {
+  if (/[a-zA-Z]/.test(String(phone || '').trim())) return '';
   const arabic = String(phone || '').replace(
     /[๐-๙]/g,
     (ch) => THAI_NUMERALS_MAP[ch] || ch
@@ -872,6 +873,18 @@ export class PlatformSecurityGuard {
       bannedBy: actorName,
       banCount: priorBanCount + 1,
     };
+
+    // Server-first: sync to PostgreSQL public.banned_phones (passes actual orderId so rider IDOR guard verifies assignment!)
+    const { error: banRpcError } = await supabase.rpc('fn_ban_customer_phone', {
+      p_phone: record.phone,
+      p_order_no: record.orderNo,
+      p_reason: cleanReason,
+      p_order_id: params.orderId ?? null,
+    });
+    if (banRpcError) {
+      throw new Error(banRpcError.message || 'ไม่สามารถแบนเบอร์โทรศัพท์บนเซิร์ฟเวอร์ได้');
+    }
+
     const filtered = list.filter((b) => b.normalizedPhone !== normalizedPhone);
     filtered.unshift(record);
     await AsyncStorage.setItem(STORAGE_KEY_BANNED_PHONES, JSON.stringify(filtered));
@@ -884,21 +897,6 @@ export class PlatformSecurityGuard {
       actedByAdminId: params.actedByAdmin?.user_id ?? null,
       actedByAdminName: actorName,
     });
-
-    // Sync to PostgreSQL public.banned_phones (passes actual orderId so rider IDOR guard verifies assignment!)
-    try {
-      const { error: banRpcError } = await supabase.rpc('fn_ban_customer_phone', {
-        p_phone: record.phone,
-        p_order_no: record.orderNo,
-        p_reason: cleanReason,
-        p_order_id: params.orderId ?? null,
-      });
-      if (banRpcError) {
-        console.warn('[PlatformSecurityGuard] fn_ban_customer_phone warning:', banRpcError.message);
-      }
-    } catch (e: any) {
-      console.warn('[PlatformSecurityGuard] fn_ban_customer_phone error:', e?.message);
-    }
 
     this.notifyBannedPhonesChanged();
     return record;

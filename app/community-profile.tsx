@@ -4,7 +4,9 @@ import {
   ActivityIndicator,
   AppState,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -92,6 +94,7 @@ export default function CommunityProviderProfileScreen() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const isSavingProfileRef = useRef(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
 
   const [myProfile, setMyProfile] = useState<MyCommunityProviderProfile | null>(null);
@@ -285,6 +288,7 @@ export default function CommunityProviderProfileScreen() {
   };
 
   const handleSaveProfile = async () => {
+    if (isSavingProfileRef.current) return;
     if (!profile?.id) {
       showAlert('กรุณาเข้าสู่ระบบ', 'เข้าสู่ระบบก่อนสมัครให้บริการชุมชน');
       return;
@@ -318,6 +322,7 @@ export default function CommunityProviderProfileScreen() {
     });
     const parsedRate = startingRate.trim() ? Number(startingRate.trim()) : null;
 
+    isSavingProfileRef.current = true;
     try {
       setSaving(true);
       const res = await CommunityService.registerOrUpdateProvider({
@@ -358,6 +363,7 @@ export default function CommunityProviderProfileScreen() {
     } catch (err: any) {
       showAlert('บันทึกไม่สำเร็จ', err?.message || 'กรุณาตรวจสอบข้อมูลอีกครั้ง');
     } finally {
+      isSavingProfileRef.current = false;
       setSaving(false);
     }
   };
@@ -457,9 +463,14 @@ export default function CommunityProviderProfileScreen() {
         <ScreenGuideHelpButton app="customer" topic="customer_volunteer_sos" compact />
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
+        keyboardShouldPersistTaps="handled"
       >
         {loading ? (
           <View style={styles.centerBox}>
@@ -950,6 +961,7 @@ export default function CommunityProviderProfileScreen() {
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       <Modal
         visible={Boolean(previewSosPhotoUrl)}

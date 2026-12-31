@@ -25,8 +25,8 @@ import { ClaimsAccountingService } from '../../src/services/claimsAccountingServ
 import {
   DemoStore,
   DemoOrder,
-  countDistinctRiderActiveTasks,
 } from '../../src/services/demoStore';
+import { computeRiderWorkloadSlots } from '../../src/utils/riderWorkload';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
 import {
@@ -52,7 +52,6 @@ import { useRiderLiveNavigationGps } from '../../src/utils/riderNavigationGps';
 import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { CustomerNotificationService } from '../../src/services/customerNotificationService';
 import {
-  PlatformSecurityGuard,
   verifyStrictGpsProximity,
 } from '../../src/services/platformSecurityGuard';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
@@ -195,13 +194,14 @@ export default function RiderActiveJobScreen() {
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   // Rule #26: Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Minute GPS Wait + Return to Shop GPS & Photo)
-  // Persisted per orderId in memory + AsyncStorage so switching between 3 queued jobs never resets calls or wait timer.
+  // Keyed by `bundle_${bundle_group_id}` for multi-shop bundles (or `String(order.id)` for single orders)
+  // so returning Stop 1 keeps verified 3/3 call count & 10:00 wait timer unlocked for Stop 2 & Stop 3.
   const [customerCallCount, setCustomerCallCount] = useState<number>(0);
   const [dropWaitSeconds, setDropWaitSeconds] = useState<number>(0);
   const [isWaitingAtDropoff, setIsWaitingAtDropoff] = useState<boolean>(false);
   const noShowStateMapRef = useRef<
     Map<
-      number,
+      string,
       {
         callCount: number;
         accumulatedWaitSec: number;
@@ -211,8 +211,28 @@ export default function RiderActiveJobScreen() {
     >
   >(new Map());
 
+  const resolveNoShowKey = (
+    targetOrderOrId: any,
+    ordersList: any[] = activeOrders
+  ): string | null => {
+    if (!targetOrderOrId) return null;
+    if (typeof targetOrderOrId === 'object') {
+      const bGrp = String(targetOrderOrId.bundle_group_id || '').trim();
+      if (bGrp) return `bundle_${bGrp}`;
+      const oid = Number(targetOrderOrId.id || 0);
+      return Number.isFinite(oid) && oid > 0 ? String(oid) : null;
+    }
+    const oid = Number(targetOrderOrId || 0);
+    if (!Number.isFinite(oid) || oid <= 0) return null;
+    const matched =
+      ordersList.find((ao) => Number(ao?.id) === oid) ||
+      (Number(activeOrder?.id) === oid ? activeOrder : null);
+    const bGrp = String(matched?.bundle_group_id || '').trim();
+    return bGrp ? `bundle_${bGrp}` : String(oid);
+  };
+
   const upsertNoShowOrderState = (
-    targetOrderId: number | string | undefined,
+    targetOrderOrId: any,
     updater: (prev: {
       callCount: number;
       accumulatedWaitSec: number;
@@ -225,51 +245,56 @@ export default function RiderActiveJobScreen() {
       returnShopPhotoUri: string | null;
     }
   ) => {
-    const oid = Number(targetOrderId || 0);
-    if (!Number.isFinite(oid) || oid <= 0) return null;
-    const prev = noShowStateMapRef.current.get(oid) || {
+    const key = resolveNoShowKey(targetOrderOrId);
+    if (!key) return null;
+    const prev = noShowStateMapRef.current.get(key) || {
       callCount: 0,
       accumulatedWaitSec: 0,
       waitStartedAtMs: null,
       returnShopPhotoUri: null,
     };
     const next = updater(prev);
-    noShowStateMapRef.current.set(oid, next);
-    AsyncStorage.setItem(`dumri_rider_noshow_state_${oid}`, JSON.stringify(next)).catch(() => {});
-
-    // Rule #26 Multi-Shop Bundle: share customer call count & 10-min wait timer across sibling shops in the same bundle
-    const targetBundleGrp = String(
-      (activeOrders.find((ao) => Number(ao?.id) === oid) || activeOrder)?.bundle_group_id || ''
-    ).trim();
-    if (targetBundleGrp) {
-      for (const sib of activeOrders) {
-        const sibId = Number(sib?.id || 0);
-        if (sibId > 0 && sibId !== oid && String(sib?.bundle_group_id || '').trim() === targetBundleGrp) {
-          const sibPrev = noShowStateMapRef.current.get(sibId) || {
-            callCount: 0,
-            accumulatedWaitSec: 0,
-            waitStartedAtMs: null,
-            returnShopPhotoUri: null,
-          };
-          const sibNext = {
-            ...sibPrev,
-            callCount: Math.max(sibPrev.callCount, next.callCount),
-            accumulatedWaitSec: Math.max(sibPrev.accumulatedWaitSec, next.accumulatedWaitSec),
-            waitStartedAtMs: next.waitStartedAtMs ?? sibPrev.waitStartedAtMs,
-          };
-          noShowStateMapRef.current.set(sibId, sibNext);
-          AsyncStorage.setItem(`dumri_rider_noshow_state_${sibId}`, JSON.stringify(sibNext)).catch(() => {});
-        }
-      }
-    }
+    noShowStateMapRef.current.set(key, next);
+    AsyncStorage.setItem(`dumri_rider_noshow_state_${key}`, JSON.stringify(next)).catch(() => {});
     return next;
   };
 
-  const clearNoShowOrderState = (targetOrderId: number | string | undefined) => {
-    const oid = Number(targetOrderId || 0);
-    if (!Number.isFinite(oid) || oid <= 0) return;
-    noShowStateMapRef.current.delete(oid);
-    AsyncStorage.removeItem(`dumri_rider_noshow_state_${oid}`).catch(() => {});
+  const clearNoShowOrderState = (
+    targetOrderOrId: any,
+    opts?: { forceClearBundle?: boolean }
+  ) => {
+    const key = resolveNoShowKey(targetOrderOrId);
+    if (!key) return;
+    if (key.startsWith('bundle_') && !opts?.forceClearBundle) {
+      const targetOid =
+        typeof targetOrderOrId === 'object'
+          ? Number(targetOrderOrId?.id || 0)
+          : Number(targetOrderOrId || 0);
+      const bGrp = key.slice('bundle_'.length);
+      const hasRemainingActiveSibling = activeOrders.some(
+        (sib) =>
+          String(sib?.bundle_group_id || '').trim() === bGrp &&
+          Number(sib?.id || 0) !== targetOid &&
+          !['delivered', 'cancelled', 'merchant_rejected'].includes(
+            String(sib?.status || '').toLowerCase()
+          )
+      );
+      if (hasRemainingActiveSibling) {
+        // Keep shared 3/3 call count & 10:00 wait timer for Stop 2 / Stop 3; reset only shop return photo
+        const prev = noShowStateMapRef.current.get(key);
+        if (prev) {
+          const preserved = { ...prev, returnShopPhotoUri: null };
+          noShowStateMapRef.current.set(key, preserved);
+          AsyncStorage.setItem(
+            `dumri_rider_noshow_state_${key}`,
+            JSON.stringify(preserved)
+          ).catch(() => {});
+        }
+        return;
+      }
+    }
+    noShowStateMapRef.current.delete(key);
+    AsyncStorage.removeItem(`dumri_rider_noshow_state_${key}`).catch(() => {});
   };
 
   // Rule #26: Rider Cancel Job with Mandatory Reason & Auto-Reassign
@@ -392,7 +417,8 @@ export default function RiderActiveJobScreen() {
 
   useEffect(() => {
     const oid = Number(activeOrder?.id || 0);
-    if (!Number.isFinite(oid) || oid <= 0) {
+    const noShowKey = resolveNoShowKey(activeOrder);
+    if (!noShowKey) {
       setCustomerCallCount(0);
       setDropWaitSeconds(0);
       setIsWaitingAtDropoff(false);
@@ -421,7 +447,7 @@ export default function RiderActiveJobScreen() {
       }
     };
 
-    const inMem = noShowStateMapRef.current.get(oid);
+    const inMem = noShowStateMapRef.current.get(noShowKey);
     if (inMem) {
       applyHydratedState(inMem);
     } else {
@@ -430,7 +456,7 @@ export default function RiderActiveJobScreen() {
       setIsWaitingAtDropoff(false);
       setReturnShopPhotoUri(null);
       returnShopPhotoBase64Ref.current = null;
-      AsyncStorage.getItem(`dumri_rider_noshow_state_${oid}`)
+      AsyncStorage.getItem(`dumri_rider_noshow_state_${noShowKey}`)
         .then((raw) => {
           if (!raw || cancelled) return;
           const parsed = JSON.parse(raw);
@@ -445,7 +471,7 @@ export default function RiderActiveJobScreen() {
               returnShopPhotoUri:
                 typeof parsed.returnShopPhotoUri === 'string' ? parsed.returnShopPhotoUri : null,
             };
-            noShowStateMapRef.current.set(oid, hydrated);
+            noShowStateMapRef.current.set(noShowKey, hydrated);
             applyHydratedState(hydrated);
           }
         })
@@ -455,13 +481,13 @@ export default function RiderActiveJobScreen() {
     return () => {
       cancelled = true;
     };
-  }, [activeOrder?.id]);
+  }, [activeOrder?.id, activeOrder?.bundle_group_id]);
 
   useEffect(() => {
-    const oid = Number(activeOrder?.id || 0);
-    if (!isWaitingAtDropoff || !Number.isFinite(oid) || oid <= 0) return;
+    const noShowKey = resolveNoShowKey(activeOrder);
+    if (!isWaitingAtDropoff || !noShowKey) return;
     const waitTimer = setInterval(() => {
-      const entry = noShowStateMapRef.current.get(oid);
+      const entry = noShowStateMapRef.current.get(noShowKey);
       if (entry && entry.waitStartedAtMs) {
         const elapsed = Math.max(0, Math.floor((Date.now() - entry.waitStartedAtMs) / 1000));
         setDropWaitSeconds(entry.accumulatedWaitSec + elapsed);
@@ -470,7 +496,7 @@ export default function RiderActiveJobScreen() {
       }
     }, 1000);
     return () => clearInterval(waitTimer);
-  }, [isWaitingAtDropoff, activeOrder?.id]);
+  }, [isWaitingAtDropoff, activeOrder?.id, activeOrder?.bundle_group_id]);
 
   // Server-side SLA monitoring runs authoritatively every 2 min via pg_cron (`dumri-rider-sla-reassign-2m` -> `fn_auto_reassign_stale_rider_orders`)
 
@@ -1405,18 +1431,35 @@ export default function RiderActiveJobScreen() {
       }
 
       // Immediately reflect new status & proof photo in React state before async reload
+      const bundleGroupKey = activeOrder.bundle_group_id
+        ? String(activeOrder.bundle_group_id)
+        : null;
+      const shouldSyncBundleSiblings = newStatus === 'delivered' && Boolean(bundleGroupKey);
+      const siblingTargets = shouldSyncBundleSiblings
+        ? activeOrders.filter((o) => String(o.bundle_group_id || '') === bundleGroupKey)
+        : [activeOrder];
+      const siblingIdSet = new Set(siblingTargets.map((o) => Number(o.id)));
+
       const optimisticPatch = { status: newStatus, ...patch };
       setActiveOrder((prev: any) =>
-        prev && Number(prev.id) === Number(activeOrder.id) ? { ...prev, ...optimisticPatch } : prev
+        prev && (Number(prev.id) === Number(activeOrder.id) || (shouldSyncBundleSiblings && siblingIdSet.has(Number(prev.id))))
+          ? { ...prev, ...optimisticPatch }
+          : prev
       );
       setActiveOrders((prevList: any[]) =>
         prevList.map((o) =>
-          Number(o.id) === Number(activeOrder.id) ? { ...o, ...optimisticPatch } : o
+          Number(o.id) === Number(activeOrder.id) || (shouldSyncBundleSiblings && siblingIdSet.has(Number(o.id)))
+            ? { ...o, ...optimisticPatch }
+            : o
         )
       );
 
-      // Update local mirror cache
-      await DemoStore.updateOrderStatus(activeOrder.id, newStatus, patch);
+      // Update local mirror cache (sync all sibling orders when delivering a bundle)
+      await Promise.all(
+        siblingTargets.map((targetOrd) =>
+          DemoStore.updateOrderStatus(targetOrd.id, newStatus, patch)
+        )
+      );
 
       if (newStatus === 'picked_up' || newStatus === 'delivering') {
         const nextUnpickedBundleStop = activeOrder.bundle_group_id
@@ -1460,11 +1503,10 @@ export default function RiderActiveJobScreen() {
       }
 
       if (newStatus === 'delivered') {
-        clearNoShowOrderState(activeOrder.id);
+        clearNoShowOrderState(activeOrder.id, { forceClearBundle: true });
         const sameBundleStops = activeOrder.bundle_group_id
           ? activeOrders.filter((o) => o.bundle_group_id === activeOrder.bundle_group_id)
           : [activeOrder];
-        sameBundleStops.forEach((s) => clearNoShowOrderState(s.id));
         const payout = sameBundleStops.reduce(
           (sum, s) => sum + Number(s.rider_payout || calculateOrderFallbackFee(s)),
           0
@@ -1754,23 +1796,10 @@ export default function RiderActiveJobScreen() {
         waitedSeconds: dropWaitSeconds,
       });
 
-      // 4. Server `fn_rider_complete_no_show_return` enforces the 3-consecutive no-show rule atomically;
-      //    only mirror the local ban record when the server confirms phone_banned === true.
+      // 4. Server `fn_rider_complete_no_show_return` enforces & commits the 3-consecutive no-show strike/ban atomically in PostgreSQL.
       const isPhoneBanned = claimRes.phone_banned === true;
       const consecutiveNoShows = Number(claimRes.consecutive_no_shows || (isPhoneBanned ? 3 : 1));
       const noShowBanThreshold = Number(claimRes.no_show_ban_threshold || 3);
-      if (isPhoneBanned) {
-        try {
-          await PlatformSecurityGuard.banCustomerPhone({
-            phone: customerPhone,
-            orderNo: String(activeOrder.order_no || activeOrder.id),
-            orderId: Number(activeOrder.id) || null,
-            reason: `ไม่รับสินค้าครบ ${consecutiveNoShows}/${noShowBanThreshold} ครั้งติดต่อกัน (โทร 3 สาย + รอ 10 นาที ณ จุดส่ง)`,
-          });
-        } catch (e) {
-          console.warn('Save banned customer phone warning:', e);
-        }
-      }
 
       const banStatusText = isPhoneBanned
         ? `🚫 แบนเบอร์ลูกค้า (${customerPhone}) ถาวรแล้ว (ไม่รับสินค้าครบ ${consecutiveNoShows}/${noShowBanThreshold} ครั้งติดต่อกัน)`
@@ -1845,8 +1874,8 @@ export default function RiderActiveJobScreen() {
     return siblingWithPhoto?.delivery_photo_url ? String(siblingWithPhoto.delivery_photo_url) : null;
   }, [isMultiStopBundle, activeBundleSiblings]);
   const effectiveDeliveryPhotoUri = deliveryPhotoUri || bundleDropoffPhotoUrl;
-  const distinctTaskCount = useMemo(
-    () => countDistinctRiderActiveTasks(activeOrders) + laundryActiveLegs.length,
+  const workloadSlots = useMemo(
+    () => computeRiderWorkloadSlots(activeOrders, laundryActiveLegs.length),
     [activeOrders, laundryActiveLegs.length]
   );
   const unpickedBundleStops = useMemo(
@@ -2042,10 +2071,8 @@ export default function RiderActiveJobScreen() {
           pageSubtitle={
             activeOrders.length > 0 || laundryActiveLegs.length > 0
               ? viewMode === 'queue'
-                ? distinctTaskCount !== activeOrders.length + laundryActiveLegs.length
-                  ? `คิวงานทั้งหมด (${activeOrders.length} ออเดอร์ • ${distinctTaskCount}/3 งาน)`
-                  : `คิวงานทั้งหมด (${distinctTaskCount}/3 งาน)`
-                : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} ออเดอร์ (${distinctTaskCount}/3 งาน)`
+                ? `คิวงานทั้งหมด (${workloadSlots}/3 งาน)`
+                : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} ออเดอร์ (${workloadSlots}/3 งาน)`
               : undefined
           }
         />
@@ -2214,15 +2241,15 @@ export default function RiderActiveJobScreen() {
             <View style={styles.queueSummaryTopRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.queueSummaryTitle}>
-                  📋 คิวงานจัดส่งปัจจุบัน ({distinctTaskCount}/3 งาน)
-                  {activeOrders.length !== distinctTaskCount - laundryActiveLegs.length
+                  📋 คิวงานจัดส่งปัจจุบัน ({workloadSlots}/3 งาน)
+                  {activeOrders.length !== workloadSlots - laundryActiveLegs.length
                     ? ` • ${activeOrders.length} ออเดอร์`
                     : ''}
                 </Text>
                 <Text style={styles.queueSummarySub}>
-                  {distinctTaskCount >= 3
+                  {workloadSlots >= 3
                     ? '⚠️ คิวงานเต็ม 3/3 งาน (ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน แม้คุณจะอยู่ใกล้กว่า)'
-                    : 'ระบบจัดลำดับคิวให้อัตโนมัติ (รับงานได้สูงสุด 3 งานพร้อมกัน • ชุดงานพ่วงนับ 1 งาน)'}
+                    : 'ระบบจัดลำดับคิวให้อัตโนมัติ (รับงานได้สูงสุด 3 งานพร้อมกัน • งานพ่วงนับตามจำนวนร้าน สูงสุด 3 ช่องงาน)'}
                 </Text>
               </View>
               <View style={styles.queuePayoutBadge}>

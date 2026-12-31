@@ -181,7 +181,8 @@ assert.ok(
 );
 const riderIdxSrc = read('app/(rider)/index.tsx');
 assert.ok(
-  riderIdxSrc.includes('countDistinctRiderActiveTasks(otherActiveJobs) + liveLaundryLegs.length >= 3') ||
+  riderIdxSrc.includes('computeRiderWorkloadSlots') ||
+    riderIdxSrc.includes('countDistinctRiderActiveTasks(otherActiveJobs) + liveLaundryLegs.length >= 3') ||
     riderIdxSrc.includes('otherActiveJobs.length + liveLaundryLegs.length >= 3'),
   'Rider index.tsx handleAcceptJob must count active laundry legs toward the 3-job limit'
 );

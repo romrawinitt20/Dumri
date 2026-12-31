@@ -312,6 +312,7 @@ function isConfirmedMerchantSale(o: any): boolean {
 interface MerchantReportsSnapshot {
   orders: DemoOrder[];
   businessType: 'food' | 'laundry';
+  shopName?: string;
   shopViews: any;
   merchantVat: MerchantVatConfig;
   merchantBalance: number;
@@ -349,8 +350,9 @@ export default function MerchantReportsScreen() {
   const { isOwner, isStaff, can, loaded: sessionLoaded } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
-  const shopName = profile?.full_name || 'ร้านค้า DUMRI';
   const initialSnap = merchantId ? merchantReportsSnapshotCache.get(merchantId) : undefined;
+  const [resolvedShopName, setResolvedShopName] = useState<string>(initialSnap?.shopName || '');
+  const shopName = resolvedShopName || profile?.full_name || 'ร้านค้า DUMRI';
   const mountedMerchantRef = useRef<number>(merchantId);
   mountedMerchantRef.current = merchantId;
   const lastHydratedMerchantRef = useRef<number>(merchantId);
@@ -442,7 +444,7 @@ export default function MerchantReportsScreen() {
         return;
       }
       try {
-        const [tPlusOne, wList, resolvedTier] = await Promise.all([
+        const [tPlusOne, wList, resolvedTier, mpNameRes] = await Promise.all([
           WithdrawalService.getWithdrawableSummary('merchant', merchantId),
           WithdrawalService.getAllRequests(
             {
@@ -452,8 +454,23 @@ export default function MerchantReportsScreen() {
             { signSlips: false, forceRefresh }
           ),
           PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
+          (async () => {
+            try {
+              return await supabase
+                .from('merchant_profiles')
+                .select('shop_name')
+                .eq('user_id', merchantId)
+                .maybeSingle();
+            } catch {
+              return { data: null };
+            }
+          })(),
         ]);
         if (mountedMerchantRef.current !== merchantId) return;
+        const loadedShopName = String(mpNameRes?.data?.shop_name || '').trim();
+        if (loadedShopName) {
+          setResolvedShopName(loadedShopName);
+        }
         const filteredW = wList.filter((w) => w.requester_id === merchantId);
         setMerchantBalance(tPlusOne.totalBalance);
         setMerchantWithdrawable(tPlusOne.withdrawableAmount);
@@ -462,6 +479,7 @@ export default function MerchantReportsScreen() {
         setEffectiveTier(resolvedTier);
         hasLoadedWalletRef.current = true;
         updateSnapshot({
+          ...(loadedShopName ? { shopName: loadedShopName } : {}),
           merchantBalance: tPlusOne.totalBalance,
           merchantWithdrawable: tPlusOne.withdrawableAmount,
           merchantLockedToday: tPlusOne.lockedTodayAmount,
@@ -500,7 +518,7 @@ export default function MerchantReportsScreen() {
             .limit(300),
           supabase
             .from('merchant_profiles')
-            .select('business_type')
+            .select('business_type, shop_name')
             .eq('user_id', merchantId)
             .maybeSingle(),
           DemoStore.fetchShopViewStats(merchantId).catch(() =>
@@ -560,6 +578,10 @@ export default function MerchantReportsScreen() {
 
         const resolvedBizType: 'food' | 'laundry' =
           mpBizRes?.data?.business_type === 'laundry' ? 'laundry' : 'food';
+        const insightsShopName = String(mpBizRes?.data?.shop_name || '').trim();
+        if (insightsShopName) {
+          setResolvedShopName(insightsShopName);
+        }
         if (mpBizRes?.data) {
           setBusinessType(resolvedBizType);
         }
@@ -616,7 +638,7 @@ export default function MerchantReportsScreen() {
                 rider_id: lo.leg2_rider_id || lo.leg1_rider_id || null,
                 order_type: 'food',
                 delivery_mode: 'delivery',
-                shop_name: shopName,
+                shop_name: insightsShopName || shopName,
                 shop_address: String(lo.shop_address || ''),
                 delivery_address: String(lo.pickup_address || ''),
                 distance_km: Number(lo.distance_km || 0),
@@ -656,6 +678,7 @@ export default function MerchantReportsScreen() {
         updateSnapshot({
           orders: validOrders,
           businessType: resolvedBizType,
+          ...(insightsShopName ? { shopName: insightsShopName } : {}),
           shopViews: liveViewsRes,
           ...(vatRes ? { merchantVat: vatRes } : {}),
           hasLoadedInsights: true,
@@ -720,6 +743,7 @@ export default function MerchantReportsScreen() {
       hasLoadedInsightsRef.current = Boolean(snap?.hasLoadedInsights);
       setOrders(snap?.orders ?? []);
       setBusinessType(snap?.businessType || 'food');
+      setResolvedShopName(snap?.shopName || '');
       setShopViews(snap?.shopViews || { today: 0, yesterday: 0, last7Days: 0, days30: 0, days90: 0 });
       setMerchantVat(snap?.merchantVat || DEFAULT_MERCHANT_VAT_CONFIG);
       setMerchantBalance(snap?.merchantBalance ?? 0);
@@ -993,16 +1017,33 @@ export default function MerchantReportsScreen() {
     try {
       isWithdrawingRef.current = true;
       setWithdrawing(true);
+      let effectiveShopName = resolvedShopName.trim();
+      if (!effectiveShopName) {
+        try {
+          const { data: mpRow } = await supabase
+            .from('merchant_profiles')
+            .select('shop_name')
+            .eq('user_id', merchantId)
+            .maybeSingle();
+          const dbShopName = String(mpRow?.shop_name || '').trim();
+          if (dbShopName) {
+            effectiveShopName = dbShopName;
+            setResolvedShopName(dbShopName);
+            updateSnapshot({ shopName: dbShopName });
+          }
+        } catch {}
+      }
+      const finalShopName = effectiveShopName || profile?.full_name || 'ร้านค้า DUMRI';
       const newReq = await WithdrawalService.createWithdrawalRequest({
         requester_type: 'merchant',
         requester_id: merchantId,
-        requester_name: shopName,
-        shop_name: shopName,
+        requester_name: finalShopName,
+        shop_name: finalShopName,
         requester_phone: profile?.phone || '',
         amount: num,
         bank_name: 'บัญชีธนาคารร้านค้าที่ลงทะเบียน',
         account_number: profile?.phone || 'ตามข้อมูลบัญชีในโปรไฟล์ร้าน',
-        account_holder_name: shopName,
+        account_holder_name: finalShopName,
       });
       setShowWithdrawModal(false);
       setWithdrawAmount('');

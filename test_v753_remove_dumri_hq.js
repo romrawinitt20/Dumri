@@ -62,8 +62,9 @@ assert.ok(
 assert.ok(
   !platformSetSvc.includes('cloudAutonomousClient') &&
     !platformSetSvc.includes('invokeDumriAutonomousHQ') &&
-    platformSetSvc.includes(".from('app_settings').upsert("),
-  'platformSettingsService.ts must sync GP/fees directly to public.app_settings'
+    (platformSetSvc.includes(".rpc('fn_admin_upsert_app_setting'") ||
+      platformSetSvc.includes(".from('app_settings').upsert(")),
+  'platformSettingsService.ts must sync GP/fees directly to public.app_settings via Super Admin RPC'
 );
 assert.ok(
   !complaintSvc.includes('CeoRealCommandEngine') &&

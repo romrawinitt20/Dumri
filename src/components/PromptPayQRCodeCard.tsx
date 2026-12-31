@@ -135,9 +135,11 @@ export function PromptPayQRCodeCard({
       setTimeout(() => setCopiedAccount(false), 2500);
     } else {
       try {
-        await Share.share({ message: raw, title: tr('เลขที่บัญชีโอนเงิน DUMRI', 'DUMRI Bank Account Number') });
-        setCopiedAccount(true);
-        setTimeout(() => setCopiedAccount(false), 2500);
+        const res = await Share.share({ message: raw, title: tr('เลขที่บัญชีโอนเงิน DUMRI', 'DUMRI Bank Account Number') });
+        if (res.action === Share.sharedAction) {
+          setCopiedAccount(true);
+          setTimeout(() => setCopiedAccount(false), 2500);
+        }
       } catch {
         Alert.alert(tr('เลขที่บัญชีโอนเงิน', 'Bank Account Number'), raw);
       }
@@ -153,9 +155,11 @@ export function PromptPayQRCodeCard({
       setTimeout(() => setCopied(false), 2500);
     } else {
       try {
-        await Share.share({ message: raw, title: tr('หมายเลขพร้อมเพย์ DUMRI', 'DUMRI PromptPay ID') });
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
+        const res = await Share.share({ message: raw, title: tr('หมายเลขพร้อมเพย์ DUMRI', 'DUMRI PromptPay ID') });
+        if (res.action === Share.sharedAction) {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2500);
+        }
       } catch {
         Alert.alert(tr('หมายเลขพร้อมเพย์', 'PromptPay ID'), raw);
       }
@@ -498,7 +502,7 @@ export function PromptPayQRCodeCard({
         {orderNo ? (
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>{tr('อ้างอิง', 'Ref')}</Text>
-            <Text style={styles.orderNoText}>#{orderNo}</Text>
+            <Text style={styles.orderNoText}>#{String(orderNo).replace(/^#+/, '')}</Text>
           </View>
         ) : null}
       </View>

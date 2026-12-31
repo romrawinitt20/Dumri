@@ -22,6 +22,9 @@ export interface RevenueOrderInput {
   payment_status?: string | null;
   gp_excluded?: boolean | null;
   gp_exclusion_reason?: string | null;
+  vat_enabled?: boolean | null;
+  vat_mode?: string | null;
+  vat_amount?: number | null;
   subtotal?: number | null;
   delivery_fee?: number | null;
   platform_fee?: number | null;
@@ -139,6 +142,52 @@ export function isOrderEligibleForRevenue(o: RevenueOrderInput): boolean {
     return false;
   }
   return o.status === 'delivered' && o.payment_status !== 'refunded';
+}
+
+export function mapLaundryOrderToRevenueInput(lo: any): RevenueOrderInput | null {
+  if (!lo || lo.status !== 'completed' || lo.payment_status !== 'paid') return null;
+  const leg1 = safeNonNegative(lo.leg1_delivery_fee, 0);
+  const leg2 = safeNonNegative(lo.leg2_delivery_fee, 0);
+  const deliveryFee = round2(leg1 + leg2);
+  const custFee =
+    lo.customer_platform_fee !== null && lo.customer_platform_fee !== undefined
+      ? safeNonNegative(lo.customer_platform_fee, 2)
+      : 2;
+  const merchFee =
+    lo.merchant_platform_fee !== null && lo.merchant_platform_fee !== undefined
+      ? safeNonNegative(lo.merchant_platform_fee, 2)
+      : 2;
+  const totalAmount = safeNonNegative(lo.total_amount, 0);
+  const subtotal = round2(Math.max(0, totalAmount - deliveryFee - custFee));
+  const merchantPayout =
+    lo.merchant_payout !== null && lo.merchant_payout !== undefined
+      ? safeNonNegative(lo.merchant_payout, 0)
+      : round2(Math.max(0, subtotal - merchFee));
+
+  return {
+    id: `laundry-${lo.id}`,
+    order_no: lo.order_no || `LD-${lo.id}`,
+    merchant_id: lo.merchant_id ?? null,
+    shop_name: lo.shop_name || 'บริการซัก-อบผ้า DUMRI',
+    order_type: 'laundry',
+    status: 'delivered',
+    payment_method: lo.payment_method || 'promptpay',
+    payment_status: 'paid',
+    gp_excluded: false,
+    gp_exclusion_reason: null,
+    subtotal,
+    delivery_fee: deliveryFee,
+    platform_fee: custFee,
+    merchant_platform_fee: merchFee,
+    gp_percent: 0,
+    gp_amount: 0,
+    merchant_payout: merchantPayout,
+    total_amount: totalAmount,
+    delivered_at: lo.completed_at || lo.updated_at || lo.created_at || null,
+    completed_at: lo.completed_at || lo.updated_at || lo.created_at || null,
+    placed_at: lo.created_at || null,
+    created_at: lo.created_at || null,
+  };
 }
 
 export function matchesRevenuePeriod(

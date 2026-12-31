@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useLanguage } from '../context/LanguageContext';
 
 export type DeletableAccountRole = 'customer' | 'rider' | 'merchant';
 
@@ -77,7 +78,49 @@ export const AccountDeletionModal: React.FC<AccountDeletionModalProps> = ({
   onClose,
   onConfirmDelete,
 }) => {
-  const copy = ROLE_COPY[role];
+  const { language, tr } = useLanguage();
+  const baseCopy = ROLE_COPY[role];
+  const copy =
+    language === 'en'
+      ? role === 'customer'
+        ? {
+            title: 'Confirm Permanent Account Deletion',
+            confirmKeyword: 'DELETE',
+            confirmButtonText: 'Delete Account Forever',
+            reasonPlaceholder: 'e.g. No longer using the app or changing phone number',
+            impacts: [
+              '• Permanently removes personal data (name, phone, email, avatar, and saved addresses).',
+              '• Any remaining DUMRI Coins will be forfeited permanently and cannot be restored.',
+              '• Deletion is blocked while any active order is still in progress.',
+              '• Completed order numbers are retained as required by accounting law along with anti-fraud ban records (Rule #26).',
+            ],
+          }
+        : role === 'rider'
+          ? {
+              title: 'Confirm Permanent Rider Deletion',
+              confirmKeyword: 'DELETE',
+              confirmButtonText: 'Delete Account Forever',
+              reasonPlaceholder: 'e.g. Stopping deliveries or changing jobs',
+              impacts: [
+                '• Removes/masks personal data, ID card, license, vehicle photos, and bank account; stops dispatching immediately.',
+                '• Deletion is blocked while active deliveries, pending payouts, or Prepaid/earnings balances > ฿0 remain.',
+                '• Signs you out permanently; this account cannot be recovered.',
+                '• Transaction records are retained for accounting law along with anti-fraud ban history (Rule #26).',
+              ],
+            }
+          : {
+              title: 'Confirm Permanent Store Deletion',
+              confirmKeyword: 'DELETE STORE',
+              confirmButtonText: 'Delete Store Forever',
+              reasonPlaceholder: 'e.g. Closing business or relocating',
+              impacts: [
+                '• Removes store profile, menu items, categories, hours, photos, and personal/bank details.',
+                '• Deletion is blocked while active orders or pending payout requests remain.',
+                '• Signs you out immediately and hides the store from customers permanently.',
+                '• Completed order totals are retained for accounting law and anti-fraud compliance.',
+              ],
+            }
+      : baseCopy;
   const [reason, setReason] = useState('');
   const [confirmText, setConfirmText] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -118,9 +161,9 @@ export const AccountDeletionModal: React.FC<AccountDeletionModalProps> = ({
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={styles.title}>{copy.title}</Text>
             <Text style={styles.subtitle}>
-              คุณกำลังจะลบบัญชี{' '}
+              {tr('คุณกำลังจะลบบัญชี', 'You are about to permanently delete')}{' '}
               <Text style={styles.accountName}>"{accountLabel}"</Text>{' '}
-              ออกจากระบบ Dumri อย่างถาวร การดำเนินการนี้ไม่สามารถย้อนกลับได้
+              {tr('ออกจากระบบ Dumri อย่างถาวร การดำเนินการนี้ไม่สามารถย้อนกลับได้', 'from DUMRI. This action cannot be undone.')}
             </Text>
 
             <View style={styles.impactBox}>
@@ -131,7 +174,7 @@ export const AccountDeletionModal: React.FC<AccountDeletionModalProps> = ({
               ))}
             </View>
 
-            <Text style={styles.label}>เหตุผลในการลบบัญชี (ไม่บังคับ)</Text>
+            <Text style={styles.label}>{tr('เหตุผลในการลบบัญชี (ไม่บังคับ)', 'Reason for deleting (optional)')}</Text>
             <TextInput
               style={styles.input}
               placeholder={copy.reasonPlaceholder}
@@ -142,13 +185,13 @@ export const AccountDeletionModal: React.FC<AccountDeletionModalProps> = ({
             />
 
             <Text style={styles.label}>
-              พิมพ์คำว่า{' '}
+              {tr('พิมพ์คำว่า', 'Type')}{' '}
               <Text style={styles.keywordHighlight}>{copy.confirmKeyword}</Text>{' '}
-              เพื่อยืนยัน
+              {tr('เพื่อยืนยัน', 'to confirm')}
             </Text>
             <TextInput
               style={[styles.input, styles.confirmInput]}
-              placeholder={`พิมพ์คำว่า ${copy.confirmKeyword}`}
+              placeholder={tr(`พิมพ์คำว่า ${copy.confirmKeyword}`, `Type ${copy.confirmKeyword}`)}
               placeholderTextColor="#94A3B8"
               value={confirmText}
               onChangeText={setConfirmText}
@@ -163,7 +206,7 @@ export const AccountDeletionModal: React.FC<AccountDeletionModalProps> = ({
                 disabled={submitting}
                 activeOpacity={0.8}
               >
-                <Text style={styles.cancelText}>ยกเลิก</Text>
+                <Text style={styles.cancelText}>{tr('ยกเลิก', 'Cancel')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity

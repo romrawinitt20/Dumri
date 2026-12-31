@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -11,8 +12,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
+import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
+import { isValidThaiPhone, normalizeThaiPhone } from '../src/utils/phoneUtils';
 import { useAuth } from '../src/context/AuthContext';
 import { useUserLocation, isLocatingPlaceholder } from '../src/utils/userLocation';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../src/utils/pricing';
@@ -39,7 +41,16 @@ import { useLanguage } from '../src/context/LanguageContext';
 export default function LaundryOrderCreateScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
-  const { profile } = useAuth();
+  const { profile, updateProfile } = useAuth();
+  const [contactPhoneInput, setContactPhoneInput] = useState(() =>
+    isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : ''
+  );
+
+  useEffect(() => {
+    if (isValidThaiPhone(profile?.phone)) {
+      setContactPhoneInput(normalizeThaiPhone(profile?.phone));
+    }
+  }, [profile?.phone]);
   const { coords, locationName, refreshLocation } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(24);
   const geoContext = useMemo(
@@ -253,31 +264,19 @@ export default function LaundryOrderCreateScreen() {
     [selectedProvider, language]
   );
 
-  const handlePickBasketPhoto = async (useCamera: boolean) => {
+  const handlePickBasketPhoto = async () => {
     try {
-      if (useCamera && Platform.OS !== 'web') {
-        const perm = await ImagePicker.requestCameraPermissionsAsync();
-        if (perm.status !== 'granted') {
-          showAlert(
-            tr('ต้องการสิทธิ์กล้อง', 'Camera Permission Required'),
-            tr('กรุณาอนุญาตการใช้กล้องเพื่อถ่ายรูปตะกร้าผ้า', 'Please allow camera access to photograph your laundry basket.')
-          );
-          return;
-        }
-      }
-      const res = useCamera
-        ? await ImagePicker.launchCameraAsync({
-            mediaTypes: ['images'],
-            quality: 0.72,
-            base64: true,
-          })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            quality: 0.72,
-            base64: true,
-          });
-      if (!res.canceled && res.assets?.[0]) {
-        const asset = res.assets[0];
+      const asset = await pickImageWithSourceChoice({
+        title: tr('ถ่ายรูปตะกร้าผ้า', 'Attach Basket Photo'),
+        message: tr(
+          'เลือกรูปจากกล้องหรือคลังภาพ (บีบอัดอัตโนมัติ)',
+          'Choose from camera or gallery (auto-compressed)'
+        ),
+        preset: 'delivery_proof',
+        allowsEditing: false,
+        base64: true,
+      });
+      if (asset?.uri) {
         setBasketPhotoUri(asset.uri);
         setBasketPhotoBase64(asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : null);
       }
@@ -297,6 +296,19 @@ export default function LaundryOrderCreateScreen() {
       );
       return;
     }
+    const needsReachablePhone = !isValidThaiPhone(profile?.phone);
+    const candidatePhone = needsReachablePhone ? contactPhoneInput : profile.phone;
+    if (!isValidThaiPhone(candidatePhone)) {
+      showAlert(
+        tr('กรุณาระบุเบอร์โทรศัพท์ติดต่อ', 'Contact Phone Required'),
+        tr(
+          'กรุณากรอกเบอร์โทรศัพท์มือถือไทยที่ไรเดอร์ติดต่อได้จริง (9–10 หลัก เช่น 0812345678)',
+          'Please enter a valid 9–10 digit Thai mobile number so the rider can contact you.'
+        )
+      );
+      return;
+    }
+    const normalizedPhone = normalizeThaiPhone(candidatePhone);
     if (!selectedProvider) {
       showAlert(
         tr('ยังไม่มีร้านซัก-อบผ้าเปิดให้บริการ', 'No Laundry Providers Available'),
@@ -330,10 +342,15 @@ export default function LaundryOrderCreateScreen() {
     isSubmittingRef.current = true;
     try {
       setSubmitting(true);
+      if (needsReachablePhone) {
+        try {
+          await updateProfile({ phone: normalizedPhone });
+        } catch {}
+      }
       const created = await LaundryService.createLaundryOrder({
         customerId: Number(profile.id),
         customerName: profile.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
-        customerPhone: profile.phone || '',
+        customerPhone: normalizedPhone,
         pickupAddress: pickupAddress.trim() || locationName || tr('จุดรับผ้าตามพิกัด GPS', 'GPS pickup pin'),
         pickupLat: userLat,
         pickupLng: userLng,
@@ -389,10 +406,15 @@ export default function LaundryOrderCreateScreen() {
         </View>
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: sheetBottomPad }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         {laundryFlagLoading ? (
           <View style={styles.centerBox}>
@@ -506,6 +528,28 @@ export default function LaundryOrderCreateScreen() {
                 placeholder={tr('ระบุบ้านเลขที่ / ซอย / จุดสังเกต', 'House no. / street / landmark')}
                 placeholderTextColor="#94A3B8"
               />
+              {!isValidThaiPhone(profile?.phone) && (
+                <View style={{ marginTop: 10, gap: 4 }}>
+                  <Text style={{ fontSize: 12.5, color: '#92400E', ...makeFontStyle('800') }}>
+                    {tr('เบอร์โทรศัพท์ติดต่อไรเดอร์ *', 'Rider Contact Phone *')}
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      {
+                        borderColor: isValidThaiPhone(contactPhoneInput) ? '#16A34A' : '#D97706',
+                        backgroundColor: '#FFFBEB',
+                      },
+                    ]}
+                    keyboardType="phone-pad"
+                    maxLength={12}
+                    placeholder="08X-XXX-XXXX"
+                    placeholderTextColor="#94A3B8"
+                    value={contactPhoneInput}
+                    onChangeText={setContactPhoneInput}
+                  />
+                </View>
+              )}
             </View>
 
             {/* 3. Direct Drum Selection (Configured by Washer), Service Mode, Sachets */}
@@ -695,20 +739,17 @@ export default function LaundryOrderCreateScreen() {
                   <Text style={styles.emptyPhotoText}>{tr('ยังไม่มีรูปตะกร้าผ้า', 'No basket photo yet')}</Text>
                 </View>
               )}
-              <View style={styles.twoCol}>
-                <TouchableOpacity
-                  style={styles.photoBtnOutline}
-                  onPress={() => handlePickBasketPhoto(true)}
-                >
-                  <Text style={styles.photoBtnOutlineText}>{tr('ถ่ายรูปกล้อง', 'Take Photo')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.photoBtnOutline}
-                  onPress={() => handlePickBasketPhoto(false)}
-                >
-                  <Text style={styles.photoBtnOutlineText}>{tr('เลือกจากคลังภาพ', 'Choose from Library')}</Text>
-                </TouchableOpacity>
-              </View>
+              <TouchableOpacity
+                style={styles.photoBtnOutline}
+                onPress={handlePickBasketPhoto}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.photoBtnOutlineText}>
+                  {basketPhotoUri
+                    ? tr('📷 เปลี่ยนรูปตะกร้าผ้า', '📷 Change Basket Photo')
+                    : tr('📷 ถ่ายรูป / เลือกรูปตะกร้าผ้า', '📷 Take or Choose Basket Photo')}
+                </Text>
+              </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.checkboxRow}
@@ -819,6 +860,7 @@ export default function LaundryOrderCreateScreen() {
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

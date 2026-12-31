@@ -20,6 +20,12 @@ export interface ReconciliationOrderInput {
   merchant_payout?: number | null;
   rider_payout?: number | null;
   total_amount?: number | null;
+  coin_discount_amount?: number | null;
+  gp_excluded?: boolean | null;
+  gp_exclusion_reason?: string | null;
+  customer_id?: number | null;
+  merchant_id?: number | null;
+  rider_id?: number | null;
   placed_at?: string | null;
 }
 
@@ -28,6 +34,7 @@ export interface EPaymentReconciliationSummary {
   promptpayOrderCount: number;
   cashOrderCount: number;
   grossPromptPayInflow: number;
+  totalCoinSubsidy: number;
   merchantPassThrough: number;
   riderPassThrough: number;
   promptpayPlatformRevenue: number;
@@ -105,6 +112,7 @@ export function computeEPaymentReconciliation(
   let promptpayOrderCount = 0;
   let cashOrderCount = 0;
   let grossPromptPayInflow = 0;
+  let totalCoinSubsidy = 0;
   let merchantPassThrough = 0;
   let riderPassThrough = 0;
   let promptpayPlatformRevenue = 0;
@@ -115,6 +123,9 @@ export function computeEPaymentReconciliation(
 
   for (const o of orders || []) {
     if (String(o.status || '').toLowerCase() !== 'delivered') continue;
+    const payStatus = String(o.payment_status || '').toLowerCase();
+    // Never count refunded PromptPay or Cash rows (prevents refunded PromptPay misclassifying as Cash!)
+    if (payStatus === 'refunded') continue;
     deliveredOrderCount++;
 
     const subtotal = Math.max(0, Number(o.subtotal ?? 0) || 0);
@@ -122,6 +133,7 @@ export function computeEPaymentReconciliation(
     const gp = Math.max(0, Number(o.gp_amount ?? 0) || 0);
     const custFee = Math.max(0, Number(o.platform_fee ?? 0) || 0);
     const merchFee = Math.max(0, Number(o.merchant_platform_fee ?? 0) || 0);
+    const coinSubsidy = Math.max(0, Number(o.coin_discount_amount ?? 0) || 0);
     const platformRev = gp + custFee + merchFee;
 
     const merchPayout =
@@ -129,27 +141,31 @@ export function computeEPaymentReconciliation(
         ? Math.max(0, Number(o.merchant_payout))
         : Math.max(0, subtotal - gp - merchFee);
 
-    const riderPayout =
-      o.rider_payout !== null && o.rider_payout !== undefined && Number.isFinite(Number(o.rider_payout))
+    // Mirror laundry rows store total (leg1_delivery_fee + leg2_delivery_fee) in delivery_fee
+    const isLaundryMirror =
+      o.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through';
+    const riderPayout = isLaundryMirror
+      ? deliveryFee
+      : o.rider_payout !== null && o.rider_payout !== undefined && Number.isFinite(Number(o.rider_payout))
         ? Math.max(0, Number(o.rider_payout))
         : deliveryFee;
 
     const totalAmount =
       o.total_amount !== null && o.total_amount !== undefined && Number.isFinite(Number(o.total_amount))
         ? Math.max(0, Number(o.total_amount))
-        : subtotal + deliveryFee + custFee;
+        : Math.max(0, subtotal + deliveryFee + custFee - coinSubsidy);
 
     totalGpRevenue += gp;
     totalCustomerFeeRevenue += custFee;
     totalMerchantFeeRevenue += merchFee;
 
     const method = String(o.payment_method || '').toLowerCase();
-    const payStatus = String(o.payment_status || '').toLowerCase();
     const isPromptPay = method === 'promptpay' && (payStatus === 'paid' || payStatus === '');
 
     if (isPromptPay) {
       promptpayOrderCount++;
       grossPromptPayInflow += totalAmount;
+      totalCoinSubsidy += coinSubsidy;
       merchantPassThrough += merchPayout;
       riderPassThrough += riderPayout;
       promptpayPlatformRevenue += platformRev;
@@ -160,19 +176,21 @@ export function computeEPaymentReconciliation(
   }
 
   const gInflow = round2(grossPromptPayInflow);
+  const cSubsidy = round2(totalCoinSubsidy);
   const mPass = round2(merchantPassThrough);
   const rPass = round2(riderPassThrough);
   const ppRev = round2(promptpayPlatformRevenue);
   const cRev = round2(cashPlatformRevenue);
   const totalAllRev = round2(ppRev + cRev);
-  const diff = round2(gInflow - (mPass + rPass + ppRev));
-  const passPct = gInflow > 0 ? round2(((mPass + rPass) / gInflow) * 100) : 0;
+  const diff = round2(gInflow + cSubsidy - (mPass + rPass + ppRev));
+  const passPct = gInflow + cSubsidy > 0 ? round2(((mPass + rPass) / (gInflow + cSubsidy)) * 100) : 0;
 
   return {
     deliveredOrderCount,
     promptpayOrderCount,
     cashOrderCount,
     grossPromptPayInflow: gInflow,
+    totalCoinSubsidy: cSubsidy,
     merchantPassThrough: mPass,
     riderPassThrough: rPass,
     promptpayPlatformRevenue: ppRev,
@@ -309,6 +327,9 @@ export function buildRegulatoryReconciliationCsv(params: {
   const lines: string[] = [];
   lines.push(['รายงานกระทบยอดบัญชีรับเงินพร้อมเพย์และแยกเงินผ่านมือ (DUMRI Platform)', periodLabel].map(escapeCsvCell).join(','));
   lines.push(['ยอดเงินเข้าบัญชีพร้อมเพย์รวม (บาท)', summary.grossPromptPayInflow.toFixed(2)].join(','));
+  if (summary.totalCoinSubsidy > 0) {
+    lines.push(['ส่วนลดเหรียญ DUMRI ที่แพลตฟอร์มรับภาระ (บาท)', summary.totalCoinSubsidy.toFixed(2)].join(','));
+  }
   lines.push(['เงินผ่านมือร้านค้า - รับแทนร้าน (บาท)', summary.merchantPassThrough.toFixed(2)].join(','));
   lines.push(['เงินผ่านมือไรเดอร์ - รับแทนไรเดอร์ (บาท)', summary.riderPassThrough.toFixed(2)].join(','));
   lines.push(['รายได้ค่าบริการจริงของแพลตฟอร์มจากพร้อมเพย์ (GP+ค่าระบบ)', summary.promptpayPlatformRevenue.toFixed(2)].join(','));
@@ -334,6 +355,7 @@ export function buildRegulatoryReconciliationCsv(params: {
 
   for (const o of orders || []) {
     if (String(o.status || '').toLowerCase() !== 'delivered') continue;
+    if (String(o.payment_status || '').toLowerCase() === 'refunded') continue;
     const subtotal = Number(o.subtotal ?? 0) || 0;
     const deliveryFee = Number(o.delivery_fee ?? 0) || 0;
     const gp = Number(o.gp_amount ?? 0) || 0;
@@ -343,8 +365,13 @@ export function buildRegulatoryReconciliationCsv(params: {
       o.merchant_payout !== null && o.merchant_payout !== undefined
         ? Number(o.merchant_payout)
         : Math.max(0, subtotal - gp - merchFee);
-    const riderPayout =
-      o.rider_payout !== null && o.rider_payout !== undefined ? Number(o.rider_payout) : deliveryFee;
+    const isLaundryMirror =
+      o.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through';
+    const riderPayout = isLaundryMirror
+      ? deliveryFee
+      : o.rider_payout !== null && o.rider_payout !== undefined
+        ? Number(o.rider_payout)
+        : deliveryFee;
     const total = Number(o.total_amount ?? subtotal + deliveryFee + custFee) || 0;
     const realRev = gp + custFee + merchFee;
 
@@ -433,6 +460,7 @@ export function buildRegulatoryPrintableHtml(params: {
   <table>
     <tr><th>รายการทางบัญชี</th><th class="num">จำนวน (บาท / รายการ)</th><th>หมายเหตุทางภาษี</th></tr>
     <tr><td>ยอดเงินรับเข้าบัญชีพร้อมเพย์แพลตฟอร์มรวม (${summary.promptpayOrderCount} รายการ)</td><td class="num"><b>${summary.grossPromptPayInflow.toFixed(2)} ฿</b></td><td>ตรงกับ Bank Statement บัญชีนิติบุคคล</td></tr>
+    ${summary.totalCoinSubsidy > 0 ? `<tr><td>บวก: ส่วนลดเหรียญ DUMRI ที่แพลตฟอร์มรับภาระ</td><td class="num">${summary.totalCoinSubsidy.toFixed(2)} ฿</td><td>ส่วนลดแต้มสะสมระบบปิด</td></tr>` : ''}
     <tr><td>หัก: เงินผ่านมือรับแทนร้านค้า (Agency Payable - Merchant)</td><td class="num">${summary.merchantPassThrough.toFixed(2)} ฿</td><td>ไม่ใช่รายได้บริษัท โอนคืนร้านตามสัญญาตัวแทน</td></tr>
     <tr><td>หัก: เงินผ่านมือรับแทนไรเดอร์ (Agency Payable - Rider)</td><td class="num">${summary.riderPassThrough.toFixed(2)} ฿</td><td>ค่ารอบ 100% โอนให้ไรเดอร์</td></tr>
     <tr><td><b>รายได้ค่าบริการจริงจากพร้อมเพย์ (GP + ค่าระบบ)</b></td><td class="num"><b>${summary.promptpayPlatformRevenue.toFixed(2)} ฿</b></td><td>ฐานรายได้จริงสำหรับยื่นภาษีเงินได้และตรวจเกณฑ์ VAT</td></tr>

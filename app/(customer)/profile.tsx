@@ -85,6 +85,7 @@ export default function CustomerProfileScreen() {
   );
   const [emailInput, setEmailInput] = useState(profile?.email || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const isSavingProfileRef = useRef(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const sheetBottomPadding = useSafeSheetPadding(24);
 
@@ -408,6 +409,7 @@ export default function CustomerProfileScreen() {
   };
 
   const handleSaveProfileSettings = async () => {
+    if (isSavingProfileRef.current) return;
     const cleanName = nameInput.trim();
     const rawPhone = phoneInput.trim();
     const cleanEmail = emailInput.trim().toLowerCase();
@@ -429,6 +431,7 @@ export default function CustomerProfileScreen() {
       return;
     }
 
+    isSavingProfileRef.current = true;
     try {
       setSavingProfile(true);
       await updateProfile({
@@ -436,11 +439,14 @@ export default function CustomerProfileScreen() {
         ...(rawPhone ? { phone: normalizeThaiPhone(rawPhone) } : {}),
         email: cleanEmail,
       });
-      showAlert(tr('สำเร็จ', 'Saved'), tr('บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว', 'Your profile details have been updated.'));
-      setActiveModal(null);
+      switchModalSafely(
+        () => setActiveModal(null),
+        () => showAlert(tr('สำเร็จ', 'Saved'), tr('บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว', 'Your profile details have been updated.'))
+      );
     } catch (err: any) {
       showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถบันทึกข้อมูลได้', 'Could not save profile details.'));
     } finally {
+      isSavingProfileRef.current = false;
       setSavingProfile(false);
     }
   };
@@ -696,6 +702,16 @@ export default function CustomerProfileScreen() {
 
             {loadingAddresses ? (
               <ActivityIndicator color="#FACC15" style={{ marginVertical: 20 }} />
+            ) : addresses.length === 0 ? (
+              <View style={{ alignItems: 'center', paddingVertical: 24, gap: 6 }}>
+                <Text style={{ fontSize: 30 }}>📍</Text>
+                <Text style={{ fontSize: 14, color: '#0F172A', ...makeFontStyle('800') }}>
+                  {tr('ยังไม่มีที่อยู่จัดส่งที่บันทึกไว้', 'No saved addresses yet')}
+                </Text>
+                <Text style={{ fontSize: 12.5, color: '#64748B', textAlign: 'center', ...makeFontStyle('500') }}>
+                  {tr('กดปุ่ม "+ เพิ่มที่อยู่จัดส่งใหม่" ด้านล่างเพื่อปักหมุดที่อยู่ของคุณ', 'Tap "+ Add New Address" below to pin your delivery location.')}
+                </Text>
+              </View>
             ) : (
               <ScrollView style={{ maxHeight: 320 }}>
                 {addresses.map((addr) => (
@@ -1201,10 +1217,12 @@ export default function CustomerProfileScreen() {
 
               <TouchableOpacity
                 style={[styles.yellowModalBtn, { backgroundColor: '#FEE2E2', marginBottom: 8 }]}
-                onPress={() => {
-                  setActiveModal(null);
-                  handleSignOut();
-                }}
+                onPress={() =>
+                  switchModalSafely(
+                    () => setActiveModal(null),
+                    () => { void handleSignOut(); }
+                  )
+                }
               >
                 <Text style={[styles.yellowModalBtnText, { color: '#991B1B' }]}>
                   {tr('ออกจากระบบ', 'Sign Out')}

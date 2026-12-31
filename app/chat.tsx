@@ -91,6 +91,7 @@ export default function OrderChatScreen() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const isSendingTextRef = useRef(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const scrollRef = useRef<any>(null);
@@ -302,7 +303,7 @@ export default function OrderChatScreen() {
 
   const handleSendText = async () => {
     const clean = inputText.trim();
-    if (!clean || sending || !orderIdNum) return;
+    if (!clean || sending || isSendingTextRef.current || !orderIdNum) return;
     if (!canChatInActiveChannel) {
       showAlert(
         tr('ยังไม่มีไรเดอร์รับงาน', 'No Rider Assigned Yet'),
@@ -320,6 +321,7 @@ export default function OrderChatScreen() {
       );
       return;
     }
+    isSendingTextRef.current = true;
     try {
       setSending(true);
       setInputText('');
@@ -337,6 +339,7 @@ export default function OrderChatScreen() {
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
     } finally {
+      isSendingTextRef.current = false;
       setSending(false);
     }
   };

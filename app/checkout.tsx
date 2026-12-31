@@ -94,11 +94,12 @@ import { makeFontStyle } from '../src/theme/typography';
 import { Platform } from 'react-native';
 import type { PaymentMethod, StorePromotion } from '../src/types/database.types';
 import { useLanguage } from '../src/context/LanguageContext';
+import { isValidThaiPhone, normalizeThaiPhone } from '../src/utils/phoneUtils';
 
 export default function CustomerCheckoutScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
-  const { user, profile } = useAuth();
+  const { user, profile, updateProfile } = useAuth();
   const {
     items,
     subtotal,
@@ -153,8 +154,18 @@ export default function CustomerCheckoutScreen() {
   const [dropoffSpotNote, setDropoffSpotNote] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  const [contactPhoneInput, setContactPhoneInput] = useState(() =>
+    isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : ''
+  );
   const [refreshingDropoffGps, setRefreshingDropoffGps] = useState(false);
   const [checkoutMapSyncVersion, setCheckoutMapSyncVersion] = useState(0);
+  const isSavingAddressRef = useRef(false);
+
+  useEffect(() => {
+    if (isValidThaiPhone(profile?.phone)) {
+      setContactPhoneInput(normalizeThaiPhone(profile?.phone));
+    }
+  }, [profile?.phone]);
 
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [isCashRestrictedAfterUnban, setIsCashRestrictedAfterUnban] = useState<boolean>(false);
@@ -686,7 +697,7 @@ export default function CustomerCheckoutScreen() {
     setNewAddressText(pin.addressText);
 
     const updatedPinAddr: Address = {
-      id: selectedAddress?.id || 999999,
+      id: 999999,
       label:
         dropoffMode === 'custom_recipient' && recipientName.trim()
           ? tr(`จุดส่ง: ${recipientName.trim()}`, `Drop-off: ${recipientName.trim()}`)
@@ -736,6 +747,7 @@ export default function CustomerCheckoutScreen() {
   }, [selectedAddress, merchantId, items, deliveryMode, userLat, userLng]);
 
   const handleSaveAddress = async () => {
+    if (isSavingAddressRef.current) return;
     if (!newAddressText.trim()) {
       showAlert(
         tr('ข้อมูลไม่ครบถ้วน', 'Missing Information'),
@@ -744,6 +756,7 @@ export default function CustomerCheckoutScreen() {
       return;
     }
 
+    isSavingAddressRef.current = true;
     try {
       setSavingAddress(true);
       const created = await saveAddress({
@@ -773,6 +786,7 @@ export default function CustomerCheckoutScreen() {
     } catch (err: any) {
       showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err.message);
     } finally {
+      isSavingAddressRef.current = false;
       setSavingAddress(false);
     }
   };
@@ -822,6 +836,18 @@ export default function CustomerCheckoutScreen() {
       );
       return;
     }
+    const needsReachablePhone = !isValidThaiPhone(profile?.phone);
+    const normalizedEnteredPhone = normalizeThaiPhone(contactPhoneInput);
+    if (needsReachablePhone && !isValidThaiPhone(normalizedEnteredPhone)) {
+      showAlert(
+        tr('กรุณาระบุเบอร์โทรศัพท์ติดต่อ', 'Contact Phone Required'),
+        tr(
+          'กรุณากรอกเบอร์โทรศัพท์มือถือไทยที่ไรเดอร์ติดต่อได้จริง (9–10 หลัก เช่น 0812345678) ก่อนยืนยันคำสั่งซื้อ',
+          'Please enter a valid 9–10 digit Thai phone number so the rider can contact you.'
+        )
+      );
+      return;
+    }
     if (!merchantId || merchantId <= 0) {
       showAlert(
         tr('ไม่พบข้อมูลร้านค้า', 'Store Not Found'),
@@ -857,13 +883,22 @@ export default function CustomerCheckoutScreen() {
     const resolvedDropDetail =
       [unattendedSpotTag, baseDropDetail].filter(Boolean).join(' • ') || undefined;
     const resolvedContactPhone =
-      dropoffMode === 'custom_recipient' && cleanedRecipientPhone.length >= 9
-        ? cleanedRecipientPhone
-        : activeAddress?.contact_phone || profile?.phone || user?.phone || undefined;
+      dropoffMode === 'custom_recipient' && isValidThaiPhone(cleanedRecipientPhone)
+        ? normalizeThaiPhone(cleanedRecipientPhone)
+        : needsReachablePhone
+        ? normalizedEnteredPhone
+        : isValidThaiPhone(activeAddress?.contact_phone)
+        ? normalizeThaiPhone(activeAddress?.contact_phone)
+        : normalizeThaiPhone(profile?.phone || user?.phone || '');
 
     try {
       isSubmittingOrderRef.current = true;
       setSubmittingOrder(true);
+      if (needsReachablePhone && isValidThaiPhone(normalizedEnteredPhone)) {
+        try {
+          await updateProfile({ phone: normalizedEnteredPhone });
+        } catch {}
+      }
       const cutleryPrefix = requestCutlery ? '[ขอรับช้อนส้อม]' : '[ไม่รับช้อนส้อม]';
       const composedOrderNote = [cutleryPrefix, unattendedSpotTag, orderNote.trim()]
         .filter(Boolean)
@@ -960,11 +995,58 @@ export default function CustomerCheckoutScreen() {
         <ScreenGuideHelpButton app="customer" topic="customer_checkout" compact />
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
+        {!isValidThaiPhone(profile?.phone) && (
+          <View
+            style={{
+              backgroundColor: '#FFFBEB',
+              borderWidth: 1.5,
+              borderColor: '#F59E0B',
+              borderRadius: 14,
+              padding: 12,
+              marginBottom: 14,
+              gap: 6,
+            }}
+          >
+            <Text style={{ fontSize: 13.5, color: '#92400E', ...makeFontStyle('800') }}>
+              {tr('เบอร์โทรศัพท์ติดต่อไรเดอร์ *', 'Rider Contact Phone *')}
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#78350F', ...makeFontStyle('500') }}>
+              {tr(
+                'กรุณากรอกเบอร์มือถือไทยที่ติดต่อได้จริง (ใช้บันทึกไว้ในโปรไฟล์สำหรับออเดอร์นี้และครั้งถัดไป)',
+                'Enter a reachable Thai mobile number (saved to your profile for this and future orders).'
+              )}
+            </Text>
+            <TextInput
+              style={{
+                backgroundColor: '#FFFFFF',
+                borderWidth: 1,
+                borderColor: isValidThaiPhone(contactPhoneInput) ? '#16A34A' : '#D97706',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 14.5,
+                color: '#0F172A',
+                ...makeFontStyle('600'),
+              }}
+              keyboardType="phone-pad"
+              maxLength={12}
+              placeholder="08X-XXX-XXXX"
+              placeholderTextColor="#9CA3AF"
+              value={contactPhoneInput}
+              onChangeText={setContactPhoneInput}
+            />
+          </View>
+        )}
         {/* Multi-Shop Add-On Banner (Order up to 5 open shops in one delivery!) */}
         {!isPickup && orderScheduleMode === 'now' && (
           <MultiShopAddOnBanner
@@ -1855,6 +1937,7 @@ export default function CustomerCheckoutScreen() {
           </View>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Bottom Sticky Place Order Button */}
       <View style={[styles.bottomBar, { paddingBottom: sheetBottomPad }]}>
