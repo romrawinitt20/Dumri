@@ -2,6 +2,8 @@ export interface NativeAudioPlayRequest {
   uri?: string;
   playChime?: boolean;
   timeoutMs?: number;
+  mode?: 'order' | 'chat_ding' | 'status_ding';
+  interruptCurrent?: boolean;
 }
 
 export interface NativeAudioPlayResult {
@@ -141,6 +143,8 @@ export async function playNativeAudio(
           reqId,
           uri: req.uri || '',
           playChime: req.playChime !== false,
+          mode: req.mode || 'order',
+          interruptCurrent: req.interruptCurrent !== false,
         })
       );
     } catch (err: any) {

@@ -136,7 +136,12 @@ test('6. SQL migration & dumri-send-push deliver typed customer order_delivered 
 
   const pushFn = read('supabase/functions/dumri-send-push/index.ts');
   assert.ok(pushFn.includes('const isPartnerVariant = tokenVariant === "merchant" || tokenVariant === "rider"'));
-  assert.ok(pushFn.includes('const tokenChannelId = !isPartnerVariant'));
+  assert.ok(
+    pushFn.includes('const tokenChannelId = isChatAlert') &&
+      pushFn.includes(': !isPartnerVariant') &&
+      pushFn.includes(': "default"'),
+    'dumri-send-push must isolate chat alerts to dumri-chat-alert-v1 and non-partner order_delivered to default'
+  );
 });
 
 test('7. Customer layout handles order_delivered Realtime + orders UPDATE fallback + warm & cold-start tap deep link', () => {

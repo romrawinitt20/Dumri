@@ -163,8 +163,15 @@ Deno.serve(async (req: Request) => {
     eventName.startsWith("admin_sos_") ||
     dataObj.channel_id === "dumri-sos-emergency-v1" ||
     dataObj.channel_id === "dumri-sos-emergency-v2";
+  const isChatAlert =
+    !isSosAlert && (
+      eventName === "order_chat_message" ||
+      String(dataObj.type || "").toLowerCase() === "order_chat" ||
+      dataObj.channel_id === "dumri-chat-alert-v1"
+    );
   const isOrderAlert =
     !isSosAlert &&
+    !isChatAlert &&
     !NON_SIREN_EVENTS.has(eventName) && (
       type === "order" ||
       dataObj.channel_id === "dumri-orders-alert-v2" ||
@@ -172,9 +179,9 @@ Deno.serve(async (req: Request) => {
       eventName.startsWith("merchant_") ||
       eventName.startsWith("rider_")
     );
-  const wantsThaiVoiceSound = isOrderAlert && eventName !== "rider_food_ready";
+  const wantsThaiVoiceSound = isOrderAlert && eventName !== "rider_food_ready" && eventName !== "rider_cash_job_shortfall";
 
-  const messages = targetTokens.map((row) => {
+  const messageEntries = targetTokens.map((row) => {
     const tokenVariant = String(row.app_variant || "").trim().toLowerCase();
     const isPartnerVariant = tokenVariant === "merchant" || tokenVariant === "rider";
     const isSosVariant = tokenVariant === "customer" || tokenVariant === "admin";
@@ -184,10 +191,13 @@ Deno.serve(async (req: Request) => {
       (row.supports_custom_sound === true || dataObj.channel_id === "dumri-sos-emergency-v2");
     const useV3VoiceChannel =
       !isSosAlert &&
+      !isChatAlert &&
       isPartnerVariant &&
       wantsThaiVoiceSound &&
       (row.supports_custom_sound === true || dataObj.channel_id === "dumri-orders-alert-v3");
-    const tokenChannelId = !isPartnerVariant
+    const tokenChannelId = isChatAlert
+      ? "dumri-chat-alert-v1"
+      : !isPartnerVariant
       ? isSosAlert
         ? useSosSirenV2
           ? "dumri-sos-emergency-v2"
@@ -200,39 +210,45 @@ Deno.serve(async (req: Request) => {
       : isOrderAlert
       ? "dumri-orders-alert-v2"
       : "default";
-    const tokenSound = useSosSirenV2
+    const tokenSound = isChatAlert
+      ? "default"
+      : useSosSirenV2
       ? "dumri_sos_siren.wav"
       : useV3VoiceChannel
       ? "dumri_order_alert.wav"
       : "default";
 
     return {
-      to: String(row.expo_push_token),
-      title,
-      body,
-      sound: tokenSound,
-      priority: "high",
-      ttl: isSosAlert || isOrderAlert ? 120 : 3600,
-      interruptionLevel: isSosAlert || isOrderAlert ? "time-sensitive" : "active",
-      channelId: tokenChannelId,
-      badge: 1,
-      data: {
-        ...dataObj,
-        channel_id: tokenChannelId,
-        order_id: Number.isFinite(orderId as number) ? orderId : undefined,
-        notification_id: Number.isFinite(notificationId as number)
-          ? notificationId
-          : undefined,
-        type,
+      tokenRowId: Number(row.id),
+      payload: {
+        to: String(row.expo_push_token),
+        title,
+        body,
+        sound: tokenSound,
+        priority: "high",
+        ttl: isSosAlert || isOrderAlert ? 120 : 3600,
+        interruptionLevel: isSosAlert || isOrderAlert || isChatAlert ? "time-sensitive" : "active",
+        channelId: tokenChannelId,
+        badge: 1,
+        data: {
+          ...dataObj,
+          channel_id: tokenChannelId,
+          order_id: Number.isFinite(orderId as number) ? orderId : undefined,
+          notification_id: Number.isFinite(notificationId as number)
+            ? notificationId
+            : undefined,
+          type,
+        },
       },
     };
   });
 
   let sent = 0;
-  const deadTokens: string[] = [];
+  const deadTokenIds: number[] = [];
 
-  for (let i = 0; i < messages.length; i += 100) {
-    const chunk = messages.slice(i, i + 100);
+  for (let i = 0; i < messageEntries.length; i += 100) {
+    const entryChunk = messageEntries.slice(i, i + 100);
+    const chunk = entryChunk.map((e) => e.payload);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     let resp: Response;
@@ -269,20 +285,20 @@ Deno.serve(async (req: Request) => {
         ticket?.status === "error" &&
         ticket?.details?.error === "DeviceNotRegistered"
       ) {
-        const badTok = chunk[idx]?.to;
-        if (badTok) deadTokens.push(badTok);
+        const badRowId = entryChunk[idx]?.tokenRowId;
+        if (Number.isFinite(badRowId) && badRowId > 0) deadTokenIds.push(badRowId);
       }
     });
   }
 
   let deactivated = 0;
-  if (deadTokens.length > 0) {
+  if (deadTokenIds.length > 0) {
     const { data: updatedRows } = await db
       .from("user_push_tokens")
       .update({ is_active: false, updated_at: new Date().toISOString() })
-      .in("expo_push_token", deadTokens)
+      .in("id", deadTokenIds)
       .select("id");
-    deactivated = Array.isArray(updatedRows) ? updatedRows.length : deadTokens.length;
+    deactivated = Array.isArray(updatedRows) ? updatedRows.length : deadTokenIds.length;
   }
 
   return json({ ok: true, sent, deactivated });

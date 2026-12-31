@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
+  Vibration,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
@@ -17,6 +18,7 @@ import { makeFontStyle } from '../../src/theme/typography';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import {
+  ORDER_ALERT_CHANNEL_ID,
   OrderVoiceAlertService,
   setupBackgroundAudioAndChannel,
   stopAlertSequence,
@@ -229,8 +231,10 @@ export default function RiderTabsLayout() {
           knownJobIdsRef.current.add(jid);
           // Skip siren/banner spam for cash jobs the rider cannot yet accept (still shown in home queue with top-up CTA)
           if (job?.can_accept_now === false) continue;
-          const readyAtMs = new Date(job?.ready_at || 0).getTime();
-          const isRecent = readyAtMs > 0 && Date.now() - readyAtMs <= 5 * 60 * 1000;
+          const jobTimeMs = new Date(
+            job?.ready_at || job?.accepted_at || job?.placed_at || 0
+          ).getTime();
+          const isRecent = jobTimeMs > 0 && Date.now() - jobTimeMs <= 10 * 60 * 1000;
           if (initializedPollRef.current || fromResume || isRecent) {
             const payout = Number(job?.rider_payout || 20);
             showRiderBanner(
@@ -319,14 +323,48 @@ export default function RiderTabsLayout() {
             notif?.body || fallbackSub,
             'new_job'
           );
-          void OrderVoiceAlertService.triggerRiderJobAlert({
-            id: bannerId,
-            order_type: nd.event === 'laundry_new_leg' ? 'laundry' : nd.service_type,
-            order_no: nd.order_no,
-            shop_name: nd.shop_name,
-            rider_payout: payout,
-            distance_km: nd.distance_km,
-          }).catch(() => {});
+          void OrderVoiceAlertService.triggerRiderJobAlert(
+            {
+              id: bannerId,
+              order_type: nd.event === 'laundry_new_leg' ? 'laundry' : nd.service_type,
+              order_no: nd.order_no,
+              shop_name: nd.shop_name,
+              rider_payout: payout,
+              distance_km: nd.distance_km,
+            },
+            {
+              bypassDedup: Number(nd.realert_attempt || 0) > 0,
+              alertKeySuffix: nd.realert_attempt
+                ? `realert_${nd.realert_attempt}`
+                : undefined,
+            }
+          ).catch(() => {});
+        } else if (nd.event === 'rider_cash_job_shortfall') {
+          const sfTitle = notif?.title || '💵 มีงานเงินสดใหม่ใกล้คุณ (เครดิตไม่พอรับงาน)';
+          const sfBody = notif?.body || 'แตะเพื่อเติมเครดิตและกดรับงานได้ทันที';
+          showRiderBanner(
+            oid || Number(notif?.id || Date.now()),
+            sfTitle,
+            sfBody,
+            'new_job',
+            '/(rider)/wallet'
+          );
+          if (Platform.OS !== 'web') {
+            try {
+              Vibration.vibrate([0, 250, 120, 250]);
+            } catch {}
+          }
+          void scheduleLocalNotificationSafe({
+            content: {
+              title: sfTitle,
+              body: sfBody,
+              data: nd,
+              sound: 'default',
+              priority: Notifications.AndroidNotificationPriority.MAX,
+              vibrate: [0, 250, 120, 250],
+            },
+            trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
+          });
         } else if (nd.event === 'rider_food_ready') {
           const readyKey = oid || Number(notif?.id || 0);
           if (readyKey > 0 && alertedFoodReadyIdsRef.current.has(readyKey)) {
@@ -346,6 +384,19 @@ export default function RiderTabsLayout() {
           }).catch(() => {});
         } else if (nd.event === 'order_chat_message' || nd.type === 'order_chat') {
           const chatRoute = resolveChatNotificationRoute(nd, 'rider') || '/(rider)/active-job';
+          const msgKey = nd.message_id
+            ? `chat_msg_${nd.message_id}`
+            : `chat_notif_${notif?.id || Date.now()}`;
+          const isViewingSameChatRoom =
+            AppState.currentState === 'active' &&
+            String(pathnameRef.current || '').includes('/chat');
+          void OrderVoiceAlertService.triggerChatIncomingAlert({
+            messageKey: msgKey,
+            title: notif?.title || '💬 ข้อความใหม่',
+            body: notif?.body || 'แตะเพื่อเปิดห้องแชท',
+            data: nd,
+            isViewingSameChatRoom,
+          });
           showRiderBanner(
             oid || Number(notif?.id || Date.now()),
             notif?.title || '💬 ข้อความใหม่',
@@ -455,9 +506,8 @@ export default function RiderTabsLayout() {
       }
     });
 
-    // 4. 15-second fallback polling + AppState foreground resume catch-up (chat subscribed once above — zero leak)
+    // 4. 15-second fallback polling (stays active while minimized in RAM) + AppState foreground resume catch-up
     const pollInterval = setInterval(() => {
-      if (AppState.currentState !== 'active') return;
       void pollAvailableJobs(false);
       void refreshUnreadChat();
     }, 15_000);
@@ -485,6 +535,7 @@ export default function RiderTabsLayout() {
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        void registerDevicePushToken(riderId, 'rider');
         void markUserNotificationsRead(riderId);
         void refreshUnreadChat();
         void checkRiderReadiness();

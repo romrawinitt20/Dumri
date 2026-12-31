@@ -181,7 +181,10 @@ assert.ok(pushFnSrc.includes('dumri-sos-emergency-v1'));
 assert.ok(pushFnSrc.includes('dumri-sos-emergency-v2'));
 assert.ok(pushFnSrc.includes('dumri_sos_siren.wav'));
 assert.ok(pushFnSrc.includes('ttl: isSosAlert || isOrderAlert ? 120 : 3600'));
-assert.ok(pushFnSrc.includes('interruptionLevel: isSosAlert || isOrderAlert ? "time-sensitive" : "active"'));
+assert.ok(
+  pushFnSrc.includes('interruptionLevel: isSosAlert || isOrderAlert || isChatAlert ? "time-sensitive" : "active"') ||
+    pushFnSrc.includes('interruptionLevel: isSosAlert || isOrderAlert ? "time-sensitive" : "active"')
+);
 assert.ok(pushFnSrc.includes('NON_SIREN_EVENTS') && pushFnSrc.includes('dumri-orders-alert-v3'));
 console.log('PASS [4/6]: dumri-send-push escalates SOS alerts with time-sensitive, ttl=120 & siren channels');
 

@@ -12,6 +12,7 @@ import {
   Modal,
   Linking,
   ActivityIndicator,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -25,6 +26,7 @@ import {
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { getOrderDetail } from '../../src/services/orderService';
 import { OrderChatService, type OrderChatMessage } from '../../src/services/orderChatService';
+import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
 import { LaundryService } from '../../src/services/laundryService';
 import {
   clearDeviceNotificationsAndBadge,
@@ -205,6 +207,8 @@ export default function CustomerSupportScreen() {
   const [riderChatInput, setRiderChatInput] = useState('');
   const [riderChatSending, setRiderChatSending] = useState(false);
   const isSendingRiderMsgRef = useRef(false);
+  const seenRiderChatMsgIdsRef = useRef<Set<string>>(new Set());
+  const riderChatInitialLoadedRef = useRef(false);
   const [uploadingRiderPhoto, setUploadingRiderPhoto] = useState(false);
   const [previewChatImageUrl, setPreviewChatImageUrl] = useState<string | null>(null);
   const autoOpenedOrderIdRef = useRef<string | null>(null);
@@ -532,12 +536,39 @@ export default function CustomerSupportScreen() {
   // Live Realtime subscription while Rider Chat Modal is open (strictly isolated to customer_rider channel)
   useEffect(() => {
     if (!riderChatModalVisible || !selectedRiderOrder?.id) return;
+    const activeOid = selectedRiderOrder.id;
     const unsub = OrderChatService.subscribe(
-      selectedRiderOrder.id,
+      activeOid,
       (msgs) => {
+        if (!riderChatInitialLoadedRef.current) {
+          for (const m of msgs) {
+            if (m?.id) seenRiderChatMsgIdsRef.current.add(String(m.id));
+          }
+        } else {
+          for (const m of msgs) {
+            const mid = String(m?.id || '');
+            if (!mid || seenRiderChatMsgIdsRef.current.has(mid)) continue;
+            seenRiderChatMsgIdsRef.current.add(mid);
+            if (m.sender !== 'customer' && m.sender !== 'system') {
+              void OrderVoiceAlertService.triggerChatIncomingAlert({
+                messageKey: `chat_msg_${mid}`,
+                title: `💬 ${m.sender_name || tr('ข้อความใหม่จากไรเดอร์', 'New message from rider')}`,
+                body: m.text || tr('📷 ส่งรูปภาพใหม่', '📷 Sent a photo'),
+                data: {
+                  event: 'order_chat_message',
+                  order_id: activeOid,
+                  chat_channel: 'customer_rider',
+                  message_id: mid,
+                },
+                isViewingSameChatRoom:
+                  AppState.currentState === 'active' && riderChatModalVisible,
+              });
+            }
+          }
+        }
         setRiderChatMessages(msgs);
         if (msgs.some((m) => m.sender !== 'customer' && !m.read)) {
-          OrderChatService.markAsRead(selectedRiderOrder.id, 'customer', 'customer_rider').catch(
+          OrderChatService.markAsRead(activeOid, 'customer', 'customer_rider').catch(
             () => {}
           );
         }
@@ -555,6 +586,8 @@ export default function CustomerSupportScreen() {
       router.push(`/chat?orderId=${order.id}&target=merchant` as any);
       return;
     }
+    seenRiderChatMsgIdsRef.current = new Set();
+    riderChatInitialLoadedRef.current = false;
     setSelectedRiderOrder(order);
     const meta = getOrderDisplayMeta(order);
     const msgs = await OrderChatService.getMessages(order.id, {
@@ -564,6 +597,10 @@ export default function CustomerSupportScreen() {
       riderName: (order as any).rider_name || meta.driverLabel,
       channel: 'customer_rider',
     });
+    for (const m of msgs) {
+      if (m?.id) seenRiderChatMsgIdsRef.current.add(String(m.id));
+    }
+    riderChatInitialLoadedRef.current = true;
     setRiderChatMessages(msgs);
     setRiderChatModalVisible(true);
     OrderChatService.markAsRead(order.id, 'customer', 'customer_rider').catch(() => {});

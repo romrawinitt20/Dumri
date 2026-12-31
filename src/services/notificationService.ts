@@ -440,6 +440,10 @@ export function subscribeToUserNotifications(
       channelId === SOS_ALERT_SIREN_CHANNEL_ID ||
       notifEvent.startsWith('sos_') ||
       notifEvent.startsWith('admin_sos_');
+    const isChatAlertChannel =
+      channelId === 'dumri-chat-alert-v1' ||
+      notifEvent === 'order_chat_message' ||
+      String(notifData.type || '').trim().toLowerCase() === 'order_chat';
     const isOrderAlertChannel =
       channelId === 'dumri-orders-alert-v2' ||
       channelId === 'dumri-orders-alert-v3';
@@ -458,6 +462,8 @@ export function subscribeToUserNotifications(
             ? channelId.startsWith('dumri-sos-emergency')
               ? channelId
               : sosCh!.channelId
+            : isChatAlertChannel
+            ? 'dumri-chat-alert-v1'
             : channelId;
           const resolvedSound = isSosAlert
             ? resolvedChannelId === SOS_ALERT_SIREN_CHANNEL_ID
@@ -473,7 +479,7 @@ export function subscribeToUserNotifications(
               data: notifData,
               sound: resolvedSound,
               priority:
-                isSosAlert || isOrderAlertChannel
+                isSosAlert || isOrderAlertChannel || isChatAlertChannel
                   ? Notifications.AndroidNotificationPriority.MAX
                   : Notifications.AndroidNotificationPriority.HIGH,
             },

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import * as Speech from 'expo-speech';
-import { Platform, Vibration } from 'react-native';
+import { AppState, Platform, Vibration } from 'react-native';
 import { scheduleLocalNotificationSafe } from './notificationService';
 import { setupSosEmergencyChannels } from './sosAlertSoundService';
 import { supabase } from '../lib/supabase';
@@ -32,6 +32,7 @@ export const STORAGE_KEY_ALERT_VOLUME = 'dumri_order_alert_volume_v1';
 
 export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v2';
 export const ORDER_ALERT_WAKEUP_CHANNEL_ID = 'dumri-orders-alert-v3';
+export const CHAT_ALERT_CHANNEL_ID = 'dumri-chat-alert-v1';
 
 export function hasNativeOrderAlertSound(): boolean {
   return Boolean((Constants.expoConfig?.extra as Record<string, any> | undefined)?.hasNativeOrderAlertSound);
@@ -53,6 +54,8 @@ export function getActiveOrderAlertChannelConfig(): { channelId: string; sound: 
 // Set of recently alerted order keys to prevent duplicate sounds within a short time window
 const recentAlertedOrders = new Map<string, number>();
 const RECENT_ALERT_TTL_MS = 45000; // 45 seconds (prevents dup across Realtime + notifications + polling)
+const recentChatAlertKeys = new Map<string, number>();
+const RECENT_CHAT_ALERT_TTL_MS = 30000; // 30 seconds (prevents double-ding across chat room & notif listener)
 
 let isAudioConfigured = false;
 let webAudioContext: any = null;
@@ -71,6 +74,17 @@ export async function setupBackgroundAudioAndChannel(): Promise<void> {
         name: 'แจ้งเตือนออเดอร์ใหม่ ดำริ (ปลุกหน้าจอ & เสียงพูด)',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 400, 200, 400, 200, 400],
+        lightColor: '#FACC15',
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        bypassDnd: true,
+        sound: 'default',
+        enableVibrate: true,
+        showBadge: true,
+      });
+      await Notifications.setNotificationChannelAsync(CHAT_ALERT_CHANNEL_ID, {
+        name: 'ข้อความแชทออเดอร์ ดำริ (เสียงและสั่น)',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 220, 110, 240],
         lightColor: '#FACC15',
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         bypassDnd: true,
@@ -159,6 +173,43 @@ export function playWebAudioChime(): void {
     });
   } catch (err: any) {
     console.warn('playWebAudioChime note:', err?.message);
+  }
+}
+
+/**
+ * Web Audio API crisp 2-note chat notification bell (G5 -> D6)
+ */
+export function playWebChatDing(): void {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!webAudioContext || webAudioContext.state === 'closed') {
+      webAudioContext = new AudioCtx();
+    }
+    if (webAudioContext.state === 'suspended') {
+      webAudioContext.resume().catch(() => {});
+    }
+    const now = webAudioContext.currentTime;
+    const notes = [
+      { freq: 783.99, time: now + 0.0, dur: 0.14 },
+      { freq: 1174.66, time: now + 0.11, dur: 0.28 },
+    ];
+    notes.forEach((n) => {
+      const osc = webAudioContext.createOscillator();
+      const gain = webAudioContext.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, n.time);
+      gain.gain.setValueAtTime(0.001, n.time);
+      gain.gain.exponentialRampToValueAtTime(0.55, n.time + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, n.time + n.dur);
+      osc.connect(gain);
+      gain.connect(webAudioContext.destination);
+      osc.start(n.time);
+      osc.stop(n.time + n.dur);
+    });
+  } catch (err: any) {
+    console.warn('playWebChatDing note:', err?.message);
   }
 }
 
@@ -324,22 +375,32 @@ export async function playAlertSequence(
       }
       if (activeAlertAbortId !== sequenceId) break;
     } else {
-      // Native: Try bundled WAV + marimba chime via hidden WebView audio host first
-      const nativeRes = await playNativeAudio({
-        uri: voiceUri,
-        playChime: true,
-        timeoutMs: 7000,
-      });
-      if (activeAlertAbortId !== sequenceId) break;
-
-      if (nativeRes.played) {
-        anyPlayed = true;
-        lastMethod = 'webview_audio';
-      } else {
+      const isAppActive = AppState.currentState === 'active';
+      if (!isAppActive) {
+        // Backgrounded/minimized apps throttle WebView JS; invoke native TTS first with zero 7s stall
         const spoke = await speakOriginalVoice(fallbackText);
         if (spoke) {
           anyPlayed = true;
           lastMethod = 'expo_speech';
+        }
+      } else {
+        // Foreground: Try bundled WAV + marimba chime via hidden WebView audio host first
+        const nativeRes = await playNativeAudio({
+          uri: voiceUri,
+          playChime: true,
+          timeoutMs: 4500,
+        });
+        if (activeAlertAbortId !== sequenceId) break;
+
+        if (nativeRes.played) {
+          anyPlayed = true;
+          lastMethod = 'webview_audio';
+        } else {
+          const spoke = await speakOriginalVoice(fallbackText);
+          if (spoke) {
+            anyPlayed = true;
+            lastMethod = 'expo_speech';
+          }
         }
       }
       if (activeAlertAbortId !== sequenceId) break;
@@ -671,8 +732,114 @@ export class OrderVoiceAlertService {
     return this.isRiderOnline();
   }
 
+  private static isDuplicateChatAlert(messageKey: string): boolean {
+    const key = String(messageKey || '').trim();
+    if (!key) return false;
+    const now = Date.now();
+    const lastTime = recentChatAlertKeys.get(key);
+    if (lastTime && now - lastTime < RECENT_CHAT_ALERT_TTL_MS) {
+      return true;
+    }
+    recentChatAlertKeys.set(key, now);
+    if (recentChatAlertKeys.size > 200) {
+      for (const [k, ts] of recentChatAlertKeys.entries()) {
+        if (now - ts > RECENT_CHAT_ALERT_TTL_MS * 2) {
+          recentChatAlertKeys.delete(k);
+        }
+      }
+    }
+    return false;
+  }
+
   /**
-   * Trigger a sound + notification banner for customer order/status updates (deduplicated).
+   * Play a crisp 2-note chat ding without interrupting an active incoming order voice siren.
+   */
+  static async playChatDingSound(): Promise<void> {
+    if (Platform.OS === 'web') {
+      playWebChatDing();
+      return;
+    }
+    if (AppState.currentState !== 'active') return;
+    try {
+      await playNativeAudio({
+        mode: 'chat_ding',
+        playChime: false,
+        interruptCurrent: false,
+        timeoutMs: 1500,
+      });
+    } catch {}
+  }
+
+  /**
+   * Sound + vibration + background OS notification for incoming chat messages
+   * across Customer, Merchant, and Rider apps.
+   */
+  static async triggerChatIncomingAlert(params: {
+    messageKey: string;
+    title: string;
+    body: string;
+    data?: Record<string, any>;
+    isViewingSameChatRoom?: boolean;
+  }): Promise<{ alerted: boolean }> {
+    if (this.isDuplicateChatAlert(params.messageKey)) {
+      return { alerted: false };
+    }
+    await setupBackgroundAudioAndChannel();
+    const isActive = AppState.currentState === 'active';
+
+    // Always vibrate immediately on native so users feel incoming chat messages
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 180, 90, 200]);
+      } catch {}
+    }
+
+    // Play crisp bell ding while app is active (Web or Native)
+    if (isActive || Platform.OS === 'web') {
+      void this.playChatDingSound();
+    }
+
+    // Always fire MAX-priority OS notification when app is backgrounded OR user isn't inside this chat room
+    if (!params.isViewingSameChatRoom || !isActive) {
+      try {
+        await scheduleLocalNotificationSafe({
+          content: {
+            title: params.title || '💬 ข้อความใหม่',
+            body: params.body || 'แตะเพื่อเปิดห้องแชท',
+            data: {
+              ...(params.data || {}),
+              channel_id: CHAT_ALERT_CHANNEL_ID,
+            },
+            sound: 'default',
+            priority: Notifications.AndroidNotificationPriority.MAX,
+            vibrate: [0, 220, 110, 240],
+          },
+          trigger: Platform.OS === 'android' ? { channelId: CHAT_ALERT_CHANNEL_ID } : null,
+        });
+      } catch {}
+    }
+
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted' &&
+      (!params.isViewingSameChatRoom || document.visibilityState !== 'visible')
+    ) {
+      try {
+        new Notification(params.title || '💬 ข้อความใหม่', {
+          body: params.body || 'แตะเพื่อเปิดห้องแชท',
+          icon: '/favicon.ico',
+          tag: params.messageKey,
+        });
+      } catch {}
+    }
+
+    return { alerted: true };
+  }
+
+  /**
+   * Trigger a sound + vibration + notification banner for customer order/status updates (deduplicated).
    */
   static async triggerCustomerNotificationAlert(notif: {
     id?: number | string;
@@ -685,18 +852,31 @@ export class OrderVoiceAlertService {
       return { alerted: false };
     }
     await setupBackgroundAudioAndChannel();
+    const isChat =
+      String(notif.data?.event || '').toLowerCase() === 'order_chat_message' ||
+      String(notif.data?.type || '').toLowerCase() === 'order_chat';
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 200, 100, 200]);
+      } catch {}
+    }
+    if (AppState.currentState === 'active' || Platform.OS === 'web') {
+      void this.playChatDingSound();
+    }
     const title = notif.title || 'อัปเดตคำสั่งซื้อ Dumri';
     const body = notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ';
+    const targetChannel = isChat ? CHAT_ALERT_CHANNEL_ID : 'default';
     try {
       await scheduleLocalNotificationSafe({
         content: {
           title,
           body,
-          data: notif.data || {},
+          data: { ...(notif.data || {}), channel_id: targetChannel },
           sound: 'default',
-          priority: Notifications.AndroidNotificationPriority.HIGH,
+          priority: Notifications.AndroidNotificationPriority.MAX,
+          vibrate: [0, 200, 100, 200],
         },
-        trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+        trigger: Platform.OS === 'android' ? { channelId: targetChannel } : null,
       });
     } catch {}
     return { alerted: true };
@@ -751,13 +931,14 @@ export class OrderVoiceAlertService {
 
     await setupBackgroundAudioAndChannel();
 
-    // 1. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
-    const voiceEnabled = await this.isMerchantVoiceEnabled();
-    if (voiceEnabled) {
-      playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    // 1. Vibrate immediately on native so merchants notice even with volume lowered
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 500, 200, 500, 200, 500]);
+      } catch {}
     }
 
-    // 3. Trigger native local / push notification (wakes up screen even if off)
+    // 2. Fire MAX-priority local OS notification BEFORE voice sequence so minimized/locked screens alert with 0ms delay
     const orderNo = order.order_no || `#${order.id}`;
     const amountText = order.total_amount ? `฿${order.total_amount.toLocaleString()}` : '';
     const title = '🔔 ออเดอดำริมาแล้วนะครับ!';
@@ -772,12 +953,18 @@ export class OrderVoiceAlertService {
           data: { orderId: order.id, type: 'merchant_new_order' },
           sound: ch.sound,
           priority: Notifications.AndroidNotificationPriority.MAX,
-          vibrate: [0, 400, 200, 400],
+          vibrate: [0, 500, 200, 500],
         },
         trigger: Platform.OS === 'android' ? { channelId: ch.channelId } : null,
       });
     } catch (e: any) {
       console.warn('Merchant push notification warning:', e?.message);
+    }
+
+    // 3. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
+    const voiceEnabled = await this.isMerchantVoiceEnabled();
+    if (voiceEnabled) {
+      playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
     }
 
     // 4. Trigger Web Notification if tab is backgrounded
@@ -804,18 +991,24 @@ export class OrderVoiceAlertService {
    * Trigger order alert for Rider (only if rider is ONLINE / เปิดรับงาน)
    * Uses standard authentic order voice alert ("ออเดอดำริมาแล้วนะครับ") for food delivery and ride requests
    */
-  static async triggerRiderJobAlert(job: {
-    id: number | string;
-    order_type?: string | null;
-    vehicle_type?: 'bike' | 'car' | string | null;
-    order_no?: string | null;
-    shop_name?: string | null;
-    shop_address?: string | null;
-    delivery_address?: string | null;
-    rider_payout?: number | null;
-    delivery_fee?: number | null;
-    distance_km?: number | null;
-  }): Promise<{ alerted: boolean; reason?: string }> {
+  static async triggerRiderJobAlert(
+    job: {
+      id: number | string;
+      order_type?: string | null;
+      vehicle_type?: 'bike' | 'car' | string | null;
+      order_no?: string | null;
+      shop_name?: string | null;
+      shop_address?: string | null;
+      delivery_address?: string | null;
+      rider_payout?: number | null;
+      delivery_fee?: number | null;
+      distance_km?: number | null;
+    },
+    options?: {
+      bypassDedup?: boolean;
+      alertKeySuffix?: string;
+    }
+  ): Promise<{ alerted: boolean; reason?: string }> {
     // If this is a passenger ride job, route to ride request alert
     if (job.order_type === 'ride') {
       return this.triggerRideRequestAlert({
@@ -833,20 +1026,23 @@ export class OrderVoiceAlertService {
       return { alerted: false, reason: 'ไรเดอร์ปิดรับงาน/ออฟไลน์อยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
     }
 
-    const jobKey = `rider_job_${job.id}`;
-    if (this.isDuplicateAlert(jobKey)) {
+    const jobKey = options?.alertKeySuffix
+      ? `rider_job_${job.id}_${options.alertKeySuffix}`
+      : `rider_job_${job.id}`;
+    if (!options?.bypassDedup && this.isDuplicateAlert(jobKey)) {
       return { alerted: false, reason: 'เพิ่งแจ้งเตือนงานนี้ไปแล้ว' };
     }
 
     await setupBackgroundAudioAndChannel();
 
-    // 1. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
-    const voiceEnabled = await this.isMerchantVoiceEnabled();
-    if (voiceEnabled) {
-      playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    // 1. Vibrate immediately on native
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 500, 200, 500, 200, 500]);
+      } catch {}
     }
 
-    // 3. Trigger native local / push notification (wakes up screen even if off)
+    // 2. Fire MAX-priority local OS notification BEFORE voice sequence so minimized/locked phones alert immediately
     const orderNo = job.order_no || `#${job.id}`;
     const payout = job.rider_payout || job.delivery_fee || 20;
     const title = '🍔 ออเดอดำริมาแล้วนะครับ!';
@@ -861,12 +1057,18 @@ export class OrderVoiceAlertService {
           data: { orderId: job.id, type: 'rider_new_job' },
           sound: ch.sound,
           priority: Notifications.AndroidNotificationPriority.MAX,
-          vibrate: [0, 400, 200, 400],
+          vibrate: [0, 500, 200, 500],
         },
         trigger: Platform.OS === 'android' ? { channelId: ch.channelId } : null,
       });
     } catch (e: any) {
       console.warn('Rider push notification warning:', e?.message);
+    }
+
+    // 3. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
+    const voiceEnabled = await this.isMerchantVoiceEnabled();
+    if (voiceEnabled) {
+      playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
     }
 
     // 4. Trigger Web Notification if tab is backgrounded
@@ -956,10 +1158,13 @@ export class OrderVoiceAlertService {
 
     await setupBackgroundAudioAndChannel();
 
-    // Play repeating sequence (5 times, 2 seconds interval)
-    playRiderReadyAlertSequence().catch(() => {});
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 500, 200, 500, 200, 500]);
+      } catch {}
+    }
 
-    // Notification
+    // Notification FIRST so backgrounded devices wake immediately
     const orderNo = order.order_no || `#${order.id}`;
     const title = '📦 ออเดอร์ทำเสร็จแล้วครับ!';
     const body = `อาหารออเดอร์ ${orderNo} ร้าน ${order.shop_name || 'ร้านค้า'} ปรุงเสร็จแล้ว พร้อมให้คุณมารับไปส่งลูกค้า`;
@@ -972,13 +1177,16 @@ export class OrderVoiceAlertService {
           data: { orderId: order.id, type: 'rider_food_ready' },
           sound: 'default',
           priority: Notifications.AndroidNotificationPriority.MAX,
-          vibrate: [0, 400, 200, 400],
+          vibrate: [0, 500, 200, 500],
         },
         trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
       });
     } catch (e: any) {
       console.warn('Rider food-ready push warning:', e?.message);
     }
+
+    // Play repeating sequence
+    playRiderReadyAlertSequence().catch(() => {});
 
     if (
       Platform.OS === 'web' &&
@@ -1036,8 +1244,11 @@ export class OrderVoiceAlertService {
 
     await setupBackgroundAudioAndChannel();
 
-    // Play repeating voice using standard authentic order voice alert: "ออเดอดำริมาแล้วนะครับ" (same as merchant and rider)
-    playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 500, 200, 500, 200, 500]);
+      } catch {}
+    }
 
     const vehicleLabel = ride.vehicleType === 'car' ? 'รถยนต์' : 'รถจักรยานยนต์';
     const vehicleIcon = ride.vehicleType === 'car' ? '🚗' : '🛵';
@@ -1052,13 +1263,16 @@ export class OrderVoiceAlertService {
           sound: 'default',
           data: { type: 'ride_request', rideId: ride.id },
           priority: Notifications.AndroidNotificationPriority.MAX,
-          vibrate: [0, 400, 200, 400],
+          vibrate: [0, 500, 200, 500],
         },
         trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
       });
     } catch (e) {
       console.warn('Ride notification schedule failed:', e);
     }
+
+    // Play repeating voice using standard authentic order voice alert: "ออเดอดำริมาแล้วนะครับ" (same as merchant and rider)
+    playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
 
     // Web Notification for background tab
     if (

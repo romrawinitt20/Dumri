@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
+  Vibration,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
@@ -36,6 +37,7 @@ import { isScheduledOrderReadyForMerchantAlert } from '../../src/utils/scheduled
 import {
   clearDeviceNotificationsAndBadge,
   markUserNotificationsRead,
+  scheduleLocalNotificationSafe,
   subscribeToUserNotifications,
 } from '../../src/services/notificationService';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
@@ -586,6 +588,19 @@ export default function MerchantTabsLayout() {
 
         if (eventName === 'order_chat_message' || nd.type === 'order_chat') {
           const chatRoute = resolveChatNotificationRoute(nd, 'merchant') || '/(merchant)/orders';
+          const msgKey = nd.message_id
+            ? `chat_msg_${nd.message_id}`
+            : `chat_notif_${notif?.id || Date.now()}`;
+          const isViewingSameChatRoom =
+            AppState.currentState === 'active' &&
+            String(pathnameRef.current || '').includes('/chat');
+          void OrderVoiceAlertService.triggerChatIncomingAlert({
+            messageKey: msgKey,
+            title: notif?.title || '💬 ข้อความใหม่จากลูกค้า/ไรเดอร์',
+            body: notif?.body || 'แตะเพื่อเปิดห้องแชท',
+            data: nd,
+            isViewingSameChatRoom,
+          });
           showOrderBanner(
             Number(nd.order_id || notif?.id || Date.now()),
             notif?.title || '💬 ข้อความใหม่จากลูกค้า/ไรเดอร์',
@@ -602,14 +617,39 @@ export default function MerchantTabsLayout() {
             Number(nd.laundry_order_id ?? nd.laundryOrderId ?? 0) > 0 ||
             String(nd.service_type || '').trim().toLowerCase() === 'laundry' ||
             evLow.startsWith('laundry_');
+          const updateTitle =
+            notif?.title || (isLaundryUpdate ? 'อัปเดตงานซัก-อบ' : 'อัปเดตออเดอร์');
+          const updateBody =
+            notif?.body ||
+            (isLaundryUpdate
+              ? 'แตะเพื่อดูรายละเอียดงานซัก-อบ'
+              : 'แตะเพื่อดูรายละเอียดคำสั่งซื้อ');
           showOrderBanner(
             Number(nd.laundry_order_id ?? nd.laundryOrderId ?? nd.order_id ?? notif?.id ?? Date.now()),
-            notif?.title || (isLaundryUpdate ? 'อัปเดตงานซัก-อบ' : 'อัปเดตออเดอร์'),
-            notif?.body || (isLaundryUpdate ? 'แตะเพื่อดูรายละเอียดงานซัก-อบ' : 'แตะเพื่อดูรายละเอียดคำสั่งซื้อ'),
+            updateTitle,
+            updateBody,
             isLaundryUpdate || currentBizType === 'laundry'
               ? '/(merchant)/laundry'
               : '/(merchant)/orders'
           );
+          if (Platform.OS !== 'web') {
+            try {
+              Vibration.vibrate([0, 180, 90, 180]);
+            } catch {}
+          }
+          if (AppState.currentState !== 'active') {
+            void scheduleLocalNotificationSafe({
+              content: {
+                title: updateTitle,
+                body: updateBody,
+                data: nd,
+                sound: 'default',
+                priority: Notifications.AndroidNotificationPriority.HIGH,
+                vibrate: [0, 180, 90, 180],
+              },
+              trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+            });
+          }
           if (isLaundryUpdate) {
             try {
               playWebAudioChime();
@@ -756,14 +796,14 @@ export default function MerchantTabsLayout() {
       }
     });
 
-    // 4. 15-second fallback polling + AppState foreground resume catch-up
+    // 4. 15-second fallback polling (stays active while minimized in RAM) + AppState foreground resume catch-up
     const pollInterval = setInterval(() => {
-      if (AppState.currentState !== 'active') return;
       void refreshBadgeAndPoll(currentBizType, false);
     }, 15_000);
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        void registerDevicePushToken(currentMerchantId, 'merchant');
         void OrderVoiceAlertService.syncMerchantOpenFromDb(currentMerchantId);
         void markUserNotificationsRead(currentMerchantId);
         void refreshBadgeAndPoll(currentBizType, true);

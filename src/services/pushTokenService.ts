@@ -3,14 +3,16 @@ import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { APP_VARIANT } from '../config/appVariant';
 import { registerForPushNotificationsAsync } from './notificationService';
 import { hasNativeOrderAlertSound, setupBackgroundAudioAndChannel } from './orderVoiceAlertService';
 import { hasNativeSosAlertSound } from './sosAlertSoundService';
 
 export type PushAppVariant = 'customer' | 'merchant' | 'rider' | 'admin';
 
-const STORAGE_KEY_PUSH_TOKEN = 'dumri_registered_push_token_v1';
+export const STORAGE_KEY_PUSH_TOKEN = 'dumri_registered_push_token_v2';
 const FALLBACK_EAS_PROJECT_ID = '9afbeb83-b530-4abb-9ea3-c221d06dbe2d';
+const registeredThisBootSet = new Set<string>();
 
 type CachedPushToken = {
   userId: number;
@@ -86,17 +88,18 @@ export async function registerDevicePushToken(
 
   const supportsCustomSound = hasNativeOrderAlertSound() || hasNativeSosAlertSound();
 
-  // 4. Register on Supabase via RPC (always refresh periodically so last_seen_at & custom sound capability stay fresh)
+  // 4. Register on Supabase via RPC (always refresh once per boot so deactivated multi-app tokens self-heal immediately)
   try {
     const rawCached = await AsyncStorage.getItem(STORAGE_KEY_PUSH_TOKEN);
     const cached: CachedPushToken | null = rawCached ? JSON.parse(rawCached) : null;
     const isFreshSame =
+      registeredThisBootSet.has(attemptKey) &&
       cached &&
       Number(cached.userId) === Number(userId) &&
       cached.token === expoPushToken &&
       cached.appVariant === appVariant &&
       Boolean(cached.supportsCustomSound) === supportsCustomSound &&
-      now - Number(cached.updatedAt || 0) < 12 * 60 * 60 * 1000;
+      now - Number(cached.updatedAt || 0) < 30 * 60 * 1000;
 
     if (isFreshSame) {
       return expoPushToken;
@@ -120,6 +123,7 @@ export async function registerDevicePushToken(
     }
 
     if (data !== false) {
+      registeredThisBootSet.add(attemptKey);
       const payload: CachedPushToken = {
         userId: Number(userId),
         token: expoPushToken,
@@ -142,23 +146,34 @@ export async function registerDevicePushToken(
  */
 export async function unregisterDevicePushToken(): Promise<void> {
   let cachedToken: string | null = null;
+  let cachedVariant: PushAppVariant | null = APP_VARIANT !== 'all' ? APP_VARIANT : null;
   try {
     const rawCached = await AsyncStorage.getItem(STORAGE_KEY_PUSH_TOKEN);
     if (rawCached) {
       const parsed = JSON.parse(rawCached) as Partial<CachedPushToken>;
       if (parsed?.token) cachedToken = String(parsed.token);
+      if (
+        parsed?.appVariant === 'customer' ||
+        parsed?.appVariant === 'merchant' ||
+        parsed?.appVariant === 'rider' ||
+        parsed?.appVariant === 'admin'
+      ) {
+        cachedVariant = parsed.appVariant;
+      }
     }
   } catch {}
 
   try {
     await supabase.rpc('fn_unregister_push_token', {
       p_token: cachedToken,
+      p_app_variant: cachedVariant,
     });
   } catch {}
 
   try {
     await AsyncStorage.removeItem(STORAGE_KEY_PUSH_TOKEN);
   } catch {}
+  registeredThisBootSet.clear();
   lastRegisterAttemptKey = '';
   lastRegisterAttemptAt = 0;
 }

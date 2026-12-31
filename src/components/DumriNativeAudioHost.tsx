@@ -86,6 +86,44 @@ const AUDIO_HOST_HTML = `<!DOCTYPE html>
     } catch (e) {}
   }
 
+  function playChatDing(ctx) {
+    if (!ctx) return false;
+    try {
+      var now = ctx.currentTime;
+      var notes = [
+        { freq: 783.99, time: now + 0.0, dur: 0.14, peak: 0.65 },
+        { freq: 1174.66, time: now + 0.11, dur: 0.28, peak: 0.7 }
+      ];
+      notes.forEach(function (n) {
+        var osc = ctx.createOscillator();
+        var overtone = ctx.createOscillator();
+        var gain = ctx.createGain();
+        var overGain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, n.time);
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(n.freq * 2, n.time);
+        gain.gain.setValueAtTime(0.001, n.time);
+        gain.gain.exponentialRampToValueAtTime(n.peak, n.time + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, n.time + n.dur);
+        overGain.gain.setValueAtTime(0.001, n.time);
+        overGain.gain.exponentialRampToValueAtTime(n.peak * 0.18, n.time + 0.01);
+        overGain.gain.exponentialRampToValueAtTime(0.001, n.time + n.dur * 0.65);
+        osc.connect(gain);
+        overtone.connect(overGain);
+        overGain.connect(ctx.destination);
+        gain.connect(ctx.destination);
+        osc.start(n.time);
+        overtone.start(n.time);
+        osc.stop(n.time + n.dur);
+        overtone.stop(n.time + n.dur * 0.7);
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function base64DataUriToArrayBuffer(uri) {
     var idx = uri.indexOf('base64,');
     var b64 = idx >= 0 ? uri.slice(idx + 7) : uri;
@@ -205,9 +243,34 @@ const AUDIO_HOST_HTML = `<!DOCTYPE html>
       if (reqId && handledIds[reqId]) return;
       if (reqId) handledIds[reqId] = true;
 
-      stopCurrent();
-      var gen = playGeneration;
+      var mode = typeof msg.mode === 'string' ? msg.mode : 'order';
+      var shouldInterrupt = msg.interruptCurrent !== false;
       var ctx = getCtx();
+
+      if (mode === 'chat_ding' || mode === 'status_ding') {
+        try {
+          if (ctx && ctx.resume) {
+            ctx.resume().catch(function () {});
+          }
+          var dingOk = playChatDing(ctx);
+          setTimeout(function () {
+            postBack({ type: 'done', reqId: reqId, ok: Boolean(dingOk) });
+          }, 320);
+        } catch (dingErr) {
+          postBack({
+            type: 'done',
+            reqId: reqId,
+            ok: false,
+            error: (dingErr && dingErr.message) || 'chat_ding_error'
+          });
+        }
+        return;
+      }
+
+      if (shouldInterrupt || (!activeSource && !activeHtmlAudio)) {
+        stopCurrent();
+      }
+      var gen = playGeneration;
       var uri = typeof msg.uri === 'string' ? msg.uri : '';
       var shouldChime = msg.playChime !== false;
 

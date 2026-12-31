@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -24,6 +25,7 @@ import {
   type OrderChatChannel,
   type OrderChatMessage,
 } from '../src/services/orderChatService';
+import { OrderVoiceAlertService } from '../src/services/orderVoiceAlertService';
 import { StorageUploadService } from '../src/services/storageUploadService';
 import { pickImageFromSource, pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
 import * as ImagePicker from 'expo-image-picker';
@@ -252,6 +254,9 @@ export default function OrderChatScreen() {
     void loadOrderDetail();
   }, [loadOrderDetail]);
 
+  const seenMsgIdsRef = useRef<Set<string>>(new Set());
+  const initialMsgsLoadedRef = useRef(false);
+
   const loadChannelMessages = useCallback(async () => {
     if (!order || !Number.isFinite(effectiveChatOrderId) || effectiveChatOrderId <= 0) {
       return;
@@ -260,6 +265,10 @@ export default function OrderChatScreen() {
     try {
       setLoadingMessages(true);
       const msgs = await OrderChatService.getMessages(orderIdNum, { channel: chatChannel });
+      for (const m of msgs) {
+        if (m?.id) seenMsgIdsRef.current.add(String(m.id));
+      }
+      initialMsgsLoadedRef.current = true;
       setMessages(msgs);
       await OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel);
     } catch (err: any) {
@@ -274,11 +283,38 @@ export default function OrderChatScreen() {
 
   useEffect(() => {
     if (!order || !Number.isFinite(effectiveChatOrderId) || effectiveChatOrderId <= 0) return;
+    seenMsgIdsRef.current = new Set();
+    initialMsgsLoadedRef.current = false;
     void loadChannelMessages();
 
     const unsub = OrderChatService.subscribe(
       effectiveChatOrderId,
       (latest) => {
+        if (!initialMsgsLoadedRef.current) {
+          for (const m of latest) {
+            if (m?.id) seenMsgIdsRef.current.add(String(m.id));
+          }
+        } else {
+          for (const m of latest) {
+            const mid = String(m?.id || '');
+            if (!mid || seenMsgIdsRef.current.has(mid)) continue;
+            seenMsgIdsRef.current.add(mid);
+            if (m.sender !== senderRole && m.sender !== 'system') {
+              void OrderVoiceAlertService.triggerChatIncomingAlert({
+                messageKey: `chat_msg_${mid}`,
+                title: `💬 ${m.sender_name || tr('ข้อความใหม่', 'New message')}`,
+                body: m.text || tr('📷 ส่งรูปภาพใหม่', '📷 Sent a photo'),
+                data: {
+                  event: 'order_chat_message',
+                  order_id: effectiveChatOrderId,
+                  chat_channel: chatChannel,
+                  message_id: mid,
+                },
+                isViewingSameChatRoom: AppState.currentState === 'active',
+              });
+            }
+          }
+        }
         setMessages(latest);
         if (latest.some((m) => m.sender !== senderRole && !m.read)) {
           OrderChatService.markAsRead(effectiveChatOrderId, senderRole, chatChannel).catch(

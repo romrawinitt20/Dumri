@@ -241,11 +241,11 @@ for (const [rel, marker] of [
 assert.ok(read('app/community-chat.tsx').includes('signedUrlsRef'), 'community-chat.tsx must guard photo re-signing with signedUrlsRef');
 assert.ok(read('app/(admin)/community-sos.tsx').includes('signedUrlsRef'), 'community-sos.tsx must guard photo re-signing with signedUrlsRef');
 
+// v8.05 intentionally keeps lightweight 15s polling active in app/(merchant)/_layout.tsx & app/(rider)/_layout.tsx
+// so minimized Merchant/Rider apps never miss incoming orders/jobs; all other screens still pause when backgrounded.
 for (const rel of [
-  'app/(merchant)/_layout.tsx',
   'app/(merchant)/orders.tsx',
   'app/(merchant)/index.tsx',
-  'app/(rider)/_layout.tsx',
   'app/(rider)/index.tsx',
   'app/(rider)/active-job.tsx',
   'app/order.tsx',

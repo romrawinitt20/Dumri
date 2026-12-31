@@ -7,7 +7,7 @@ import {
   hasNativeOrderAlertSound,
   setupBackgroundAudioAndChannel,
 } from './orderVoiceAlertService';
-import { registerDevicePushToken } from './pushTokenService';
+import { registerDevicePushToken, STORAGE_KEY_PUSH_TOKEN } from './pushTokenService';
 
 export type ReadinessRole = 'merchant' | 'rider';
 
@@ -28,7 +28,7 @@ export interface AlertReadinessState extends WorkReadinessGateEvaluation {
   checkedAt: number;
 }
 
-const STORAGE_KEY_PUSH_TOKEN = 'dumri_registered_push_token_v1';
+const LEGACY_STORAGE_KEY_PUSH_TOKEN = 'dumri_registered_push_token_v1';
 
 function batteryAckStorageKey(role: ReadinessRole, userId: number): string {
   return `dumri_battery_ack_${role}_${userId}`;
@@ -159,7 +159,9 @@ export async function checkAlertReadiness(
 
   let hasPushTokenRegistered = false;
   try {
-    const rawTok = await AsyncStorage.getItem(STORAGE_KEY_PUSH_TOKEN);
+    const rawTok =
+      (await AsyncStorage.getItem(STORAGE_KEY_PUSH_TOKEN)) ||
+      (await AsyncStorage.getItem(LEGACY_STORAGE_KEY_PUSH_TOKEN));
     if (rawTok) {
       const parsed = JSON.parse(rawTok);
       if (Number(parsed?.userId) === Number(userId) && parsed?.token) {

@@ -151,6 +151,8 @@ export default function CustomerTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const pathnameRef = useRef<string>(pathname);
+  pathnameRef.current = pathname;
   const insets = useSafeAreaInsets();
   const [unreadMessagesCount, setUnreadMessagesCount] = useState<number>(0);
   const [globalCustomerBanner, setGlobalCustomerBanner] = useState<{
@@ -231,7 +233,10 @@ export default function CustomerTabsLayout() {
     const customerId = profile?.id ? Number(profile.id) : 0;
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        if (customerId > 0) void markUserNotificationsRead(customerId);
+        if (customerId > 0) {
+          void registerDevicePushToken(customerId, 'customer');
+          void markUserNotificationsRead(customerId);
+        }
         void checkUnread();
       }
     });
@@ -368,13 +373,32 @@ export default function CustomerTabsLayout() {
             return;
           }
 
+          const isChatNotif =
+            ev === 'order_chat_message' ||
+            String(nd.type || '').trim().toLowerCase() === 'order_chat';
           const chatRoute = resolveChatNotificationRoute(nd, 'customer');
-          void OrderVoiceAlertService.triggerCustomerNotificationAlert({
-            id: notif?.id,
-            title: notif?.title,
-            body: notif?.body,
-            data: nd,
-          });
+          if (isChatNotif) {
+            const msgKey = nd.message_id
+              ? `chat_msg_${nd.message_id}`
+              : `chat_notif_${notif?.id ?? Date.now()}`;
+            const isViewingSameChatRoom =
+              AppState.currentState === 'active' &&
+              String(pathnameRef.current || '').includes('/chat');
+            void OrderVoiceAlertService.triggerChatIncomingAlert({
+              messageKey: msgKey,
+              title: notif?.title || '💬 ข้อความใหม่',
+              body: notif?.body || 'แตะเพื่อเปิดห้องแชท',
+              data: nd,
+              isViewingSameChatRoom,
+            });
+          } else {
+            void OrderVoiceAlertService.triggerCustomerNotificationAlert({
+              id: notif?.id,
+              title: notif?.title,
+              body: notif?.body,
+              data: nd,
+            });
+          }
           if (isMounted) {
             setGlobalCustomerBanner({
               id: notif?.id ?? Date.now(),

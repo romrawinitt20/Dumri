@@ -288,6 +288,7 @@ export default function AdminTabsLayout() {
     const unsubNotifs = AdminNotificationService.subscribe(checkPendingDebounced.schedule);
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        void registerDevicePushToken(profile.id, 'admin');
         void checkPending();
       }
     });
