@@ -175,7 +175,7 @@ for (const [variant, expectedBundleId] of Object.entries(EXPECTED_BUNDLE_IDS)) {
   const cfgExport = loadTsModule('app.config.ts', { process: fakeProcess }).default;
   const evaluated = cfgExport({ config: {} });
   assert.strictEqual(evaluated.ios.bundleIdentifier, expectedBundleId);
-  assert.strictEqual(evaluated.ios.buildNumber, '7');
+  assert.strictEqual(evaluated.ios.buildNumber, '8');
   assert.strictEqual(
     evaluated.ios.usesAppleSignIn,
     variant !== 'admin',

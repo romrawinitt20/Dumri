@@ -151,7 +151,21 @@ export default ({
   try {
     const fsMod = require('fs');
     const pathMod = require('path');
+    const rootLower = `${pathMod.resolve(__dirname).toLowerCase()}${pathMod.sep}`;
+    const formatConfigFilePath = (candidatePath: string): string => {
+      const resolvedAbs = pathMod.resolve(candidatePath);
+      if (
+        pathMod.isAbsolute(candidatePath) &&
+        !resolvedAbs.toLowerCase().startsWith(rootLower)
+      ) {
+        return resolvedAbs;
+      }
+      return `./${pathMod.relative(__dirname, resolvedAbs).replace(/\\/g, '/')}`;
+    };
+
+    const envGoogleServices = String(process.env.GOOGLE_SERVICES_JSON || '').trim();
     const candidateGoogleServices = [
+      ...(envGoogleServices ? [envGoogleServices] : []),
       pathMod.resolve(__dirname, 'firebase', `google-services-${VARIANT}.json`),
       pathMod.resolve(__dirname, 'google-services.json'),
     ];
@@ -159,10 +173,12 @@ export default ({
       fsMod.existsSync(p)
     );
     googleServicesFile = resolvedGoogleServices
-      ? `./${pathMod.relative(__dirname, resolvedGoogleServices).replace(/\\/g, '/')}`
-      : undefined;
+      ? formatConfigFilePath(resolvedGoogleServices)
+      : envGoogleServices || undefined;
 
+    const envIosGoogleServices = String(process.env.GOOGLE_SERVICE_INFO_PLIST || '').trim();
     const candidateIosGoogleServices = [
+      ...(envIosGoogleServices ? [envIosGoogleServices] : []),
       pathMod.resolve(__dirname, 'firebase', `GoogleService-Info-${VARIANT}.plist`),
       pathMod.resolve(__dirname, 'GoogleService-Info.plist'),
     ];
@@ -170,8 +186,8 @@ export default ({
       fsMod.existsSync(p)
     );
     iosGoogleServicesFile = resolvedIosGoogleServices
-      ? `./${pathMod.relative(__dirname, resolvedIosGoogleServices).replace(/\\/g, '/')}`
-      : undefined;
+      ? formatConfigFilePath(resolvedIosGoogleServices)
+      : envIosGoogleServices || undefined;
   } catch {
     googleServicesFile = undefined;
     iosGoogleServicesFile = undefined;
@@ -194,6 +210,16 @@ export default ({
   if (v.includeSosSirenPlugin) {
     plugins.push('./plugins/withDumriSosSiren');
   }
+  plugins.push([
+    'expo-notifications',
+    {
+      color: VARIANT === 'customer' ? '#EAB308' : '#0F172A',
+      defaultChannel:
+        VARIANT === 'merchant' || VARIANT === 'rider'
+          ? 'dumri-orders-alert-v4-voice'
+          : 'dumri-orders-alert-v4',
+    },
+  ]);
   plugins.push(
     [
       'expo-location',
@@ -237,7 +263,7 @@ export default ({
     ios: {
       supportsTablet: false,
       bundleIdentifier: v.iosBundleId,
-      buildNumber: '7',
+      buildNumber: '8',
       usesAppleSignIn: VARIANT !== 'admin',
       config: {
         usesNonExemptEncryption: false,
@@ -318,7 +344,7 @@ export default ({
         backgroundColor: v.adaptiveBg,
       },
       package: v.androidPackage,
-      versionCode: 7,
+      versionCode: 8,
       allowBackup: false,
       permissions: v.androidPermissions,
       ...(googleServicesFile ? { googleServicesFile } : {}),

@@ -249,6 +249,56 @@ jobs:
       - name: Install dependencies (includes postinstall router patch)
         run: npm install --no-audit --no-fund
 
+      - name: Materialize google-services.json from EAS Environment (sensitive file)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_ENV_NAME: ${{ matrix.app.ext == 'aab' && 'PRODUCTION' || 'PREVIEW' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { execSync } = require("node:child_process");
+            const outPath = path.resolve("google-services.json");
+            if (fs.existsSync(outPath)) {
+              console.log("google-services.json already present locally; skipping fetch.");
+              return;
+            }
+            const npmRoot = execSync("npm root -g", { encoding: "utf8" }).trim();
+            const easBuild = path.join(npmRoot, "eas-cli", "build");
+            const SessionManager = require(path.join(easBuild, "user", "SessionManager")).default;
+            const { EnvironmentVariablesQuery } = require(path.join(easBuild, "graphql", "queries", "EnvironmentVariablesQuery"));
+            (async () => {
+              const sm = new SessionManager({ logEvent: () => {}, setActor: () => {} });
+              const { authenticationInfo } = await sm.ensureLoggedInAsync({ nonInteractive: true });
+              const graphqlClient = sm.getGraphqlClient(authenticationInfo);
+              const envName = process.env.EAS_ENV_NAME || "PREVIEW";
+              const vars = await EnvironmentVariablesQuery.byAppIdWithSensitiveAsync(graphqlClient, {
+                appId: "9afbeb83-b530-4abb-9ea3-c221d06dbe2d",
+                environment: envName,
+                filterNames: ["GOOGLE_SERVICES_JSON"],
+                includeFileContent: true,
+              });
+              const gsVar = (vars || []).find((v) => v.name === "GOOGLE_SERVICES_JSON");
+              const content = gsVar && (gsVar.valueWithFileContent || gsVar.value);
+              if (!content) {
+                console.warn(`GOOGLE_SERVICES_JSON not found in EAS ${envName} environment; continuing without it.`);
+                return;
+              }
+              const raw = String(content).trim();
+              if (raw.startsWith("{")) {
+                fs.writeFileSync(outPath, raw, "utf8");
+              } else {
+                fs.writeFileSync(outPath, Buffer.from(raw, "base64"));
+              }
+              const parsed = JSON.parse(fs.readFileSync(outPath, "utf8"));
+              const pkgs = (parsed.client || []).map((c) => c?.client_info?.android_client_info?.package_name).filter(Boolean);
+              console.log(`Materialized google-services.json from EAS ${envName} (${pkgs.length} Android clients: ${pkgs.join(", ")})`);
+            })().catch((err) => {
+              console.error("Failed to fetch GOOGLE_SERVICES_JSON from EAS:", err?.message || err);
+              process.exit(1);
+            });
+          '
+
       - name: Read Expo app config & versionCode
         id: meta
         env:
@@ -264,12 +314,17 @@ jobs:
             const vc = exp?.android?.versionCode;
             const pkg = exp?.android?.package;
             const rt = exp?.runtimeVersion;
+            const gsFile = exp?.android?.googleServicesFile;
             const expectedVariant = "${{ matrix.app.variant }}";
             if (!vc || !pkg || rt !== `1.0.0-${expectedVariant}`) {
               console.error("Invalid Expo config:", { vc, pkg, rt, expectedVariant });
               process.exit(1);
             }
-            console.log(`Building ${exp.name} (${pkg}) versionCode=${vc} runtimeVersion=${rt} ext=${{ matrix.app.ext }}`);
+            if (fs.existsSync("google-services.json") && !gsFile) {
+              console.error("google-services.json exists on disk but expo.android.googleServicesFile is empty!");
+              process.exit(1);
+            }
+            console.log(`Building ${exp.name} (${pkg}) versionCode=${vc} runtimeVersion=${rt} googleServicesFile=${gsFile || "none"} ext=${{ matrix.app.ext }}`);
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${vc}\n`);
           '
 

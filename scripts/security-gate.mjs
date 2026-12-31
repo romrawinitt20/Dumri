@@ -215,7 +215,7 @@ export function auditSensitiveCoChangeDiff(changedFiles, readFileFn) {
   );
   if (normFiles.length === 0) return [];
 
-  const hasTestSuiteChange = normFiles.some((f) => /^test_v7.*\.js$/.test(path.basename(f)));
+  const hasTestSuiteChange = normFiles.some((f) => /^test_v[78].*\.js$/.test(path.basename(f)));
   const triggered = [];
 
   for (const rel of normFiles) {

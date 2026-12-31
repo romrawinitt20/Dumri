@@ -30,7 +30,7 @@ console.log('PASS: TypeScript typecheck (0 errors)\n');
 
 const testFiles = fs
   .readdirSync(ROOT)
-  .filter((name) => /^test_v7.*\.js$/.test(name))
+  .filter((name) => /^test_v[78].*\.js$/.test(name))
   .sort();
 
 console.log(`[2/3] Running ${testFiles.length} test suites...`);
